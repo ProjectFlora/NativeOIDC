@@ -93,7 +93,9 @@ Example: Claude takes Urgent and High work and every issue with Very High effort
 
 ### Precheck (scheduled mode)
 
-Set the automation's precheck to `scripts/agent-precheck.sh` with the same phases and filters as its prompt. It skips the run when there is clearly no matching work: no issue to start, no agent PR with failing checks, conflicts, or new activity, and no stalled issue, among the issues whose Priority and Effort pass the filters.
+Set the automation's precheck to `scripts/agent-precheck.sh` with the same phases and filters as its prompt. It skips the run when there is clearly no matching work, among the issues whose Priority and Effort pass the filters: no issue to start, no agent PR in the PR phase (its linked issue labeled `agent-in-progress`, or `agent-ready` for a legacy pause; see "Pauses posted before the phase split"), no other agent PR with failing checks, conflicts, or new activity, no reported PR that regressed, and no stalled issue.
+
+The precheck errs toward starting the run: a run that finds nothing to do is acceptable, but a run must never be skipped while work is waiting. It checks only what is cheap to read, and leaves the full rules (handled feedback IDs, the final-report criteria) to the run. A PR in the PR phase therefore always starts the run, even while it waits for CI or a review.
 
 | Prompt | Precheck option |
 |---|---|
@@ -193,7 +195,7 @@ A final report can stop being true before I merge: a review arrives late, CI sta
   - A check on the current head failed
   - There is unhandled feedback, or an unresolved Orca Bot thread
   - It conflicts with the base branch
-  - The head SHA differs from the one in your last final report (the PR changed after the report)
+  - The head SHA differs from the `head` of the latest final report (see "Markers you write" in [common-rules.md](common-rules.md)), or no final-report comment can be found (the PR changed after the report)
 - Checks still pending are not a regression. Leave the PR for a later run
 - If the PR regressed:
   1. Post a PR comment (with an agent marker) listing what no longer holds, with the retrieved evidence
