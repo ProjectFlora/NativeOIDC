@@ -233,9 +233,14 @@ if has_phase pr && [ -n "$prs" ]; then
       pr_candidate "$number" "$issue" "PR #$number conflicts with the base branch"
       continue
     fi
+    # gh pr checks exits 0 when every check passed and 8 while some are
+    # pending, which is not a regression. Any other status is a failed check
+    # or a failed lookup (for example, 4 when authentication is required),
+    # and either one wakes the run.
     gh pr checks "$number" -R "$repo" >/dev/null 2>&1
-    if [ $? -eq 1 ]; then
-      pr_candidate "$number" "$issue" "PR #$number has failing checks"
+    checks_status=$?
+    if [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ]; then
+      pr_candidate "$number" "$issue" "PR #$number has failing checks, or its checks could not be read (gh pr checks exit $checks_status)"
       continue
     fi
     # An incomplete read could hide feedback, so it wakes the run.
