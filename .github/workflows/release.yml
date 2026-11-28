@@ -145,7 +145,7 @@ jobs:
         run: scripts/check-gpg-keyserver.sh
 
   apple:
-    name: Build Apple release package
+    name: Build Apple release package and run its tests
     needs: [validate_version, keyserver]
     runs-on: macos-26
     env:
@@ -192,7 +192,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    name: Build Android release package
+    name: Build Android release package and run its tests
     needs: [validate_version, keyserver]
     runs-on: ubuntu-latest
     steps:
@@ -244,10 +244,10 @@ jobs:
           unzip -Z1 "$aar" | grep -Fx jni/x86_64/libnative_oidc.so
           mkdir -p dist
           cp "$aar" "dist/native-oidc-android-$RELEASE_VERSION.aar"
-      - name: Verify Maven Central publication contents
+      - name: Verify the local Maven publication bundle
         env:
           RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
-        run: scripts/check-android-maven-publication.sh "$RELEASE_VERSION"
+        run: scripts/check-android-maven-bundle.sh "$RELEASE_VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: release-android
@@ -259,7 +259,7 @@ jobs:
   # Releases up to v0.8.0 published NativeOIDC-API-Docs (rustdoc only)
   # instead; those assets are not rewritten.
   release_docs:
-    name: Build release documentation set
+    name: Build and validate the release documentation set
     needs: [validate_version, keyserver]
     runs-on: ubuntu-latest
     steps:
@@ -286,7 +286,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Build Windows desktop package
+    name: Build Windows release package and run its tests
     needs: [validate_version, keyserver]
     runs-on: windows-latest
     steps:
@@ -549,7 +549,7 @@ jobs:
           BUNDLE_OUT: ${{ runner.temp }}/central-bundle.zip
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
-        run: scripts/check-android-maven-publication.sh "$RELEASE_VERSION"
+        run: scripts/check-android-maven-bundle.sh "$RELEASE_VERSION"
       - name: Upload to Maven Central
         if: steps.decide.outputs.decision == 'upload'
         env:
@@ -637,7 +637,7 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_PRIVATE_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          scripts/check-android-maven-publication.sh "$RELEASE_VERSION"
+          scripts/check-android-maven-bundle.sh "$RELEASE_VERSION"
           {
             echo "### Central bundle (not uploaded)"
             echo
