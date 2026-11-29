@@ -79,7 +79,8 @@ interoperability testing and support policies are still evolving. Each release r
   validation`; the Apple matrix jobs are `Apple package and adapters
   validation (…)`; the release package jobs add "and run its tests"; the
   step `Verify Maven Central publication contents` is `Verify the local
-  Maven publication bundle`; `scripts/check-android-maven-publication.sh` is
+  Maven publication bundle`, and the CI packaging and emulator steps name
+  the flow and consumer checks they also run; `scripts/check-android-maven-publication.sh` is
   `scripts/check-android-maven-bundle.sh`; and the CI Windows package
   artifact is `windows-package`. Nothing they verify changed. Earlier
   entries keep the old names. The name audit is in

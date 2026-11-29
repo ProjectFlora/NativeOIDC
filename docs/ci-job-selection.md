@@ -222,22 +222,71 @@ always describe what they run.
 
 ### Steps
 
-Steps whose name did not describe what they run were renamed; every other
-named step was kept.
+Every named step, with what it runs. A step is renamed when its name left
+out part of what it runs; every other step was kept.
 
-| Workflow / job | Step | Decision |
-|---|---|---|
-| `ci.yml` `android_adapters`, `release.yml` `android` | `Verify the local Maven publication bundle` (was `Verify Maven Central publication contents`) | Renamed: it checks a locally staged bundle and does not look at Maven Central |
-| `ci.yml` `android_adapters` | `Show the signed Central bundle` | Kept: the bundle is the one that would be uploaded to Central |
-| `release.yml` `publish_maven`, `dry_run_maven` | `Build and check the signed Central bundle` | Kept: the bundle is for the Central Portal |
-| `ci.yml` `test` | `Test Python scripts`, `Build and validate the release documentation set`, `Generate native bindings`, `Swift package bindings match` | Kept |
-| `ci.yml` `apple_adapters` | `Verify the selected Xcode major`, `Install the iOS 18 simulator runtime`, `Test the zip normalizer against real ditto`, `Check the packaging output guard`, `Remove cached XCFramework package output`, `Package Apple XCFramework`, `Validate current Apple package consumer`, `Validate Swift package (host build, tests, iOS simulator)` | Kept |
-| `ci.yml` `apple_validation`, `ci_result` | `Require all matrix configurations to pass, or an intended skip`, `Require every selected job to pass` | Kept |
-| `ci.yml` `windows_core`, `windows_client` | `Build current Windows package and validate external consumers`, `Self-test the Authenticode signature check`, `Record and verify client host`, `Execute x64 C++ and .NET consumers on Windows 11` | Kept |
-| `ci.yml` `android_adapters` | `Enable Android emulator hardware acceleration`, `Run Android callback tests on an emulator (API 28)`, `Run Android callback tests on an emulator (API 35)`, `Verify Android native libraries in AAR`, `Generate a throwaway signing key` | Kept |
-| `ci.yml` `coverage` | `Generate LCOV report`, `Report coverage summary` | Kept |
-| `release.yml` | `Match SemVer release version to Cargo package version`, `Find the previous release for the release notes`, `Check signing key resolves at keys.openpgp.org`, `Record toolchain versions`, `Install iOS 18 simulator runtime`, `Remove cached XCFramework package output`, `Enable Android emulator hardware acceleration`, `Run Android callback tests on an emulator`, `Verify and stage Android AAR`, `Build and validate the documentation set`, `Build and package Windows library`, `Run Android release consumer on an emulator`, `Point Package.swift at the release archive`, `Create release commit and tag`, `Generate checksums and publish assets`, `Download and check the GitHub Release AAR`, `Classify the Maven Central state`, `Upload to Maven Central`, `Select the AAR to adopt`, `Classify the Maven Central state (read-only)`, `Check the Central Portal credentials (read-only)` | Kept |
-| `release-consumer.yml` | `Record toolchain versions`, `Download and verify Apple release archive`, `Validate the published Apple consumer package`, `Create the SPM consumer package`, `Resolve the published release tag and build for macOS`, `Resolve the former-URL release tag and build for macOS`, `Run the consumer smoke`, `Build for the iOS simulator`, `Enable Android emulator hardware acceleration`, `Download and verify Android release archive`, `Run Android release consumer on an emulator`, `Fail fast if the version was never published to Maven Central`, `Run Android release consumer (Maven Central) on an emulator`, `Download and verify Windows release archive`, `Validate the published Windows consumer package`, `Find the commit the release was built from`, `Download and verify the documentation set`, `Validate the published documentation set` | Kept |
+| Workflow / job | Step | Decision | What it runs |
+|---|---|---|---|
+| `ci.yml` `test` | `Test Python scripts` | Kept | `unittest discover` over every `scripts/test_*.py` module |
+| `ci.yml` `test` | `Build and validate the release documentation set` | Kept | `build-release-docs.py`, then `check-release-docs.py` on the built set |
+| `ci.yml` `test` | `Generate native bindings` | Kept | `generate-bindings.sh` |
+| `ci.yml` `test` | `Swift package bindings match` | Kept | `check-spm-bindings.sh` |
+| `ci.yml` `apple_adapters` | `Verify the selected Xcode major` | Kept | Fails unless `xcodebuild -version` reports the lane's Xcode major |
+| `ci.yml` `apple_adapters` | `Install the iOS 18 simulator runtime` | Kept | `install-ios-simulator-runtime.sh 18.6` |
+| `ci.yml` `apple_adapters` | `Test the zip normalizer against real ditto` | Kept | The `RealDittoTestCase` cases of `test_normalize_zip.py` |
+| `ci.yml` `apple_adapters` | `Check the packaging output guard` | Kept | Requires `package-apple-xcframework.sh` to refuse an existing output directory |
+| `ci.yml` `apple_adapters` | `Remove cached XCFramework package output` | Kept | `rm -rf target/apple/release-package` |
+| `ci.yml` `apple_adapters` | `Package Apple XCFramework and run its macOS and iOS flow checks` (was `Package Apple XCFramework`) | Renamed | `package-apple-xcframework.sh`, which also runs the macOS static-link authorization-flow smoke and the iOS simulator authorization flow |
+| `ci.yml` `apple_adapters` | `Validate current Apple package consumer` | Kept | `check-apple-release-consumer.sh` on the built archive |
+| `ci.yml` `apple_adapters` | `Validate Swift package (host build, tests, iOS simulator)` | Kept | `check-spm-package.sh` on the built archive |
+| `ci.yml` `apple_validation` | `Require all matrix configurations to pass, or an intended skip` | Kept | `select_ci_jobs.py verify` over the matrix results |
+| `ci.yml` `windows_core` | `Build current Windows package and validate external consumers` | Kept | `package-windows.ps1`, then `check-windows-release-consumer.ps1` |
+| `ci.yml` `windows_core` | `Self-test the Authenticode signature check` | Kept | Requires `check-authenticode-signature.ps1` and the consumer check's `-RequireAuthenticodeSignature` to reject the unsigned DLL, and to accept a signed system file |
+| `ci.yml` `windows_client` | `Record and verify client host` | Kept | Fails unless the runner is Windows 11 client; records the OS in the summary |
+| `ci.yml` `windows_client` | `Execute x64 C++ and .NET consumers on Windows 11` | Kept | `check-windows-release-consumer.ps1` on the downloaded package |
+| `ci.yml` `android_adapters`, `release.yml` `android`, `android_consumer`, `release-consumer.yml` `android`, `android_maven` | `Enable Android emulator hardware acceleration` | Kept | `chmod a+rw /dev/kvm` |
+| `ci.yml` `android_adapters` | `Run Android callback and release consumer tests on an emulator (API 28)`, `Run Android callback and release consumer tests on an emulator (API 35)` (were `Run Android callback tests on an emulator (…)`) | Renamed | `connectedDebugAndroidTest`, then `check-android-release-consumer.sh` on the release AAR, on that API level |
+| `ci.yml` `android_adapters` | `Verify Android native libraries in AAR` | Kept | Requires both ABI libraries in the release AAR |
+| `ci.yml` `android_adapters` | `Generate a throwaway signing key` | Kept | A temporary GnuPG key for the bundle signatures |
+| `ci.yml` `android_adapters`, `release.yml` `android` | `Verify the local Maven publication bundle` (was `Verify Maven Central publication contents`) | Renamed | `check-android-maven-bundle.sh`; it checks a locally staged bundle and does not look at Maven Central |
+| `ci.yml` `android_adapters` | `Show the signed Central bundle` | Kept | Lists the bundle that would be uploaded to Central in the summary |
+| `ci.yml` `coverage` | `Generate LCOV report` | Kept | `cargo llvm-cov --lcov` |
+| `ci.yml` `coverage` | `Report coverage summary` | Kept | `cargo llvm-cov report`, written to the summary and the job outputs |
+| `ci.yml` `ci_result` | `Require every selected job to pass` | Kept | `select_ci_jobs.py verify` over every job |
+| `release.yml` `validate_version` | `Match SemVer release version to Cargo package version` | Kept | The version format and `Cargo.toml` match; for publishing, the `main` and tag checks |
+| `release.yml` `validate_version` | `Find the previous release for the release notes` | Kept | Picks the highest published release below the version |
+| `release.yml` `keyserver` | `Check signing key resolves at keys.openpgp.org` | Kept | `check-gpg-keyserver.sh` |
+| `release.yml` `apple`, `apple_consumer`, `spm_manifest`; `release-consumer.yml` `apple`, `spm`, `legacy_spm` | `Record toolchain versions` | Kept | Writes the Rust, Xcode, or Swift versions to the summary |
+| `release.yml` `apple` | `Install iOS 18 simulator runtime` | Kept | `install-ios-simulator-runtime.sh 18.6` |
+| `release.yml` `apple` | `Remove cached XCFramework package output` | Kept | `rm -rf target/apple/release-package` |
+| `release.yml` `android` | `Run Android callback tests on an emulator` | Kept | `connectedDebugAndroidTest` on API 28 |
+| `release.yml` `android` | `Verify and stage Android AAR` | Kept | Requires both ABI libraries, then copies the AAR to `dist/` |
+| `release.yml` `release_docs` | `Build and validate the documentation set` | Kept | `build-release-docs.py`, then `check-release-docs.py` |
+| `release.yml` `windows` | `Build and package Windows library` | Kept | `package-windows.ps1` |
+| `release.yml` `android_consumer`; `release-consumer.yml` `android` | `Run Android release consumer on an emulator` | Kept | `check-android-release-consumer.sh` on the release AAR |
+| `release.yml` `spm_manifest` | `Point Package.swift at the release archive` | Kept | `update-package-swift.py` with the archive checksum |
+| `release.yml` `publish` | `Create release commit and tag` | Kept | Commits `Package.swift`, tags it, and pushes the tag |
+| `release.yml` `publish` | `Generate checksums and publish assets` | Kept | `SHA256SUMS`, then `gh release create` with every asset |
+| `release.yml` `publish_maven` | `Download and check the GitHub Release AAR` | Kept | `download-release-aar.sh` |
+| `release.yml` `publish_maven` | `Classify the Maven Central state` | Kept | `android_maven_central_release.py decide` |
+| `release.yml` `publish_maven`, `dry_run_maven` | `Build and check the signed Central bundle` | Kept | `check-android-maven-bundle.sh` with the release signing key; the bundle is for the Central Portal |
+| `release.yml` `publish_maven` | `Upload to Maven Central` | Kept | `android_maven_central_release.py upload` |
+| `release.yml` `dry_run_maven` | `Select the AAR to adopt` | Kept | The GitHub Release AAR when the release exists, otherwise this run's candidate AAR |
+| `release.yml` `dry_run_maven` | `Classify the Maven Central state (read-only)` | Kept | `android_maven_central_release.py decide --read-only` |
+| `release.yml` `dry_run_maven` | `Check the Central Portal credentials (read-only)` | Kept | `android_maven_central_release.py probe --read-only` |
+| `release-consumer.yml` `apple`, `android`, `windows` | `Download and verify Apple release archive`, `Download and verify Android release archive`, `Download and verify Windows release archive` | Kept | `gh release download`, then the `SHA256SUMS` check |
+| `release-consumer.yml` `apple` | `Validate the published Apple consumer package` | Kept | `check-apple-release-consumer.sh` |
+| `release-consumer.yml` `spm`, `legacy_spm` | `Create the SPM consumer package` | Kept | Writes a consumer package that depends on the published release |
+| `release-consumer.yml` `spm` | `Resolve the published release tag and build for macOS` | Kept | `swift build`, which resolves the tag |
+| `release-consumer.yml` `legacy_spm` | `Resolve the former-URL release tag and build for macOS` | Kept | `swift build` against the former repository URL |
+| `release-consumer.yml` `spm`, `legacy_spm` | `Run the consumer smoke` | Kept | `swift run Consumer` |
+| `release-consumer.yml` `spm`, `legacy_spm` | `Build for the iOS simulator` | Kept | `xcodebuild` for the iOS simulator |
+| `release-consumer.yml` `android_maven` | `Fail fast if the version was never published to Maven Central` | Kept | `check-android-maven-publication-status.sh` |
+| `release-consumer.yml` `android_maven` | `Run Android release consumer (Maven Central) on an emulator` | Kept | `verify-android-maven-consumer.sh` |
+| `release-consumer.yml` `windows` | `Validate the published Windows consumer package` | Kept | `check-windows-release-consumer.ps1` |
+| `release-consumer.yml` `docs` | `Find the commit the release was built from` | Kept | Resolves the release's build commit, or skips releases that predate the set |
+| `release-consumer.yml` `docs` | `Download and verify the documentation set` | Kept | `gh release download`, then the `SHA256SUMS` check |
+| `release-consumer.yml` `docs` | `Validate the published documentation set` | Kept | `check-release-docs.py` against the build commit |
 
 Comments in `dependency-audit.yml` that still say "Rust CI" are left to
 [#249](https://github.com/ProjectFlora/NativeOIDC/issues/249), which
