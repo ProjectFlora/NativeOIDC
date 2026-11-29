@@ -88,6 +88,9 @@ impl ServiceConfiguration {
             issuer: Some(issuer.to_owned()),
             jwks_uri,
             jwks_cache: JwksCache::default(),
+            authorization_response_iss_parameter_supported: metadata
+                .authorization_response_iss_parameter_supported
+                .unwrap_or(false),
         })
     }
 }
@@ -101,6 +104,9 @@ struct DiscoveryMetadata {
     end_session_endpoint: Option<String>,
     registration_endpoint: Option<String>,
     jwks_uri: Option<String>,
+    /// RFC 9207: whether the authorization server provides the `iss`
+    /// parameter in authorization responses. Absent means `false`.
+    authorization_response_iss_parameter_supported: Option<bool>,
 }
 
 fn oidc_discovery_url(issuer: &Url) -> Result<Url> {
@@ -173,6 +179,7 @@ mod tests {
             "revocation_endpoint",
             "end_session_endpoint",
             "registration_endpoint",
+            "authorization_response_iss_parameter_supported",
         ] {
             for value in [
                 serde_json::json!(1),
@@ -189,9 +196,15 @@ mod tests {
                     "accepted malformed {name}"
                 );
             }
+            // Both duplicate values must be valid for the field's type so the
+            // rejection exercises the duplicate key itself, not a type error.
+            let (first, second) = match name {
+                "authorization_response_iss_parameter_supported" => ("true", "false"),
+                _ => ("\"https://issuer.example/\"", "\"https://other.example/\""),
+            };
             let metadata = serde_json::to_string(&minimal_metadata()).unwrap();
             let duplicate = format!(
-                "{},\"{name}\":\"https://issuer.example/\",\"{name}\":\"https://other.example/\"}}",
+                "{},\"{name}\":{first},\"{name}\":{second}}}",
                 metadata.trim_end_matches('}')
             );
             assert!(
@@ -321,6 +334,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn discovery_reads_iss_parameter_support_defaulting_to_false() {
+        for (flag, supported) in [
+            (Value::Bool(true), true),
+            (Value::Bool(false), false),
+            (Value::Null, false),
+        ] {
+            let mut metadata = minimal_metadata();
+            metadata["authorization_response_iss_parameter_supported"] = flag.clone();
+            let configuration = discover_body(&serde_json::to_vec(&metadata).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                configuration.authorization_response_iss_parameter_supported,
+                supported,
+                "flag {flag} must read as {supported}"
+            );
+        }
+
+        // The flag is optional: an absent flag keeps the RFC 8414 default.
+        let configuration = discover_body(&serde_json::to_vec(&minimal_metadata()).unwrap())
+            .await
+            .unwrap();
+        assert!(!configuration.authorization_response_iss_parameter_supported);
     }
 
     #[tokio::test]

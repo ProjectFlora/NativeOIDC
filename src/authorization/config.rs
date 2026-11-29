@@ -17,6 +17,10 @@ pub struct ServiceConfiguration {
     pub(super) issuer: Option<String>,
     pub(super) jwks_uri: Option<Url>,
     pub(super) jwks_cache: JwksCache,
+    /// Whether the authorization server provides the `iss` parameter in
+    /// authorization responses, as read from the discovery metadata
+    /// (`authorization_response_iss_parameter_supported`, RFC 9207).
+    pub(super) authorization_response_iss_parameter_supported: bool,
 }
 
 impl ServiceConfiguration {
@@ -34,6 +38,7 @@ impl ServiceConfiguration {
             issuer: None,
             jwks_uri: None,
             jwks_cache: JwksCache::default(),
+            authorization_response_iss_parameter_supported: false,
         })
     }
 
