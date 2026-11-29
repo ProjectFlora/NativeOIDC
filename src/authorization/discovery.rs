@@ -349,8 +349,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(
-                configuration.authorization_response_iss_parameter_supported,
-                supported,
+                configuration.authorization_response_iss_parameter_supported, supported,
                 "flag {flag} must read as {supported}"
             );
         }
