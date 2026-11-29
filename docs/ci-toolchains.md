@@ -53,6 +53,16 @@ plain `Swatinem/rust-cache@v2` step does — so call sites that pass no
 action's exports), because `rust-cache` does not hash the NDK version or the
 API level on its own and changing either must start a fresh cache.
 
+The Apple lanes of `ci.yml`'s `apple_adapters` job pass
+`apple-xcode-<Xcode major>` (from `matrix.xcode`): the matrix lanes otherwise
+share the job's automatic key because `rust-cache` does not hash the Xcode
+selected by `setup-xcode`, while `ring`'s C build script sees a different
+compiler and SDK on the 27 lane and rebuilds itself and its dependents from
+that shared cache (#255). The two `xcode: '26'` configurations share one cache,
+since they use the same toolchain; only the simulator differs. The `apple` job
+of `release.yml` passes no key: it uses one pinned Xcode on one runner, and its
+distinct job id already separates its cache from the CI lanes.
+
 The automatic key also hashes the job's Rust environment: the installed
 toolchain versions, the lockfiles, and the environment variables that start
 with `CARGO`, `CC`, `CFLAGS`, `CXX`, `CMAKE`, or `RUST`. A job whose
