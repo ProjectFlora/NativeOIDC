@@ -1,4 +1,4 @@
-name: Rust CI
+name: CI
 
 on:
   pull_request:
@@ -58,7 +58,7 @@ jobs:
       - run: cargo test --locked --workspace --all-targets --all-features
 
   test:
-    name: Tests
+    name: Rust, Python, docs, and bindings
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
     runs-on: ubuntu-latest
@@ -119,7 +119,7 @@ jobs:
           retention-days: 14
 
   apple_adapters:
-    name: Apple adapters validation (Xcode ${{ matrix.xcode }}, iOS ${{ matrix.ios_simulator }})
+    name: Apple package and adapters validation (Xcode ${{ matrix.xcode }}, iOS ${{ matrix.ios_simulator }})
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: ${{ matrix.runner }}
@@ -190,8 +190,8 @@ jobs:
       # Linux `test` job (which runs the rest of the suite) skips them.
       - name: Test the zip normalizer against real ditto
         run: python3 -m unittest discover -s scripts -p 'test_normalize_zip.py' -k RealDittoTestCase -v
-      # The four Apple targets are built only in release, by Package Apple
-      # XCFramework; the package, consumer and Swift package checks use
+      # The four Apple targets are built only in release, by the XCFramework
+      # packaging step; the package, consumer and Swift package checks use
       # those slices. A debug build of the same targets was dropped because
       # no check used its output (#175). The host debug library that the
       # smoke test in check-apple-adapters.sh links against is built by
@@ -213,7 +213,7 @@ jobs:
           grep -F "rm -rf \"$GITHUB_WORKSPACE/target/apple/release-package\"" "$RUNNER_TEMP/guard.log"
       - name: Remove cached XCFramework package output
         run: rm -rf target/apple/release-package
-      - name: Package Apple XCFramework
+      - name: Package Apple XCFramework and run its macOS and iOS flow checks
         run: scripts/package-apple-xcframework.sh 0.0.0-ci
       - name: Validate current Apple package consumer
         run: scripts/check-apple-release-consumer.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
@@ -226,12 +226,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The required "Apple adapters validation" check. It passes when all
+  # The required "Apple validation" check. It passes when all
   # matrix configurations pass, or when the selection skipped them because
   # the change cannot affect Apple; a failure, a cancel, or a skip for any
   # other reason fails it.
   apple_validation:
-    name: Apple adapters validation
+    name: Apple validation
     needs: [changes, apple_adapters]
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -253,7 +253,7 @@ jobs:
       - run: scripts/check-spm-manifest.sh
 
   windows_core:
-    name: Windows core target validation
+    name: Windows package validation
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows != 'false') }}
     runs-on: windows-latest
@@ -272,8 +272,8 @@ jobs:
       - name: Build current Windows package and validate external consumers
         shell: pwsh
         run: |
-          scripts/package-windows.ps1 -Package target/windows-audit-package
-          scripts/check-windows-release-consumer.ps1 -Package target/windows-audit-package.zip
+          scripts/package-windows.ps1 -Package target/windows-package
+          scripts/check-windows-release-consumer.ps1 -Package target/windows-package.zip
       # The Authenticode check that the release consumer validation runs
       # with -RequireAuthenticodeSignature once releases are signed
       # (Issue #258). Packages are unsigned until then, so it must reject
@@ -282,7 +282,7 @@ jobs:
       - name: Self-test the Authenticode signature check
         shell: pwsh
         run: |
-          $unsigned = "target/windows-audit-package/native_oidc.dll"
+          $unsigned = "target/windows-package/native_oidc.dll"
           # The check must fail, and only with the expected Authenticode
           # rejection of an unsigned file. A failure for any other reason
           # (a missing file, a script fault, or a later build or consumer
@@ -302,12 +302,12 @@ jobs:
             Write-Output "The ${What} was rejected as expected: ${message}"
           }
           Assert-AuthenticodeRejection -What "unsigned DLL $unsigned" { scripts/check-authenticode-signature.ps1 -Path $unsigned }
-          Assert-AuthenticodeRejection -What "packaged DLL" { scripts/check-windows-release-consumer.ps1 -Package target/windows-audit-package.zip -RequireAuthenticodeSignature }
+          Assert-AuthenticodeRejection -What "packaged DLL" { scripts/check-windows-release-consumer.ps1 -Package target/windows-package.zip -RequireAuthenticodeSignature }
           scripts/check-authenticode-signature.ps1 -Path (Join-Path $PSHOME "pwsh.exe") -ExpectedSigner "Microsoft Corporation"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows-audit-package
-          path: target/windows-audit-package.zip
+          name: windows-package
+          path: target/windows-package.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -320,7 +320,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: windows-audit-package
+          name: windows-package
           path: dist
       - name: Record and verify client host
         shell: pwsh
@@ -334,10 +334,10 @@ jobs:
           $record | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - name: Execute x64 C++ and .NET consumers on Windows 11
         shell: pwsh
-        run: scripts/check-windows-release-consumer.ps1 -Package dist/windows-audit-package.zip
+        run: scripts/check-windows-release-consumer.ps1 -Package dist/windows-package.zip
 
   android_adapters:
-    name: Android adapters validation
+    name: Android package and adapters validation
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.android != 'false') }}
     runs-on: ubuntu-latest
@@ -373,10 +373,10 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
       # The emulator tests run on the minSdk (API 28) and on the compileSdk and
       # consumer targetSdk (API 35), one after the other in this job, so the
-      # required "Android adapters validation" check covers both (#166). The
+      # required "Android package and adapters validation" check covers both (#166). The
       # levels are the setup-android action's exports (ANDROID_API_LEVEL,
       # ANDROID_COMPILE_SDK).
-      - name: Run Android callback tests on an emulator (API 28)
+      - name: Run Android callback and release consumer tests on an emulator (API 28)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
@@ -389,7 +389,7 @@ jobs:
             scripts/check-android-release-consumer.sh native/android/build/outputs/aar/native-oidc-android-release.aar
       # Runs even when the API 28 step fails, so each level reports its own
       # result. It still needs the release AAR and KVM from the steps above.
-      - name: Run Android callback tests on an emulator (API 35)
+      - name: Run Android callback and release consumer tests on an emulator (API 35)
         if: ${{ !cancelled() && steps.android_release_aar.outcome == 'success' && steps.android_emulator_kvm.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -433,10 +433,10 @@ jobs:
             echo "ORG_GRADLE_PROJECT_signingInMemoryKeyPassword=ci-ci-ci"
           } >> "$GITHUB_ENV"
           rm -rf "$gnupg"
-      - name: Verify Maven Central publication contents
+      - name: Verify the local Maven publication bundle
         env:
           BUNDLE_OUT: ${{ runner.temp }}/central-bundle.zip
-        run: scripts/check-android-maven-publication.sh 0.0.0
+        run: scripts/check-android-maven-bundle.sh 0.0.0
       - name: Show the signed Central bundle
         run: |
           {
@@ -562,12 +562,12 @@ jobs:
             const selectionKnown = '${{ needs.changes.result }}' === 'success';
             const checks = [
               ['MSRV', '${{ needs.msrv.result }}', '${{ needs.changes.outputs.msrv }}'],
-              ['Tests', '${{ needs.test.result }}', '${{ needs.changes.outputs.test }}'],
+              ['Rust, Python, docs, and bindings', '${{ needs.test.result }}', '${{ needs.changes.outputs.test }}'],
               ['Dependency licenses', '${{ needs.licenses.result }}', '${{ needs.changes.outputs.licenses }}'],
-              ['Apple adapters validation', '${{ needs.apple_adapters.result }}', '${{ needs.changes.outputs.apple }}'],
+              ['Apple package and adapters validation', '${{ needs.apple_adapters.result }}', '${{ needs.changes.outputs.apple }}'],
               ['Swift package manifest is consistent', '${{ needs.spm_manifest.result }}', '${{ needs.changes.outputs.spm_manifest }}'],
-              ['Android adapters validation', '${{ needs.android_adapters.result }}', '${{ needs.changes.outputs.android }}'],
-              ['Windows core target validation', '${{ needs.windows_core.result }}', '${{ needs.changes.outputs.windows }}'],
+              ['Android package and adapters validation', '${{ needs.android_adapters.result }}', '${{ needs.changes.outputs.android }}'],
+              ['Windows package validation', '${{ needs.windows_core.result }}', '${{ needs.changes.outputs.windows }}'],
               ['Windows 11 client consumers (x64 emulation)', '${{ needs.windows_client.result }}', '${{ needs.changes.outputs.windows }}'],
               ['Formatting and Clippy', '${{ needs.lint.result }}', '${{ needs.changes.outputs.lint }}'],
             ];

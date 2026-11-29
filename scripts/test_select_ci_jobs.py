@@ -18,7 +18,7 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/agent-precheck.sh"), set())
 
     def test_release_documentation_runs_tests(self):
-        # The Tests job builds and checks the release documentation set.
+        # The `test` job builds and checks the release documentation set.
         self.assertEqual(selected("README.md", "docs/user-guide.md", "ROADMAP.md", "FEATURE_MATRIX.md"), {"test"})
         self.assertEqual(selected("scripts/build-release-docs.py"), {"test"})
         self.assertEqual(selected("scripts/check-release-docs.py"), {"test"})
@@ -106,7 +106,7 @@ class SharedInputTests(unittest.TestCase):
 
     def test_release_documentation_set_inputs_run_tests(self):
         # Every repository file the release documentation set ships must
-        # select the Tests job, which builds and checks the set; a guide
+        # select the `test` job, which builds and checks the set; a guide
         # that starts linking a new file is caught here.
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         spec = importlib.util.spec_from_file_location(

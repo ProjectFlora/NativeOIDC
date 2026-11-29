@@ -92,17 +92,19 @@ previous release (see [Release notes range](#release-notes-range)).
 The Apple jobs build and validate with the Xcode the `setup-xcode`
 composite action selects (a stable Xcode 26.x, since App Store Connect
 requires Xcode 26 or later), the same version in `release.yml` and
-`release-consumer.yml`. Check the **Build Apple release package** step
-summary for the recorded Rust and Xcode versions and the iOS simulator
-runtime the iOS flow ran on. To change the Xcode version, update the
-runner label and the action's `version` input together, after checking
+`release-consumer.yml`. In the **Build Apple release package and run its
+tests** job, the **Record toolchain versions** step summary records the
+Rust and Xcode versions, and the `scripts/package-apple-xcframework.sh`
+step summary records the iOS simulator runtime the iOS flow ran on. To
+change the Xcode version, update the runner label and the action's `version` input together, after checking
 the
 [runner-images README](https://github.com/actions/runner-images/tree/main/images/macos)
 for the image's installed Xcode versions and simulator runtimes.
 [docs/ci-toolchains.md](ci-toolchains.md) records where the pin lives
 and how to bump it.
 
-The **Build release documentation set** step summary gives the
+In the **Build and validate the release documentation set** job, the
+**Build and validate the documentation set** step summary gives the
 documentation set's file count, the SHA-256 of the archive (the set is
 assembled twice and both assemblies must be identical), and which language
 guides still being written are present; an absent guide names its tracking
@@ -168,7 +170,7 @@ After the GitHub Release is created, the `publish_maven` job publishes
    see [the Maven Central state](#the-maven-central-state)). A version that
    is already complete on Maven Central with the same AAR passes here.
 3. Otherwise it builds the signed Central bundle with
-   `scripts/check-android-maven-publication.sh`. Gradle adopts the Release
+   `scripts/check-android-maven-bundle.sh`. Gradle adopts the Release
    AAR instead of building one (`-PadoptedAar`, with the AAR build excluded),
    so the job runs no Rust NDK build. The POM, the module metadata, and the
    sources and javadoc jars are generated from the tag. The check requires
@@ -322,7 +324,7 @@ locations). The notices are generated, never edited by hand:
 - The Apple packaging script, the Android release build
   (`generateLicenseNotices`) and `scripts/package-windows.ps1` (after the
   workflow step that runs the script) put the files into the packages.
-  The consumer checks and `scripts/check-android-maven-publication.sh`
+  The consumer checks and `scripts/check-android-maven-bundle.sh`
   fail when a package lacks them; the Android consumer check also requires
   them in the consumer app's APK.
 - `cargo deny check licenses` (`deny.toml`) runs in CI and in the release

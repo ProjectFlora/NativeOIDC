@@ -26,7 +26,7 @@
 # Maven signing step, after a full build.
 #
 # GPG_PRIVATE_KEY is required. This differs from
-# check-android-maven-publication.sh, which skips its signature checks when
+# check-android-maven-bundle.sh, which skips its signature checks when
 # the signing key is unset: this check runs on every release dispatch
 # (candidate and publish), and a missing secret would break the Maven
 # Central publication, so it fails loudly instead of skipping.

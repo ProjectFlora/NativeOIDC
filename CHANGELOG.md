@@ -71,6 +71,21 @@ interoperability testing and support policies are still evolving. Each release r
   "authorization or token endpoint URL is invalid", because it is also
   returned for the revocation, end-session, and JWKS endpoints. The status
   is unchanged ([#254](https://github.com/ProjectFlora/NativeOIDC/issues/254)).
+- CI and release workflow names describe what they run. The `Rust CI`
+  workflow is `CI`; the required checks `Tests`, `Apple adapters
+  validation`, `Android adapters validation`, and `Windows core target
+  validation` are `Rust, Python, docs, and bindings`, `Apple validation`,
+  `Android package and adapters validation`, and `Windows package
+  validation`; the Apple matrix jobs are `Apple package and adapters
+  validation (…)`; the release package jobs add "and run its tests"; the
+  step `Verify Maven Central publication contents` is `Verify the local
+  Maven publication bundle`, and the CI packaging and emulator steps name
+  the flow and consumer checks they also run; `scripts/check-android-maven-publication.sh` is
+  `scripts/check-android-maven-bundle.sh`; and the CI Windows package
+  artifact is `windows-package`. Nothing they verify changed. Earlier
+  entries keep the old names. The name audit is in
+  [docs/ci-job-selection.md](docs/ci-job-selection.md#name-audit)
+  ([#253](https://github.com/ProjectFlora/NativeOIDC/issues/253)).
 
 ### Distribution
 

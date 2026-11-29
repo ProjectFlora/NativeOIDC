@@ -1,7 +1,7 @@
 """Tests for scripts/build-release-docs.py.
 
 Each test builds a small repository tree and rustdoc tree in a temporary
-directory. The CI Tests job also builds the real set from the checkout
+directory. The CI `test` job also builds the real set from the checkout
 and validates it with scripts/check-release-docs.py.
 
 Run with: python3 -m unittest discover -s scripts -p 'test_*.py'
