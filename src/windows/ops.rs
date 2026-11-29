@@ -455,44 +455,41 @@ mod tests {
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
         };
-        let result =
-            authorize_with_browser(request, CancellationHandle::new(), move |url| {
-                let redirect = url
-                    .query_pairs()
-                    .find_map(|(name, value)| {
-                        (name == "redirect_uri").then_some(value.into_owned())
-                    })
-                    .unwrap();
-                let state = url
-                    .query_pairs()
-                    .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
-                    .unwrap();
-                let mut callback = Url::parse(&redirect).unwrap();
-                callback
-                    .query_pairs_mut()
-                    .append_pair("code", "authorization-code")
-                    .append_pair("state", &state)
-                    .append_pair("iss", "https://attacker.example");
-                let target = format!(
-                    "{}?{}",
-                    callback.path(),
-                    callback.query().expect("callback has query parameters")
-                );
-                let port = callback.port().unwrap();
-                tokio::spawn(async move {
-                    let _ = send_request(port, &target).await;
-                });
-                Ok(())
-            })
-            .await;
+        let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
+            let redirect = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
+                .unwrap();
+            let state = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                .unwrap();
+            let mut callback = Url::parse(&redirect).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", "authorization-code")
+                .append_pair("state", &state)
+                .append_pair("iss", "https://attacker.example");
+            let target = format!(
+                "{}?{}",
+                callback.path(),
+                callback.query().expect("callback has query parameters")
+            );
+            let port = callback.port().unwrap();
+            tokio::spawn(async move {
+                let _ = send_request(port, &target).await;
+            });
+            Ok(())
+        })
+        .await;
 
         // The mismatched iss fails core validation before the token
         // exchange, so no token request is made.
         assert!(matches!(
             result,
-            Err(WindowsOperationError::Core(AuthError::InvalidAuthorizationResponse(
-                "iss does not match the configured issuer"
-            )))
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidAuthorizationResponse("iss does not match the configured issuer")
+            ))
         ));
     }
 
@@ -527,9 +524,7 @@ mod tests {
         let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
             let redirect = url
                 .query_pairs()
-                .find_map(|(name, value)| {
-                    (name == "redirect_uri").then_some(value.into_owned())
-                })
+                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
                 .unwrap();
             let state = url
                 .query_pairs()
