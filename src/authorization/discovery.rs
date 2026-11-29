@@ -89,8 +89,7 @@ impl ServiceConfiguration {
             jwks_uri,
             jwks_cache: JwksCache::default(),
             authorization_response_iss_parameter_supported: metadata
-                .authorization_response_iss_parameter_supported
-                .unwrap_or(false),
+                .authorization_response_iss_parameter_supported,
         })
     }
 }
@@ -105,8 +104,10 @@ struct DiscoveryMetadata {
     registration_endpoint: Option<String>,
     jwks_uri: Option<String>,
     /// RFC 9207: whether the authorization server provides the `iss`
-    /// parameter in authorization responses. Absent means `false`.
-    authorization_response_iss_parameter_supported: Option<bool>,
+    /// parameter in authorization responses. Absent means `false`; a present
+    /// value must be a boolean (an explicit `null` is rejected).
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: bool,
 }
 
 fn oidc_discovery_url(issuer: &Url) -> Result<Url> {
@@ -215,6 +216,17 @@ mod tests {
                 "accepted duplicate {name}"
             );
         }
+        // Unlike the optional endpoints above, where `null` means absent, an
+        // explicit `null` is a present non-boolean value for the RFC 9207 flag.
+        let mut metadata = minimal_metadata();
+        metadata["authorization_response_iss_parameter_supported"] = Value::Null;
+        assert!(
+            matches!(
+                discover_body(&serde_json::to_vec(&metadata).unwrap()).await,
+                Err(AuthError::InvalidDiscoveryMetadata(_))
+            ),
+            "accepted explicit null for authorization_response_iss_parameter_supported"
+        );
         for body in [br#"[]"#.as_slice(), br#"null"#, br#"{} {}"#, br#"{"issuer":"https://issuer.example/","iss\u0075er":"https://other.example/","authorization_endpoint":"https://issuer.example/a","token_endpoint":"https://issuer.example/t"}"#] {
             assert!(matches!(discover_body(body).await, Err(AuthError::InvalidDiscoveryMetadata(_))));
         }
@@ -338,11 +350,7 @@ mod tests {
 
     #[tokio::test]
     async fn discovery_reads_iss_parameter_support_defaulting_to_false() {
-        for (flag, supported) in [
-            (Value::Bool(true), true),
-            (Value::Bool(false), false),
-            (Value::Null, false),
-        ] {
+        for (flag, supported) in [(Value::Bool(true), true), (Value::Bool(false), false)] {
             let mut metadata = minimal_metadata();
             metadata["authorization_response_iss_parameter_supported"] = flag.clone();
             let configuration = discover_body(&serde_json::to_vec(&metadata).unwrap())
