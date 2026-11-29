@@ -63,7 +63,12 @@ This roadmap tracks work remaining for the initial scope in
   callback for the registered redirect. Unrelated callbacks are ignored
   (loopback requests to another path receive 404); malformed matching
   callbacks and state mismatches terminate with an invalid-response error, and
-  matching OAuth errors remain authorization-server errors. Explicit
+  matching OAuth errors remain authorization-server errors. A callback whose
+  `iss` does not exactly equal the configured issuer (RFC 9207 §2.4) also
+  terminates with an invalid-response error — including for OAuth error
+  responses, which must not be assumed to originate from the intended
+  server — and a callback without `iss` is rejected when the discovery
+  metadata says the authorization server supports the parameter. Explicit
   cancellation and platform-reported user dismissal return `Cancelled` and
   clean up listeners and active work. There is no implicit timeout; the host
   owns timeout policy.
