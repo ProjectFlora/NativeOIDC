@@ -70,7 +70,7 @@ RULES = (
     # Swift package and Apple adapters.
     (("Package.swift",), {"apple", "spm_manifest"}, "Swift package manifest"),
     (("Sources/NativeOIDC/native_oidc.swift",), {"apple", "test"}, "generated Swift bindings"),
-    # The Tests job builds and checks the release documentation set, which
+    # The `test` job builds and checks the release documentation set, which
     # ships the files the documentation links (scripts/build-release-docs.py),
     # so the rules for those files also select it.
     (("Sources/**", "SwiftTests/**", "native/apple/**", "native/consumer-smoke/apple/**"),
@@ -83,7 +83,7 @@ RULES = (
     (("native/android/**", "native/consumer-smoke/android/**"), {"android", "test"},
      "Android adapter, tests or consumer"),
     (("native/windows/**", "native/consumer-smoke/windows/**"), {"windows", "test"}, "Windows adapter or consumer"),
-    # Scripts. The Tests job runs every scripts/test_*.py, so each script
+    # Scripts. The `test` job runs every scripts/test_*.py, so each script
     # also selects it.
     (("scripts/generate-bindings.sh",), {"test", "apple", "android"}, "binding generation script"),
     (("scripts/generate-third-party-licenses.sh",), {"test", "licenses"} | PACKAGES, "license notice script"),
@@ -99,13 +99,13 @@ RULES = (
       "scripts/package-apple-xcframework.sh", "scripts/select_ios_simulator.py"),
      {"test", "apple"}, "Apple CI script"),
     (("scripts/check-android-targets.sh", "scripts/check-android-release-consumer.sh",
-      "scripts/check-android-maven-publication.sh"),
+      "scripts/check-android-maven-bundle.sh"),
      {"test", "android"}, "Android CI script"),
     (("scripts/package-windows.ps1", "scripts/check-windows-release-consumer.ps1",
       "scripts/check-authenticode-signature.ps1"),
      {"test", "windows"}, "Windows CI script"),
     # Used only by the release workflows, which keep their full checks, or
-    # by the manual real-browser verification; the Tests job runs their
+    # by the manual real-browser verification; the `test` job runs their
     # unit tests.
     (("scripts/android_maven_central_release.py", "scripts/download-release-aar.sh",
       "scripts/check-android-maven-consumer.sh", "scripts/check-android-maven-publication-status.sh",
@@ -114,9 +114,9 @@ RULES = (
       "scripts/real_browser_mock_provider.py", "scripts/test_*.py"),
      {"test"}, "release-only or manual script, or script unit test"),
     (("scripts/build-release-docs.py", "scripts/check-release-docs.py"), {"test"},
-     "release documentation set scripts (run by the Tests job)"),
+     "release documentation set scripts (run by the test job)"),
     # Documentation. The documentation index and the files it links make up
-    # the release documentation set, which the Tests job builds and checks.
+    # the release documentation set, which the `test` job builds and checks.
     (("docs/agent-workflows/**",), frozenset(), "agent workflow documentation (not in the release documentation set)"),
     (("scripts/agent-precheck.sh",), frozenset(), "agent workflow precheck (run only by Orca automations)"),
     (("README.md", "ROADMAP.md", "FEATURE_MATRIX.md", "docs/**"), {"test"}, "release documentation set"),

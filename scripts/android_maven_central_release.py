@@ -105,7 +105,7 @@ def central_files(version: str) -> list[str]:
     """The publication's files: the set the availability gate checks.
 
     The same files as scripts/verify-android-maven-consumer.sh and
-    scripts/check-android-maven-publication.sh.
+    scripts/check-android-maven-bundle.sh.
     """
     base = f"{ARTIFACT}-{version}"
     files = [f"{base}.aar", f"{base}.pom", f"{base}.module", f"{base}-sources.jar", f"{base}-javadoc.jar"]

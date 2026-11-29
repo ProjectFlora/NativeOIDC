@@ -168,7 +168,7 @@ After the GitHub Release is created, the `publish_maven` job publishes
    see [the Maven Central state](#the-maven-central-state)). A version that
    is already complete on Maven Central with the same AAR passes here.
 3. Otherwise it builds the signed Central bundle with
-   `scripts/check-android-maven-publication.sh`. Gradle adopts the Release
+   `scripts/check-android-maven-bundle.sh`. Gradle adopts the Release
    AAR instead of building one (`-PadoptedAar`, with the AAR build excluded),
    so the job runs no Rust NDK build. The POM, the module metadata, and the
    sources and javadoc jars are generated from the tag. The check requires
@@ -322,7 +322,7 @@ locations). The notices are generated, never edited by hand:
 - The Apple packaging script, the Android release build
   (`generateLicenseNotices`) and `scripts/package-windows.ps1` (after the
   workflow step that runs the script) put the files into the packages.
-  The consumer checks and `scripts/check-android-maven-publication.sh`
+  The consumer checks and `scripts/check-android-maven-bundle.sh`
   fail when a package lacks them; the Android consumer check also requires
   them in the consumer app's APK.
 - `cargo deny check licenses` (`deny.toml`) runs in CI and in the release

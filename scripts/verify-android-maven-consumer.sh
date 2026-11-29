@@ -48,7 +48,7 @@ RETRY_INTERVAL="${VERIFY_RETRY_INTERVAL:-60}"
 
 central_base="${MAVEN_CENTRAL_BASE_URL:-https://repo.maven.apache.org/maven2}"
 # The group's Maven path (native/android/build.gradle.kts) and the full
-# publication, the file set scripts/check-android-maven-publication.sh
+# publication, the file set scripts/check-android-maven-bundle.sh
 # verifies locally before the upload (Issue #131).
 base_path="net/project-flora/nativeoidc/native-oidc-android/${VERSION}"
 artifact_files=(

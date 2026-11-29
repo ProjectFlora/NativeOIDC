@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Checks the Android Maven publication bundle locally (it does not contact
+# Maven Central; check-android-maven-publication-status.sh does that).
+#
 # Publishes the Android library to a throwaway local Maven repository and
 # checks the files Maven Central requires: the AAR with both Rust ABIs, a POM
 # with complete metadata and the transitive dependencies, and the sources and
