@@ -12,6 +12,11 @@
 # or "none" for an unset field; omitted filters accept every value. The check
 # stays broad: when in doubt (for example, the issue fields cannot be read) it
 # lets the run start, and the agent decides with the workflow rules.
+#
+# A run that starts and finds nothing to do is acceptable; a run skipped while
+# work is waiting is not. The precheck only skips what is clearly idle, and it
+# does not try to apply every rule of the workflow (handled feedback IDs, the
+# full final-report criteria): the run does that.
 
 set -uo pipefail
 
@@ -70,6 +75,14 @@ repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)" || {
   exit 1
 }
 
+# Agent posts need both the agent's account and the marker ("Telling
+# posters apart" in common-rules.md). The agent posts as the gh account.
+agent_login="$(gh api user --jq .login 2>/dev/null)"
+if ! [[ "$agent_login" =~ ^[A-Za-z0-9-]+$ ]]; then
+  work_found "the gh account name could not be read; the run will report it"
+fi
+is_agent="((.user.login // \"\") == \"$agent_login\" and ((.body // \"\") | startswith(\"<!-- agent-workflow\")))"
+
 filters_set=0
 [ -n "$priorities$efforts$implement_efforts" ] && filters_set=1
 
@@ -103,46 +116,84 @@ candidate() {
   work_found "$reason (Priority $priority, Effort $effort)"
 }
 
+# Lists stop at list_limit items. A list that reaches it prints "CAPPED"
+# instead, and the run starts: the items past the limit cannot be checked.
+list_limit=100
+capped() {
+  [ "$1" = CAPPED ] && work_found "$2 reached the list limit ($list_limit); the run will check the rest"
+}
+
+# Open issues with a label. A list that cannot be read starts the run, so
+# that a failed read cannot hide waiting work.
 list_issues() {
-  gh issue list -R "$repo" --state open --label "$1" --limit 100 --json number --jq '.[].number'
+  issues="$(gh issue list -R "$repo" --state open --label "$1" --limit "$list_limit" \
+    --json number --jq "if length >= $list_limit then \"CAPPED\" else .[].number end")" ||
+    work_found "the open $1 issues could not be read; the run will report it"
+  capped "$issues" "the open $1 issues"
 }
 
 # Issues waiting to be started or resumed.
 if has_phase plan; then
-  for number in $(list_issues agent-plan); do
+  list_issues agent-plan
+  for number in $issues; do
     candidate "$number" efforts "agent-plan issue #$number"
   done
 fi
 if has_phase implement; then
-  for number in $(list_issues agent-implement); do
+  list_issues agent-implement
+  for number in $issues; do
     candidate "$number" implement "agent-implement issue #$number"
   done
 fi
 if has_phase plan && has_phase implement; then
-  for number in $(list_issues agent-ready); do
+  list_issues agent-ready
+  for number in $issues; do
     candidate "$number" efforts "agent-ready issue #$number"
   done
 fi
 
 # Open agent PRs with the issue each one closes.
-prs="$(gh pr list -R "$repo" --state open --label agent-pr --limit 100 \
+# Without it, the PR loops would be skipped and issues with a PR could look
+# stalled, so a failed read starts the run.
+if ! prs="$(gh pr list -R "$repo" --state open --label agent-pr --limit "$list_limit" \
   --json number,mergeable,closingIssuesReferences \
-  --jq '.[] | "\(.number) \(.mergeable) \(.closingIssuesReferences[0].number // "")"')"
+  --jq "if length >= $list_limit then \"CAPPED\" else"' .[] | "\(.number) \(.mergeable) \(.closingIssuesReferences[0].number // "")" end')"; then
+  work_found "the open agent PRs could not be read; the run will report it"
+fi
+capped "$prs" "the open agent PRs"
 pr_issues="$(awk '{ if ($3 != "") print $3 }' <<< "$prs")"
 
-# Newest creation time of agent posts (marker = true) or of other posts
-# (marker = false) on a PR: issue comments, review comments, and reviews.
+# newest <path> <time field> <agent: true|false>: the newest time of agent
+# posts (true) or of other posts (false) across every page of a list.
+# --paginate applies the filter per page, so take the maximum of the pages.
+# Fails when any page cannot be read (pipefail keeps gh's status).
+newest() {
+  gh api --paginate "repos/$repo/$1?per_page=100" \
+    --jq "[.[] | select($is_agent == $3) | .$2] | max // empty" | sort | tail -n 1
+}
+
+# Newest agent post (true) or other post (false) on a PR: issue comments,
+# review comments, and reviews. Fails when any of them cannot be read.
 newest_post() {
-  local number="$1" marker="$2" filter
-  filter="[.[] | select(((.body // \"\") | startswith(\"<!-- agent-workflow\")) == $marker)"
-  {
-    gh api "repos/$repo/issues/$number/comments?per_page=100" \
-      --jq "$filter | .created_at] | max // empty"
-    gh api "repos/$repo/pulls/$number/comments?per_page=100" \
-      --jq "$filter | .created_at] | max // empty"
-    gh api "repos/$repo/pulls/$number/reviews?per_page=100" \
-      --jq "$filter | .submitted_at] | max // empty"
-  } | sort | tail -n 1
+  local number="$1" agent="$2" issue_comments review_comments reviews
+  issue_comments="$(newest "issues/$number/comments" created_at "$agent")" || return 1
+  review_comments="$(newest "pulls/$number/comments" created_at "$agent")" || return 1
+  reviews="$(newest "pulls/$number/reviews" submitted_at "$agent")" || return 1
+  printf '%s\n' "$issue_comments" "$review_comments" "$reviews" | sort | tail -n 1
+}
+
+# Prints one line per unresolved review thread that Orca Bot opened (agent
+# account, orca-bot marker) on a PR, across every page. Fails on a read error.
+orca_open_threads() {
+  gh api graphql --paginate -F owner="${repo%%/*}" -F name="${repo#*/}" -F number="$1" \
+    -f query='query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+        reviewThreads(first: 100, after: $endCursor) {
+          nodes { isResolved comments(first: 1) { nodes { author { login } body } } }
+          pageInfo { hasNextPage endCursor } } } } }' \
+    --jq ".data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
+      | select(.comments.nodes[0] | (.author.login // \"\") == \"$agent_login\"
+        and ((.body // \"\") | startswith(\"<!-- orca-bot -->\"))) | \"open\""
 }
 
 # The PR filters use the linked issue; a PR without one cannot be filtered.
@@ -157,19 +208,94 @@ pr_candidate() {
 if has_phase pr && [ -n "$prs" ]; then
   while read -r number mergeable issue; do
     [ -z "$number" ] && continue
+    # A PR whose issue is agent-in-progress is in the PR phase: CI, feedback,
+    # a resumed pause, or the final report may need the run, and telling
+    # which one applies takes the full workflow rules. Always start the run
+    # for it; a run that finds nothing to do is acceptable. agent-ready
+    # counts too: a PR-only run takes over a legacy PR-phase pause resumed
+    # with that label ("Pauses posted before the phase split" in
+    # issue-to-pr.md), and the run decides whether the marker applies.
+    issue_labels=""
+    if [ -n "$issue" ]; then
+      if ! issue_labels="$(gh api "repos/$repo/issues/$issue" \
+        --jq '[.labels[].name] | join(",")' 2>/dev/null)"; then
+        pr_candidate "$number" "$issue" "PR #$number: the labels of issue #$issue could not be read"
+        continue
+      fi
+      case ",$issue_labels," in
+        *,agent-in-progress,*|*,agent-ready,*)
+          pr_candidate "$number" "$issue" "PR #$number may be in the PR phase (issue #$issue: $issue_labels)"
+          continue
+          ;;
+      esac
+    fi
     if [ "$mergeable" = "CONFLICTING" ]; then
       pr_candidate "$number" "$issue" "PR #$number conflicts with the base branch"
       continue
     fi
+    # gh pr checks exits 0 when every check passed and 8 while some are
+    # pending, which is not a regression. Any other status is a failed check
+    # or a failed lookup (for example, 4 when authentication is required),
+    # and either one wakes the run.
     gh pr checks "$number" -R "$repo" >/dev/null 2>&1
-    if [ $? -eq 1 ]; then
-      pr_candidate "$number" "$issue" "PR #$number has failing checks"
+    checks_status=$?
+    if [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ]; then
+      pr_candidate "$number" "$issue" "PR #$number has failing checks, or its checks could not be read (gh pr checks exit $checks_status)"
       continue
     fi
-    last_agent="$(newest_post "$number" true)"
-    last_other="$(newest_post "$number" false)"
+    # An incomplete read could hide feedback, so it wakes the run.
+    if ! last_agent="$(newest_post "$number" true)" ||
+      ! last_other="$(newest_post "$number" false)"; then
+      pr_candidate "$number" "$issue" "PR #$number: the activity could not be read"
+      continue
+    fi
     if [ -n "$last_other" ] && [[ "$last_other" > "$last_agent" ]]; then
       pr_candidate "$number" "$issue" "PR #$number has activity after the last agent post"
+      continue
+    fi
+    # A reported PR (agent-done) also regresses without a new post
+    # ("Rechecking reported PRs" in issue-to-pr.md): its head changed after
+    # the final report, or an Orca Bot thread was reopened. A lookup that
+    # fails wakes the run, so that a broken call cannot skip the recheck.
+    case ",$issue_labels," in
+      *,agent-done,*) ;;
+      *) continue ;;
+    esac
+    head_sha="$(gh api "repos/$repo/pulls/$number" --jq '.head.sha' 2>/dev/null)"
+    if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+      pr_candidate "$number" "$issue" "PR #$number: the head SHA could not be read"
+      continue
+    fi
+    # One "created_at head" line per final report (common-rules.md), across
+    # all pages; the newest one is the latest final report.
+    if ! reports="$(gh api --paginate "repos/$repo/issues/$number/comments?per_page=100" \
+      --jq ".[] | select($is_agent)"' | select(.body | startswith("<!-- agent-workflow:final-report "))
+        | "\(.created_at) \((.body | capture("^<!-- agent-workflow:final-report head=(?<h>[0-9a-f]{40}) -->") | .h) // "unreadable")"' \
+      2>/dev/null)"; then
+      pr_candidate "$number" "$issue" "PR #$number: the comments could not be read to recheck the report"
+      continue
+    fi
+    latest_report="$(sort <<< "$reports" | tail -n 1)"
+    report_time="$(awk '{ print $1 }' <<< "$latest_report")"
+    reported_head="$(awk '{ print $2 }' <<< "$latest_report")"
+    if [ "$reported_head" != "$head_sha" ]; then
+      pr_candidate "$number" "$issue" "PR #$number: the head $head_sha differs from the latest final report (${reported_head:-none found})"
+      continue
+    fi
+    # Feedback that arrived after the report may still be unhandled even when
+    # a later agent post (such as a "could not confirm" note) hides it from
+    # the activity check above; the run checks the Handled: lines. A post in
+    # the same second as the report counts too (timestamps have 1 s steps).
+    if [ -n "$last_other" ] && ! [[ "$last_other" < "$report_time" ]]; then
+      pr_candidate "$number" "$issue" "PR #$number has a post at or after its latest final report"
+      continue
+    fi
+    if ! orca_threads="$(orca_open_threads "$number")"; then
+      pr_candidate "$number" "$issue" "PR #$number: the review threads could not be read"
+      continue
+    fi
+    if [ -n "$orca_threads" ]; then
+      pr_candidate "$number" "$issue" "PR #$number was reported, but has an unresolved Orca Bot thread"
     fi
   done <<< "$prs"
 fi
@@ -178,10 +304,11 @@ fi
 # pause): a comment on the issue newer than the last agent comment there.
 if has_phase pr && [ -n "$pr_issues" ]; then
   for number in $pr_issues; do
-    last_agent="$(gh api "repos/$repo/issues/$number/comments?per_page=100" \
-      --jq '[.[] | select((.body // "") | startswith("<!-- agent-workflow")) | .created_at] | max // empty')"
-    last_other="$(gh api "repos/$repo/issues/$number/comments?per_page=100" \
-      --jq '[.[] | select(((.body // "") | startswith("<!-- agent-workflow")) | not) | .created_at] | max // empty')"
+    if ! last_agent="$(newest "issues/$number/comments" created_at true)" ||
+      ! last_other="$(newest "issues/$number/comments" created_at false)"; then
+      candidate "$number" efforts "issue #$number: the comments could not be read"
+      continue
+    fi
     if [ -n "$last_other" ] && [[ "$last_other" > "$last_agent" ]]; then
       candidate "$number" efforts "issue #$number has a comment after the last agent comment"
     fi
@@ -192,9 +319,12 @@ fi
 # updates for 2 hours. It may resume the plan or the implement phase, so
 # either Effort filter may apply.
 if has_phase plan || has_phase implement; then
-  stalled="$(gh issue list -R "$repo" --state open --label agent-in-progress --limit 100 \
+  if ! stalled="$(gh issue list -R "$repo" --state open --label agent-in-progress --limit "$list_limit" \
     --json number,updatedAt \
-    --jq '.[] | select((now - (.updatedAt | fromdateiso8601)) > 7200) | .number')"
+    --jq "if length >= $list_limit then \"CAPPED\" else"' .[] | select((now - (.updatedAt | fromdateiso8601)) > 7200) | .number end')"; then
+    work_found "the open agent-in-progress issues could not be read; the run will report it"
+  fi
+  capped "$stalled" "the open agent-in-progress issues"
   for number in $stalled; do
     if ! grep -qx "$number" <<< "$pr_issues"; then
       candidate "$number" either "issue #$number looks stalled"
