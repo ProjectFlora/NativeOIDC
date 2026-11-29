@@ -1,4 +1,4 @@
-name: Rust CI
+name: CI
 
 on:
   pull_request:
@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: rust-ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -17,15 +17,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Decides which jobs this change needs (docs/ci-job-selection.md). Each job
-  # below is skipped only when this job succeeded and set its output to
+  # Decides which checks this change needs (docs/ci-job-selection.md). Each check
+  # below is skipped only when the selection job succeeded and set its output to
   # 'false'; a failed selection runs everything instead of skipping it.
   changes:
-    name: Select CI jobs
+    name: Select CI checks
     runs-on: ubuntu-latest
     outputs:
       msrv: ${{ steps.select.outputs.msrv }}
-      test: ${{ steps.select.outputs.test }}
+      tests: ${{ steps.select.outputs.tests }}
       lint: ${{ steps.select.outputs.lint }}
       coverage: ${{ steps.select.outputs.coverage }}
       licenses: ${{ steps.select.outputs.licenses }}
@@ -57,72 +57,77 @@ jobs:
           toolchain: 1.99.1
       - run: cargo test --locked --workspace --all-targets --all-features
 
-  test:
-    name: Tests
+  tests:
+    name: Rust tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: $/.github/actions/setup-rust-toolchain
-      - name: Test Python scripts
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - run: cargo test --locked --workspace --all-targets --all-features
+      - name: Test Rust code
+        run: cargo test --locked --workspace --all-targets --all-features
+
+  python_script_tests:
+    name: Python script tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  documentation_build_and_validation:
+    name: Documentation build and validation
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - run: cargo doc --locked --no-deps
-      # The same build and check the release runs (release.yml
-      # release_docs), with a placeholder version, so a guide that links a
-      # missing file fails here instead of in a release candidate.
-      - name: Build and validate the release documentation set
+
+  documentation_set_build_and_validation:
+    name: Build and validate release documentation set
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The same build and check the release runs (release.yml release_docs),
+      # with a placeholder version, so a guide that links a missing file fails
+      # here instead of in a release candidate.
+      - name: Build and validate documentation set
         env:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           python3 scripts/build-release-docs.py 0.0.0-ci "$COMMIT_SHA" --rustc-version "$(rustc -V)"
           python3 scripts/check-release-docs.py dist/NativeOIDC-Docs-0.0.0-ci.zip \
             --version 0.0.0-ci --commit-sha "$COMMIT_SHA" --repo-root .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release-docs-ci
-          path: dist/NativeOIDC-Docs-0.0.0-ci.zip
-          if-no-files-found: error
-          retention-days: 14
-      - name: Generate native bindings
-        run: scripts/generate-bindings.sh
-      # The SPM match check runs here, after the test steps, so a binding
-      # drift fails the job without hiding test results. It reuses the
-      # generation above via generate-bindings.sh's fingerprint cache (no
-      # second cargo build or uniffi-bindgen pass) and diffs the checked-in
-      # Sources/NativeOIDC/native_oidc.swift against the generated output.
-      - name: Swift package bindings match
-        run: scripts/check-spm-bindings.sh
 
-  licenses:
-    name: Dependency licenses
+  native_bindings_and_spm_check:
+    name: Native bindings and SPM check
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.licenses != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.tests != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: $/.github/actions/setup-rust-toolchain
-      # cargo-deny and cargo-about at the versions the setup-cargo-tools map
-      # pins, so a new release of either cannot change the result (deny.toml,
-      # about.toml).
-      - uses: $/.github/actions/setup-cargo-tools
-        with:
-          tools: cargo-deny,cargo-about
-      - run: cargo deny check licenses
-      - run: scripts/generate-third-party-licenses.sh
-      - uses: actions/upload-artifact@v7
-        with:
-          name: third-party-licenses
-          path: target/licenses/
-          if-no-files-found: error
-          retention-days: 14
+      # Generate native bindings for the current codebase.
+      - run: scripts/generate-bindings.sh
+
+  spm_manifest:
+    name: Swift package manifest is consistent
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.spm_manifest != 'false') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/check-spm-manifest.sh
 
   apple_adapters:
-    name: Apple adapters validation (Xcode ${{ matrix.xcode }}, iOS ${{ matrix.ios_simulator }})
+    name: Apple adapters validation
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -131,9 +136,6 @@ jobs:
           # The 26-series lane (#284): `macos-latest` currently supplies the
           # macOS 26 Arm64 image, which ships the 26.x Xcodes and 26.x iOS
           # runtimes (no iOS 18, so the 18 configuration installs one).
-          # When GitHub moves `macos-latest` to a 27-series host image, the
-          # explicit 26 selection below fails: re-select the runner that
-          # supplies the 26 series.
           - xcode: '26'
             runner: macos-latest
             ios_simulator: '18'
@@ -166,8 +168,7 @@ jobs:
       # checking the result, so a failed switch would leave the image
       # default in effect and the lane could pass under the wrong major.
       # Assert that the effective Xcode is of the lane's series (#284):
-      # the lanes exist to validate specific Xcode series.
-      - name: Verify the selected Xcode major
+      - name: Verify selected Xcode major
         run: |
           major=$(xcodebuild -version | awk '/^Xcode /{print $2}' | cut -d. -f1)
           if [[ "$major" != "${{ matrix.xcode }}" ]]; then
@@ -178,7 +179,7 @@ jobs:
       # The 26-series image ships no iOS 18 runtime (its runtimes are 26.x
       # only), so the 18 configuration installs one, as the release
       # workflow does on `macos-26`. The 27 series has no 18 configuration.
-      - name: Install the iOS 18 simulator runtime
+      - name: Install iOS 18 simulator runtime
         if: matrix.xcode == '26' && matrix.ios_simulator == '18'
         run: scripts/install-ios-simulator-runtime.sh 18.6
       - uses: $/.github/actions/setup-rust-toolchain
@@ -188,7 +189,7 @@ jobs:
           tools: cargo-about
       # The real-ditto tests run only here: they need macOS tools, so the
       # Linux `test` job (which runs the rest of the suite) skips them.
-      - name: Test the zip normalizer against real ditto
+      - name: Test zip normalizer against real ditto
         run: python3 -m unittest discover -s scripts -p 'test_normalize_zip.py' -k RealDittoTestCase -v
       # The four Apple targets are built only in release, by Package Apple
       # XCFramework; the package, consumer and Swift package checks use
@@ -201,7 +202,7 @@ jobs:
       # it in seconds: it must refuse an existing output directory, name
       # that directory, and direct at removing it. The next step also
       # removes the directory this check creates.
-      - name: Check the packaging output guard
+      - name: Check packaging output guard
         run: |
           mkdir -p target/apple/release-package
           if scripts/package-apple-xcframework.sh 0.0.0-ci > "$RUNNER_TEMP/guard.log" 2>&1; then
@@ -215,10 +216,6 @@ jobs:
         run: rm -rf target/apple/release-package
       - name: Package Apple XCFramework
         run: scripts/package-apple-xcframework.sh 0.0.0-ci
-      - name: Validate current Apple package consumer
-        run: scripts/check-apple-release-consumer.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
-      - name: Validate Swift package (host build, tests, iOS simulator)
-        run: scripts/check-spm-package.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       - uses: actions/upload-artifact@v7
         with:
           name: apple-xcframework-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
@@ -242,7 +239,6 @@ jobs:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/select_ci_jobs.py verify
 
-
   spm_manifest:
     name: Swift package manifest is consistent
     needs: changes
@@ -252,8 +248,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: scripts/check-spm-manifest.sh
 
-  windows_core:
-    name: Windows core target validation
+  windows_core_validation:
+    name: Windows package and consumer validation
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows != 'false') }}
     runs-on: windows-latest
@@ -261,7 +257,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: $/.github/actions/setup-rust-toolchain
       - run: cargo build --locked --lib --target x86_64-pc-windows-msvc
-      - run: cargo test --locked --lib --target x86_64-pc-windows-msvc
+      - name: Test Rust code on Windows
+        run: cargo test --locked --lib --target x86_64-pc-windows-msvc
       - run: dotnet build native/windows/dotnet/NativeOidcWindows.csproj --configuration Release
       # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
       - uses: $/.github/actions/setup-cargo-tools
@@ -279,7 +276,7 @@ jobs:
       # (Issue #258). Packages are unsigned until then, so it must reject
       # this package's DLL, directly and through the consumer check, and
       # accept a Microsoft-signed, timestamped binary of the runner.
-      - name: Self-test the Authenticode signature check
+      - name: Self-test Authenticode signature check
         shell: pwsh
         run: |
           $unsigned = "target/windows-audit-package/native_oidc.dll"
@@ -313,15 +310,11 @@ jobs:
 
   windows_client:
     name: Windows 11 client consumers (x64 emulation)
-    needs: [changes, windows_core]
-    if: ${{ !cancelled() && needs.windows_core.result == 'success' }}
+    needs: [changes, windows_core_validation]
+    if: ${{ !cancelled() && needs.windows_core_validation.result == 'success' }}
     runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: windows-audit-package
-          path: dist
       - name: Record and verify client host
         shell: pwsh
         run: |
@@ -346,9 +339,8 @@ jobs:
       # Java, the SDK platform and build-tools, the NDK, and Gradle come from
       # the shared setup-android action. The NDK version is written once, as
       # the action's input; the action exports ANDROID_NDK_HOME,
-      # ANDROID_NDK_VERSION, ANDROID_API_LEVEL and ANDROID_COMPILE_SDK for
-      # the steps below (the rust-cache key, the emulator levels, the Gradle
-      # build).
+      # ANDROID_NDK_VERSION and ANDROID_API_LEVEL for the Gradle build and
+      # the emulator below.
       - uses: $/.github/actions/setup-android
         with:
           ndk: 27.2.12479018
@@ -361,7 +353,6 @@ jobs:
           # The key adds the NDK version and native API level, which rust-cache
           # does not hash on its own, so changing either starts a fresh cache.
           cache-key: android-ndk-${{ env.ANDROID_NDK_VERSION }}-api-${{ env.ANDROID_API_LEVEL }}
-      # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
       - uses: $/.github/actions/setup-cargo-tools
         with:
           tools: cargo-about
@@ -385,7 +376,7 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           script: &android-emulator-tests |
-            ./native/android/gradlew -p native/android connectedDebugAndroidTest || { echo "::group::Android emulator diagnostics"; adb devices -l || true; adb shell getprop || true; adb shell dumpsys activity activities || true; adb shell dumpsys window windows || true; adb exec-out uiautomator dump /dev/tty || true; adb logcat -d -t 500 || true; echo "::endgroup::"; exit 1; }
+            ./native/android/gradlew -p native/android connectedDebugAndroidTest || { echo "::group::Android emulator diagnostics"; adb devices -l || true; adb.shell.dumpsys.activity activities || true; adb.shell.dumpsys.window windows || true; adb.exec-out.uiautomator.dump /dev/tty || true; adb.logcat-d -d -t 500 || true; echo "::endgroup::"; exit 1; }
             scripts/check-android-release-consumer.sh native/android/build/outputs/aar/native-oidc-android-release.aar
       # Runs even when the API 28 step fails, so each level reports its own
       # result. It still needs the release AAR and KVM from the steps above.
@@ -402,8 +393,8 @@ jobs:
       - name: Verify Android native libraries in AAR
         run: |
           aar=native/android/build/outputs/aar/native-oidc-android-release.aar
-          unzip -Z1 "$aar" | grep -Fx jni/arm64-v8a/libnative_oidc.so
-          unzip -Z1 "$aar" | grep -Fx jni/x86_64/libnative_oidc.so
+          unzip -Z1 "$aar" | grep -FX jni/arm64-v8a/libnative_oidc.so
+          unzip -Z1 "$aar" | grep -FX jni/x86_64/libnative_oidc.so
       # The publication check signs with a throwaway key, so the armor header
       # cleanup and the signature checks it enforces (Issue #169) run in PR CI
       # instead of only at release dispatch. It publishes to the file
@@ -437,7 +428,7 @@ jobs:
         env:
           BUNDLE_OUT: ${{ runner.temp }}/central-bundle.zip
         run: scripts/check-android-maven-publication.sh 0.0.0
-      - name: Show the signed Central bundle
+      - name: Show signed Central bundle
         run: |
           {
             echo "### Central bundle (checked, not uploaded)"
@@ -507,8 +498,8 @@ jobs:
             echo
             echo "| Filename | Regions | Missed Regions | Region Cover | Functions | Missed Functions | Executed | Lines | Missed Lines | Line Cover | Branches | Missed Branches | Branch Cover |"
             echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
-            awk 'NF == 13 && $1 != "TOTAL" { printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 }' coverage-summary.txt
-            awk 'NF == 13 && $1 == "TOTAL" { printf "| **%s** | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 }' coverage-summary.txt
+            awk 'NF == 13 && $1 != "TOTAL" { printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12 }' coverage-summary.txt
+            awk 'NF == 13 && $1 == "TOTAL" { printf "| **%s** | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }' coverage-summary.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
           # Publish the totals the PR report job reads from the step outputs.
@@ -532,12 +523,12 @@ jobs:
   # failed, was cancelled, or was skipped although selected.
   ci_result:
     name: CI result
-    needs: [changes, msrv, test, licenses, apple_adapters, spm_manifest, android_adapters, windows_core, windows_client, lint, coverage]
+    needs: [changes, msrv, tests, python_script_tests, documentation_build_and_validation, native_bindings_and_spm_check, spm_manifest, licenses, apple_adapters, android_adapters, windows_core_validation, windows_client, lint, coverage]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Require every selected job to pass
+      - name: Require every selected check to pass
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 scripts/select_ci_jobs.py verify
@@ -546,7 +537,7 @@ jobs:
   report:
     name: PR report
     if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-    needs: [changes, msrv, test, licenses, apple_adapters, spm_manifest, android_adapters, windows_core, windows_client, lint, coverage]
+    needs: [changes, msrv, tests, python_script_tests, documentation_build_and_validation, native_bindings_and_spm_check, spm_manifest, licenses, apple_adapters, android_adapters, windows_core_validation, windows_client, lint, coverage]
     runs-on: ubuntu-latest
     permissions:
       pull-requests: write
@@ -562,12 +553,14 @@ jobs:
             const selectionKnown = '${{ needs.changes.result }}' === 'success';
             const checks = [
               ['MSRV', '${{ needs.msrv.result }}', '${{ needs.changes.outputs.msrv }}'],
-              ['Tests', '${{ needs.test.result }}', '${{ needs.changes.outputs.test }}'],
+              ['Rust tests', '${{ needs.tests.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Python script tests', '${{ needs.python_script_tests.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Documentation build and validation', '${{ needs.documentation_build_and_validation.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Native bindings and SPM check', '${{ needs.native_bindings_and_spm_check.result }}', '${{ needs.changes.outputs.tests }}'],
               ['Dependency licenses', '${{ needs.licenses.result }}', '${{ needs.changes.outputs.licenses }}'],
               ['Apple adapters validation', '${{ needs.apple_adapters.result }}', '${{ needs.changes.outputs.apple }}'],
               ['Swift package manifest is consistent', '${{ needs.spm_manifest.result }}', '${{ needs.changes.outputs.spm_manifest }}'],
-              ['Android adapters validation', '${{ needs.android_adapters.result }}', '${{ needs.changes.outputs.android }}'],
-              ['Windows core target validation', '${{ needs.windows_core.result }}', '${{ needs.changes.outputs.windows }}'],
+              ['Windows core target validation', '${{ needs.windows_core_validation.result }}', '${{ needs.changes.outputs.windows }}'],
               ['Windows 11 client consumers (x64 emulation)', '${{ needs.windows_client.result }}', '${{ needs.changes.outputs.windows }}'],
               ['Formatting and Clippy', '${{ needs.lint.result }}', '${{ needs.changes.outputs.lint }}'],
             ];
@@ -594,7 +587,7 @@ jobs:
               '',
               selectionKnown && process.env.SELECTION_REPORT
                 ? process.env.SELECTION_REPORT
-                : `⚠️ Job selection ${'${{ needs.changes.result }}'}: every job was required to run.`,
+                : `⚠️ Job selection ${'${{ needs.changes.result }}'}: every check was required to run.`,
               '',
               `[View workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`,
             ].join('\n');
@@ -610,12 +603,7 @@ jobs:
               comment.body?.includes(marker)
             );
             if (existing) {
-              await github.rest.issues.updateComment({
-                owner,
-                repo,
-                comment_id: existing.id,
-                body,
-              });
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }

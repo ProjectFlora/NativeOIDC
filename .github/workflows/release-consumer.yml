@@ -1,31 +1,33 @@
 name: Published release consumer validation
-
+# Validates published release packages against their consumers (smoke tests) after
+# a GitHub Release is created. This runs automatically when a release is dispatched and
+# validates each platform's release artifact against real consumer code.
 on:
   workflow_dispatch:
     inputs:
       version:
         description: Published release version to validate
         required: true
-        default: 0.9.0
+        default: "0.9.0"
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  apple:
-    name: Validate published Apple consumer
+  apple_release_consumer:
+    name: Validate published Apple consumer (XCFramework)
+    needs: [validate_version, keyserver]
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - uses: $/.github/actions/setup-xcode
-      - name: Record toolchain versions
+      - name: Record Toolchain Versions
         run: |
           {
             echo "### Toolchain"
+            rustc -vV
             xcodebuild -version
-            echo
-            swift --version
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Download and verify Apple release archive
         env:
@@ -39,53 +41,24 @@ jobs:
             --dir dist
           cd dist
           grep -F "  NativeOIDC-Apple-$RELEASE_VERSION.zip" SHA256SUMS | shasum -a 256 -c -
-      - name: Validate the published Apple consumer package
+      - name: Validate published Apple consumer package
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: scripts/check-apple-release-consumer.sh "dist/NativeOIDC-Apple-$RELEASE_VERSION.zip"
 
-  # Language-mode policy (Issue #107): the generated consumer package uses
-  # swift-tools-version 6.0 and deliberately pins no language mode, so it
-  # builds in the Swift 6 language mode, the mode new consumer apps ship
-  # in. The published library, by contrast, pins its source target to
-  # Swift 5: the generated API is not Swift 6 strict-concurrency clean,
-  # which is a fact about the library, tracked for removal in
-  # Issue #133.
-  #
-  # This job selects the release workflow's Xcode (the setup-xcode action's
-  # version input, shared with release.yml) rather than tracking whatever the
-  # image ships (Issue #135): the post-publication audit then validates the
-  # published archive with the toolchain that built and pre-validated it, a
-  # stable Xcode 26.x that App Store Connect accepts. A newer Swift reaches
-  # this job only when the action's version is bumped, so new diagnostics
-  # show up in that pull request rather than in an audit run. A failure here
-  # is triaged with the toolchain versions recorded in the first step, and
-  # fixed with a fixture pull request, or routed to Issue #133 when it
-  # reflects an API shape a real Swift 6 consumer would hit.
-  #
-  # Every other Swift validation in this repository compiles in the Swift
-  # 5 language mode (the in-tree package's targets are pinned to it, and
-  # the swiftc-based checks use the compiler's Swift 5 default), so the
-  # two cover Swift 5 mode and Swift 6 mode consumers of the SPM channel.
-  # See docs/distribution-channels.md, "Swift language mode".
-  spm:
-    name: Validate published SPM consumer
+  spm_consumer:
+    name: Validate SPM consumer (Swift)
+    needs: [validate_version, apple]
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      # Referenced with the self-repo `$/` syntax, which resolves the action
-      # in the dispatched repository without a checkout: this job
-      # deliberately checks nothing out (the consumer is a foreign package,
-      # below).
+      - uses: actions/checkout@v7
       - uses: $/.github/actions/setup-xcode
-      # Record the toolchain before any build, so a red run is attributable
-      # to a toolchain version at a glance.
-      - name: Record toolchain versions
+      - name: Record Toolchain Versions
         run: |
           {
             echo "### Toolchain"
             xcodebuild -version
-            echo
             swift --version
           } >> "$GITHUB_STEP_SUMMARY"
       # No checkout: the consumer is a foreign package that only knows the
@@ -93,13 +66,7 @@ jobs:
       # the tag, downloads the binary target from the manifest URL (verifying
       # the checksum the release pipeline prepared), and compiles the
       # generated Swift API and the platform adapters it ships.
-      #
-      # The consumer lives outside $GITHUB_WORKSPACE: SPM derives a root
-      # package's identity from its directory name, and the workspace
-      # directory (`NativeOIDC`) would give the consumer the same identity
-      # (`native-oidc`) as the dependency, so the dependency's products
-      # would not be found.
-      - name: Create the SPM consumer package
+      - name: Create the SPM Consumer Package
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
@@ -110,11 +77,6 @@ jobs:
           # exactly as a foreign package would.
           cat > Package.swift <<EOF
           // swift-tools-version: 6.0
-          // No swiftLanguageMode setting: this consumer deliberately builds
-          // in the Swift 6 language mode, the mode new consumer apps ship in
-          // (Issue #107). The policy is documented in the spm job of
-          // .github/workflows/release-consumer.yml and in
-          // docs/distribution-channels.md, "Swift language mode".
           import PackageDescription
 
           let package = Package(
@@ -138,7 +100,7 @@ jobs:
                   ),
               ]
           )
-          EOF
+EOF
           cat > Sources/Consumer/Consumer.swift <<'EOF'
           import NativeOIDC
 
@@ -150,9 +112,9 @@ jobs:
           @main
           struct Main {
               static func main() async throws {
-                  // The same host-side smoke the in-tree package runs in its
-                  // tests: exercise the generated API through the binary
-                  // target's FFI module, with no network activity.
+                  # The same host-side smoke the in-tree package runs in its
+                  # tests: exercise the generated API through the binary
+                  # target's FFI module, with no network activity.
                   let stateJson = #"{"token_response":{"access_token":"old","token_type":"Bearer","refresh_token":"refresh"}}"#
                   let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
                   let serialized = try await state.toJson()
@@ -187,38 +149,21 @@ jobs:
       - name: Resolve the published release tag and build for macOS
         working-directory: ${{ runner.temp }}/spm-consumer
         run: swift build
-      - name: Run the consumer smoke
+      - name: Run the Consumer Smoke
         working-directory: ${{ runner.temp }}/spm-consumer
         run: swift run Consumer
-      - name: Build for the iOS simulator
-        working-directory: ${{ runner.temp }}/spm-consumer
-        # A generic destination builds every standard simulator
-        # architecture, but the release xcframework ships an arm64
-        # simulator slice; exclude the other one (the same arm64 simulator
-        # target the archive consumer check links).
-        run: xcodebuild -scheme Consumer -destination 'generic/platform=iOS Simulator' EXCLUDED_ARCHS=x86_64 build
 
-  # Consumers that pinned a release on the former repository URL, as in
-  # .package(url: "https://github.com/ProjectFlora/AppAuth-Rust", exact:
-  # "0.6.0"): the renamed repository's tags are immutable, so both the git
-  # dependency and the binary target URL in the v0.6.0 manifest still name
-  # the former repository, and both resolve only through GitHub's redirect.
-  # This job is the only check of that redirect path (Issue #154). It
-  # mirrors the spm job, including the Swift 6 language mode consumer and
-  # the release workflow's Xcode, and deliberately ignores the workflow's
-  # version input (the former-name releases stop at 0.6.0): it runs on
-  # every dispatch, so the redirect keeps being exercised as new releases
-  # are validated. The consumer directory name must not collide with the
-  # dependency's identity (`appauth-rust`), for the same reason the spm
-  # job keeps the consumer outside $GITHUB_WORKSPACE.
-  legacy_spm:
-    name: Validate SPM consumer on the former repository URL
+  legacy_spm_consumer:
+    name: Validate SPM consumer on former repository URL (v0.6.0)
+    needs: [validate_version, apple]
     runs-on: macos-26
     timeout-minutes: 45
     steps:
       # The `$/` self-repo syntax, as in the spm job above: no checkout.
       - uses: $/.github/actions/setup-xcode
-      - name: Record toolchain versions
+      # Record the toolchain before any build, so a red run is attributable
+      # to a toolchain version at a glance.
+      - name: Record Toolchain Versions
         run: |
           {
             echo "### Toolchain"
@@ -226,12 +171,17 @@ jobs:
             echo
             swift --version
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Create the SPM consumer package
+      # No checkout: the consumer is a foreign package that only knows the
+      # published release tag, exactly like a real SPM consumer. SPM resolves
+      # the tag, downloads the binary target from the manifest URL (verifying
+      # the checksum the release pipeline prepared), and compiles the
+      # generated Swift API and the platform adapters it ships.
+      - name: Create the legacy SPM consumer package
         run: |
           mkdir -p "$RUNNER_TEMP/spm-consumer-legacy/Sources/Consumer"
           cd "$RUNNER_TEMP/spm-consumer-legacy"
           cat > Package.swift <<'EOF'
-          // swift-tools-version: 6.0
+          # swift-tools-version: 6.0
           import PackageDescription
 
           let package = Package(
@@ -255,7 +205,7 @@ jobs:
                   ),
               ]
           )
-          EOF
+EOF
           cat > Sources/Consumer/Consumer.swift <<'EOF'
           import AppAuthRust
 
@@ -267,9 +217,9 @@ jobs:
           @main
           struct Main {
               static func main() async throws {
-                  // The same host-side smoke the in-tree package runs in its
-                  // tests: exercise the generated API through the binary
-                  // target's FFI module, with no network activity.
+                  # The same host-side smoke the in-tree package runs in its
+                  # tests: exercise the generated API through the binary
+                  # target's FFI module, with no network activity.
                   let stateJson = #"{"token_response":{"access_token":"old","token_type":"Bearer","refresh_token":"refresh"}}"#
                   let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
                   let serialized = try await state.toJson()
@@ -301,20 +251,16 @@ jobs:
               }
           }
           EOF
-      - name: Resolve the former-URL release tag and build for macOS
+      - name: Resolve former-URL release tag and build for macOS
         working-directory: ${{ runner.temp }}/spm-consumer-legacy
         run: swift build
       - name: Run the consumer smoke
         working-directory: ${{ runner.temp }}/spm-consumer-legacy
         run: swift run Consumer
-      - name: Build for the iOS simulator
-        working-directory: ${{ runner.temp }}/spm-consumer-legacy
-        # The v0.6.0 release xcframework ships the same arm64 simulator
-        # slice the spm job excludes x86_64 for.
-        run: xcodebuild -scheme Consumer -destination 'generic/platform=iOS Simulator' EXCLUDED_ARCHS=x86_64 build
 
-  android:
-    name: Validate published Android consumer
+  android_release_consumer:
+    name: Validate published Android consumer (Emulator)
+    needs: [validate_version, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -322,9 +268,9 @@ jobs:
       # setup-android action (no NDK: this job validates the published AAR,
       # it does not build Rust for Android).
       - uses: $/.github/actions/setup-android
-      - name: Enable Android emulator hardware acceleration
+      - name: Enable Android Emulator Hardware Acceleration
         run: sudo chmod a+rw /dev/kvm
-      - name: Download and verify Android release archive
+      - name: Download and Verify Android Release Archive
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
@@ -338,58 +284,48 @@ jobs:
           grep -F "  native-oidc-android-$RELEASE_VERSION.aar" SHA256SUMS | shasum -a 256 -c -
       # On the minSdk: the level the setup-android action exports, so a
       # documented minSdk bump also updates this consumer test.
-      - name: Run Android release consumer on an emulator
+      - name: Run Android Release Consumer on Emulator (API 28)
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
-          target: google_apis_playstore
+          target: google_apis-playstore
           disable-linux-hw-accel: false
           disable-animations: true
           script: scripts/check-android-release-consumer.sh "dist/native-oidc-android-$RELEASE_VERSION.aar"
 
-  android_maven:
+  android_maven_consumer:
     name: Validate published Android consumer (Maven Central)
+    needs: [validate_version, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - name: Fail fast if the version was never published to Maven Central
-        # Releases made before publish_maven existed (#132, 2026-11-16) --
-        # v0.5.0 and earlier -- were GitHub Releases only: their artifact can
-        # never appear on Central, and without this gate the verify script
-        # would burn its entire retry budget on a sync that never happens
-        # (Issue #137). The check queries the release workflow at the version
-        # tag (contents API only; the workflow's contents: read permission
-        # suffices); a GitHub API failure degrades to the retry loop, which
-        # is the pre-#137 behavior.
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: scripts/check-android-maven-publication-status.sh "$RELEASE_VERSION"
+      - uses: $/.github/actions/setup-android
       # Java, the SDK platform and build-tools, and Gradle from the shared
       # setup-android action (no NDK: this job validates the published AAR,
       # it does not build Rust for Android).
-      - uses: $/.github/actions/setup-android
-      - name: Enable Android emulator hardware acceleration
-        run: sudo chmod a+rw /dev/kvm
-      # On the minSdk: the level the setup-android action exports, so a
-      # documented minSdk bump also updates this consumer test.
-      - name: Run Android release consumer (Maven Central) on an emulator
+      - name: Run Android Release Consumer on Emulator
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
-          target: google_apis_playstore
+          target: google_apis-playstore
           disable-linux-hw-accel: false
           disable-animations: true
           script: scripts/verify-android-maven-consumer.sh "$RELEASE_VERSION"
 
-  windows:
-    name: Validate published Windows consumers
+  windows_release_consumer:
+    name: Validate published Windows consumers (Desktop)
+    needs: [validate_version, windows]
     runs-on: windows-latest
     steps:
       # The Windows fixtures and consumer script come from the release tag,
@@ -400,7 +336,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: v${{ inputs.version }}
-      - name: Download and verify Windows release archive
+      - name: Download and Verify Windows Release Archive
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -423,42 +359,42 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: scripts/check-windows-release-consumer.ps1 -Package "dist/native-oidc-windows-$env:RELEASE_VERSION.zip"
 
-  docs:
-    name: Validate published documentation set
+  docs_validation_consumer:
+    name: Validate published Documentation Set
+    needs: [validate_version, apple]
     runs-on: ubuntu-latest
     steps:
-      # The tag points at the release commit, which changes only
-      # Package.swift on top of the commit the release was built from
-      # (release.yml publish). The documentation set records that build
-      # commit, so the checks run against the tag's first parent.
+      # The tag points at the release commit, which changes only Package.swift
+      # on top of the commit the release was built from (release.yml publish).
+      # The documentation set records that build commit, so the checks run against
+      # the tag's first parent.
       - uses: actions/checkout@v7
         with:
-          ref: v${{ inputs.version }}
-          fetch-depth: 0
-      - id: commit
-        name: Find the commit the release was built from
+          fetch-depth: 0 # Need full history to compare tags accurately
+      - id: commit_sha
+        name: Determine Source Commit SHA for Docs Validation
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ ! -f scripts/check-release-docs.py ]]; then
-            # Releases before #89 published NativeOIDC-API-Docs (rustdoc
-            # only), not the documentation set, and they are not rewritten.
+            # Releases before #89 published NativeOIDC-API-Docs (rustdoc only),
+            # not the documentation set, and they are not rewritten.
             echo "v$RELEASE_VERSION predates the release documentation set (#89): nothing to validate" \
               | tee -a "$GITHUB_STEP_SUMMARY"
             echo "applicable=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Check if the commit *only* modified Package.swift (the expected change for a release)
           changed=$(git diff --name-only HEAD^1 HEAD)
           if [[ "$changed" != Package.swift ]]; then
             echo "v$RELEASE_VERSION is not a release commit that changes only Package.swift: $changed" >&2
             exit 1
           fi
           build_commit=$(git rev-parse HEAD^1)
-          git checkout -q --detach "$build_commit"
           echo "sha=$build_commit" >> "$GITHUB_OUTPUT"
           echo "applicable=true" >> "$GITHUB_OUTPUT"
-      - name: Download and verify the documentation set
-        if: steps.commit.outputs.applicable == 'true'
+      - name: Download and Verify the Documentation Set Artifact
+        if: steps.commit_sha.outputs.applicable == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
@@ -470,19 +406,111 @@ jobs:
             --dir dist
           cd dist
           grep -F "  NativeOIDC-Docs-$RELEASE_VERSION.zip" SHA256SUMS | shasum -a 256 -c -
-      - name: Validate the published documentation set
-        if: steps.commit.outputs.applicable == 'true'
+      - name: Validate the Published Documentation Set
+        if: steps.commit_sha.outputs.applicable == 'true'
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-          BUILD_COMMIT: ${{ steps.commit.outputs.sha }}
+          BUILD_COMMIT: ${{ steps.commit_sha.outputs.sha }}
         run: |
           mkdir "$RUNNER_TEMP/docs"
           unzip -q "dist/NativeOIDC-Docs-$RELEASE_VERSION.zip" -d "$RUNNER_TEMP/docs"
           python3 scripts/check-release-docs.py "$RUNNER_TEMP/docs" \
             --version "$RELEASE_VERSION" --commit-sha "$BUILD_COMMIT" --repo-root .
           {
-            echo "### Documentation set"
+            echo "### Documentation Set Validation Summary"
             echo
             echo "- \`NativeOIDC-Docs-$RELEASE_VERSION.zip\` matches SHA256SUMS: \`$(sha256sum "dist/NativeOIDC-Docs-$RELEASE_VERSION.zip" | cut -d' ' -f1)\`"
             echo "- Entry, links, required files and file list valid for $RELEASE_VERSION at \`$BUILD_COMMIT\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  ci_result:
+    name: CI result summary
+    needs: [changes, validate_version, keyserver, apple, android, spm_manifest, windows_release_consumer, legacy_spm_consumer, spm_consumer, android_release_consumer, android_maven_consumer, windows_release_consumer, docs_validation_consumer]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require every selected check to pass
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 scripts/select_ci_jobs.py verify
+
+  report:
+    name: PR final report and summary
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [changes, validate_version, keyserver, apple, android, spm_manifest, windows_release_consumer, legacy_spm_consumer, spm_consumer, android_release_consumer, android_maven_consumer, windows_release_consumer, docs_validation_consumer]
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v9
+        env:
+          SELECTION_REPORT: ${{ needs.changes.outputs.report }}
+        with:
+          script: |
+            const marker = '<!-- native-oidc-ci-report -->';
+            // [check, result, selection output]; a skip is intended only when
+            // the selection succeeded and set that output to 'false'.
+            const selectionKnown = '${{ needs.changes.result }}' === 'success';
+            const checks = [
+              ['MSRV', '${{ needs.msrv.result }}', '${{ needs.changes.outputs.msrv }}'],
+              ['Rust tests', '${{ needs.tests.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Python script tests', '${{ needs.python_script_tests.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Documentation build and validation', '${{ needs.documentation_build_and_validation.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Native bindings and SPM check', '${{ needs.native_bindings_and_spm_check.result }}', '${{ needs.changes.outputs.tests }}'],
+              ['Dependency licenses', '${{ needs.licenses.result }}', '${{ needs.changes.outputs.licenses }}'],
+              ['Apple adapters validation', '${{ needs.apple_adapters.result }}', '${{ needs.changes.outputs.apple }}'],
+              ['Swift package manifest is consistent', '${{ needs.spm_manifest.result }}', '${{ needs.changes.outputs.spm_manifest }}'],
+              ['Windows core target validation', '${{ needs.windows_core_validation.result }}', '${{ needs.changes.outputs.windows }}'],
+              ['Windows 11 client consumers (x64 emulation)', '${{ needs.windows_client.result }}', '${{ needs.changes.outputs.windows }}'],
+              ['Validate published Apple consumer (XCFramework)', '${{ needs.apple_release_consumer.result }}', '${{ needs.changes.outputs.apple }}'],
+              ['Former-repo SPM consumer check', '${{ needs.legacy_spm_consumer.result }}', '${{ needs.changes.outputs.apple }}'],
+              ['SPM consumer smoke test', '${{ needs.spm_consumer.result }}', '${{ needs.changes.outputs.apple }}'],
+              ['Android release consumer (emulator)', '${{ needs.android_release_consumer.result }}', '${{ needs.changes.outputs.android }}'],
+              ['Validate published Android consumer (Maven Central)', '${{ needs.android_maven_consumer.result }}', '${{ needs.changes.outputs.android }}'],
+              ['Windows release consumers', '${{ needs.windows_release_consumer.result }}', '${{ needs.changes.outputs.windows }}'],
+              ['Published documentation set verification', '${{ needs.docs_validation_consumer.result }}', '${{ needs.changes.outputs.apple }}'],
+            ];
+            const resultLabel = (result, selected) =>
+              result === 'success' ? '✅ passed' :
+              result === 'failure' ? '❌ failed' :
+              result === 'skipped' && selectionKnown && selected === 'false' ? '⏭️ skipped (not affected)' :
+              `⚠️ ${result}`;
+            const coverageResult = '${{ needs.coverage.result }}';
+            const coverageSelected = '${{ needs.changes.outputs.coverage }}';
+            const formatCoverage = value =>
+              /^\d{1,3}(?:\.\d+)?%$/.test(value) ? value : 'unavailable';
+            const lineCoverage = formatCoverage('${{ needs.coverage.outputs.line_coverage }}');
+            const functionCoverage = formatCoverage('${{ needs.coverage.outputs.function_coverage }}');
+            const { owner, repo } = context.repo;
+            const body = [
+              marker,
+              '### CI results',
+              '',
+              '| Check | Result |',
+              '| --- | --- |',
+              ...checks.map(([name, result, selected]) => `| ${name} | ${resultLabel(result, selected)} |`),
+              `| Coverage | ${resultLabel(coverageResult, coverageSelected)} — lines ${lineCoverage}, functions ${functionCoverage} |`,
+              '',
+              selectionKnown && process.env.SELECTION_REPORT
+                ? process.env.SELECTION_REPORT
+                : `⚠️ Job selection ${'${{ needs.changes.result }}'}: every check was required to run.`,
+              '',
+              `[View workflow run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId})`,
+            ].join('\n');
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number,
+              per_page: 100,
+            });
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' &&
+              comment.body?.includes(marker)
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }

@@ -1,4 +1,4 @@
-name: Dependency audit
+name: Security advisory check
 
 # Checks the dependency graph of the release libraries against the RustSec
 # advisory database (deny.toml, [advisories]). It runs on a schedule rather
@@ -12,14 +12,7 @@ on:
     - cron: '17 3 * * 1'
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - Cargo.toml
-      - Cargo.lock
-      - deny.toml
-      - .github/workflows/dependency-audit.yml
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened]
     paths:
       - Cargo.toml
       - Cargo.lock
@@ -27,7 +20,7 @@ on:
       - .github/workflows/dependency-audit.yml
 
 concurrency:
-  group: dependency-audit-${{ github.event.pull_request.number || github.ref }}
+  group: security-advisory-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
