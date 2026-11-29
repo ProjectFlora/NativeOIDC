@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select the Rust CI jobs that a change needs, and check their results.
+"""Select the CI jobs that a change needs, and check their results.
 
 The rules and the reasons behind them are in docs/ci-job-selection.md.
 Every changed path is matched against RULES, first match wins, and the

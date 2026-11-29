@@ -1,6 +1,6 @@
 # CI job selection
 
-The Rust CI workflow (`.github/workflows/ci.yml`) runs only the jobs that a
+The CI workflow (`.github/workflows/ci.yml`) runs only the jobs that a
 change can affect. A documentation-only pull request does not start the macOS,
 Windows and Android validation, while a change to the shared Rust core still
 runs every platform. The release workflows (`release.yml`,
@@ -48,14 +48,14 @@ change cannot affect it. Every job runs when:
 | Group | Jobs (check names) |
 | --- | --- |
 | `msrv` | MSRV |
-| `test` | Tests (Rust tests, rustdoc, the release documentation set build and check, binding generation, Swift package bindings match, `scripts/test_*.py`) |
+| `test` | Rust, Python, docs, and bindings (Rust tests, rustdoc, the release documentation set build and check, binding generation, Swift package bindings match, `scripts/test_*.py`) |
 | `lint` | Formatting and Clippy |
 | `coverage` | Coverage |
 | `licenses` | Dependency licenses |
 | `spm_manifest` | Swift package manifest is consistent |
-| `apple` | Apple adapters validation (iOS 18, iOS latest), and the required `Apple adapters validation` check that collects them |
-| `android` | Android adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
-| `windows` | Windows core target validation, Windows 11 client consumers (x64 emulation) |
+| `apple` | Apple package and adapters validation (Xcode 26 with iOS 18 and iOS latest, Xcode 27 with iOS latest), and the required `Apple validation` check that collects them |
+| `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
+| `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
 
 "Rust" below means `msrv`, `test`, `lint` and `coverage`; "packages" means
 `apple`, `android` and `windows`, the jobs that build and check a release
@@ -77,7 +77,7 @@ package.
 | `about.toml`, `about.hbs` | `licenses`, packages | Every package ships the generated third-party notices. |
 | `LICENSE` | packages | Shipped in every package, and the package checks look for it. |
 | `Package.swift` | `apple`, `spm_manifest` | Swift package build and manifest check. |
-| `Sources/NativeOIDC/native_oidc.swift` | `apple`, `test` | Generated bindings, compared with a fresh generation. The drift diff now runs in the `Tests` job, so `native_oidc.swift` (the checked-in copy) selects `test` as well as `apple`. |
+| `Sources/NativeOIDC/native_oidc.swift` | `apple`, `test` | Generated bindings, compared with a fresh generation. The drift diff now runs in the `test` job, so `native_oidc.swift` (the checked-in copy) selects `test` as well as `apple`. |
 | `Sources/**`, `SwiftTests/**`, `native/apple/**`, `native/consumer-smoke/apple/**` | `apple`, `test` | Apple adapters, XCTest (including the tests #167 moves there), smoke tests and the release consumer. The guides link some of these files, so the release documentation set ships them. |
 | `docs/swift-xcframework.md` | `apple`, `test` | Shipped as the Apple package's README, and in the release documentation set. |
 | `docs/windows-cpp-guide.md` | `windows`, `test` | The Windows C++ consumer compiles and runs the guide's `cpp` blocks; the release documentation set ships it. |
@@ -86,18 +86,18 @@ package.
 | `native/windows/**`, `native/consumer-smoke/windows/**` | `windows`, `test` | Windows header, .NET wrapper, consumers. `native/windows/README.md` is shipped in the Windows package; the header, the wrapper and the guide examples are in the release documentation set. |
 | `scripts/generate-bindings.sh` | `test`, `apple`, `android` | Binding generation. |
 | `scripts/generate-third-party-licenses.sh` | `test`, `licenses`, packages | License notices. |
-| `scripts/check-spm-bindings.sh` | `test` | Swift bindings check, now runs inside the `Tests` job after binding generation reuses its output. |
+| `scripts/check-spm-bindings.sh` | `test` | Swift bindings check, now runs inside the `test` job after binding generation reuses its output. |
 | `scripts/check-spm-manifest.sh`, `scripts/update-package-swift.py` | `test`, `spm_manifest` | |
 | `scripts/test_normalize_zip.py` | `test`, `apple` | Its real-`ditto` tests run only on macOS. |
 | Apple CI scripts (`apple-phase-timing.sh`, `check-apple-*`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `normalize_*.py`, `package-apple-xcframework.sh`, `select_ios_simulator.py`) | `test`, `apple` | |
 | Android CI scripts (`check-android-targets.sh`, `check-android-release-consumer.sh`, `check-android-maven-bundle.sh`) | `test`, `android` | |
 | Windows CI scripts (`package-windows.ps1`, `check-windows-release-consumer.ps1`, `check-authenticode-signature.ps1`) | `test`, `windows` | |
-| Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`, `real_browser_mock_provider.py`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the Tests job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
-| `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The Tests job builds and checks the release documentation set with them; the release workflows run them too. |
+| Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`, `real_browser_mock_provider.py`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
+| `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
 | `scripts/agent-precheck.sh` | none | Precheck for the agent workflow automations; only Orca runs it, and no build, package or check reads it. |
 | Any other file under `scripts/` | all | Unclassified. |
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
-| `README.md`, `ROADMAP.md`, `FEATURE_MATRIX.md`, `docs/**` (except the rules above) | `test` | The release documentation set: the Tests job builds it and checks every link. |
+| `README.md`, `ROADMAP.md`, `FEATURE_MATRIX.md`, `docs/**` (except the rules above) | `test` | The release documentation set: the `test` job builds it and checks every link. |
 | `CHANGELOG.md`, `.gitignore` | none | No build, package or check reads them. |
 | Anything else | all | Unclassified. |
 
@@ -121,7 +121,7 @@ GitHub reports a job skipped by its `if` condition as successful, including
 for a required check. A skip is therefore safe only when it was intended,
 which the workflow checks in two places:
 
-- **`Apple adapters validation`** (required) collects all of its matrix
+- **`Apple validation`** (required) collects all of its matrix
   configurations (each configuration runs as its own `apple_adapters`
   job; the required check aggregates their results). It passes when all
   pass, or when the job was skipped because the selection set `apple` to
@@ -164,3 +164,131 @@ the `CI result` job summary.
    `JOBS`), an `if` on that output, an entry in `JOB_GROUPS`, and a place in
    the `needs` of `CI result` and `PR report`. `CI result` fails on a job it
    does not know.
+
+## Name audit
+
+Every workflow, job, and step name in `ci.yml`, `release.yml`,
+`release-consumer.yml`, and `dependency-audit.yml`, and every script that a
+workflow runs, directly or through another script, was checked against what
+it runs ([#253](https://github.com/ProjectFlora/NativeOIDC/issues/253)).
+Scripts that no workflow runs are covered by the
+[naming audit](naming-audit.md). The renames change names only: the same
+jobs, steps, and commands run, and the workflow job ids (which `JOB_GROUPS`,
+the `verify` checks, and [ci-toolchains.md](ci-toolchains.md) use) are
+unchanged. No job or step was split: a split would add checks and runners
+without verifying anything new, and a name that lists the responsibilities
+describes the job just as well. Unnamed steps (`uses:` or `run:` without a
+`name:`) are shown by GitHub as the action or the command itself, so they
+always describe what they run.
+
+### Workflows and jobs
+
+| Workflow / job id | Name | Decision | What it runs |
+|---|---|---|---|
+| `ci.yml` | `CI` (was `Rust CI`) | Renamed | The whole project's pull request and `main` CI: Rust, Apple, Android, Windows, Python scripts, and the documentation set |
+| `ci.yml` `changes` | `Select CI jobs` | Kept | `scripts/select_ci_jobs.py select` |
+| `ci.yml` `msrv` | `MSRV` | Kept | `cargo test` on the minimum supported Rust version |
+| `ci.yml` `test` | `Rust, Python, docs, and bindings` (was `Tests`) | Renamed | Rust tests, rustdoc, `scripts/test_*.py`, the release documentation set build and check, binding generation, and the Swift package bindings match |
+| `ci.yml` `licenses` | `Dependency licenses` | Kept | `cargo deny check licenses` and the license notices generation |
+| `ci.yml` `apple_adapters` | `Apple package and adapters validation (Xcode …, iOS …)` (was `Apple adapters validation (…)`) | Renamed | Adapter type-checks, the zip normalizer tests, XCFramework packaging with the macOS and iOS authorization flows, the package-consumer check, and the Swift package build, tests, and iOS simulator build |
+| `ci.yml` `apple_validation` | `Apple validation` (was `Apple adapters validation`) | Renamed | Only checks that every `apple_adapters` configuration passed or was skipped as intended; the old name was the same as the matrix jobs' |
+| `ci.yml` `spm_manifest` | `Swift package manifest is consistent` | Kept | `scripts/check-spm-manifest.sh` |
+| `ci.yml` `windows_core` | `Windows package validation` (was `Windows core target validation`) | Renamed | Windows-only Rust tests, the Windows package build, the C++ and .NET consumers, and the Authenticode check self-test. Its package directory and artifact are `windows-package` (was `windows-audit-package`; no audit is involved) |
+| `ci.yml` `windows_client` | `Windows 11 client consumers (x64 emulation)` | Kept | The C++ and .NET consumers against `windows-package` on a Windows 11 Arm64 runner |
+| `ci.yml` `android_adapters` | `Android package and adapters validation` (was `Android adapters validation`) | Renamed | Unit tests, emulator tests on API 28 and API 35, the release AAR content checks, and the local Maven publication bundle check |
+| `ci.yml` `lint` | `Formatting and Clippy` | Kept | `cargo fmt --check` and `cargo clippy` |
+| `ci.yml` `coverage` | `Coverage` | Kept | `cargo llvm-cov` and its summary |
+| `ci.yml` `ci_result` | `CI result` | Kept | `scripts/select_ci_jobs.py verify` over every job |
+| `ci.yml` `report` | `PR report` | Kept | Posts the run's check table to the pull request |
+| `release.yml` | `Release` | Kept | Release candidate validation and publication |
+| `release.yml` `validate_version` | `Validate release version` | Kept | The version checks, and finds the previous release for the notes (a step named for it) |
+| `release.yml` `keyserver` | `Check signing key at key server` | Kept | `scripts/check-gpg-keyserver.sh` |
+| `release.yml` `apple` | `Build Apple release package and run its tests` (was `Build Apple release package`) | Renamed | Also runs the adapter type-checks and the macOS and iOS authorization flows |
+| `release.yml` `android` | `Build Android release package and run its tests` (was `Build Android release package`) | Renamed | Also runs the unit tests, the emulator callback tests, the AAR checks, and the local bundle check |
+| `release.yml` `release_docs` | `Build and validate the release documentation set` (was `Build release documentation set`) | Renamed | Builds the set and validates it with `scripts/check-release-docs.py` |
+| `release.yml` `windows` | `Build Windows release package and run its tests` (was `Build Windows desktop package`) | Renamed | Also runs the MSVC `cargo test`; named like the other two package jobs |
+| `release.yml` `apple_consumer` | `Validate Apple release consumer` | Kept | `scripts/check-apple-release-consumer.sh` on the built archive |
+| `release.yml` `android_consumer` | `Validate Android release consumer` | Kept | `scripts/check-android-release-consumer.sh` on an emulator |
+| `release.yml` `windows_consumer` | `Validate Windows release consumers` | Kept | `scripts/check-windows-release-consumer.ps1` |
+| `release.yml` `spm_manifest` | `Prepare and validate release Package.swift` | Kept | `scripts/update-package-swift.py`, then the manifest and package checks |
+| `release.yml` `publish` | `Publish GitHub Release` | Kept | The release commit, tag, checksums, and GitHub Release |
+| `release.yml` `publish_maven` | `Publish Android library to Maven Central` | Kept | `scripts/android_maven_central_release.py` and the signed bundle upload |
+| `release.yml` `dry_run_maven` | `Dry-run the Maven Central publication` | Kept | The same bundle and state checks, without uploading |
+| `release-consumer.yml` | `Published release consumer validation` | Kept | Consumers of a published release |
+| `release-consumer.yml` `apple`, `spm`, `legacy_spm`, `android`, `android_maven`, `windows`, `docs` | `Validate published Apple consumer`, `Validate published SPM consumer`, `Validate SPM consumer on the former repository URL`, `Validate published Android consumer`, `Validate published Android consumer (Maven Central)`, `Validate published Windows consumers`, `Validate published documentation set` | Kept | Each validates the published artifact it names |
+| `dependency-audit.yml` | `Dependency audit` | Kept | The weekly and on-change RustSec check |
+| `dependency-audit.yml` `advisories` | `Security advisories` | Kept | `cargo deny check advisories` |
+
+### Steps
+
+Steps whose name did not describe what they run were renamed; every other
+named step was kept.
+
+| Workflow / job | Step | Decision |
+|---|---|---|
+| `ci.yml` `android_adapters`, `release.yml` `android` | `Verify the local Maven publication bundle` (was `Verify Maven Central publication contents`) | Renamed: it checks a locally staged bundle and does not look at Maven Central |
+| `ci.yml` `android_adapters` | `Show the signed Central bundle` | Kept: the bundle is the one that would be uploaded to Central |
+| `release.yml` `publish_maven`, `dry_run_maven` | `Build and check the signed Central bundle` | Kept: the bundle is for the Central Portal |
+| `ci.yml` `test` | `Test Python scripts`, `Build and validate the release documentation set`, `Generate native bindings`, `Swift package bindings match` | Kept |
+| `ci.yml` `apple_adapters` | `Verify the selected Xcode major`, `Install the iOS 18 simulator runtime`, `Test the zip normalizer against real ditto`, `Check the packaging output guard`, `Remove cached XCFramework package output`, `Package Apple XCFramework`, `Validate current Apple package consumer`, `Validate Swift package (host build, tests, iOS simulator)` | Kept |
+| `ci.yml` `apple_validation`, `ci_result` | `Require all matrix configurations to pass, or an intended skip`, `Require every selected job to pass` | Kept |
+| `ci.yml` `windows_core`, `windows_client` | `Build current Windows package and validate external consumers`, `Self-test the Authenticode signature check`, `Record and verify client host`, `Execute x64 C++ and .NET consumers on Windows 11` | Kept |
+| `ci.yml` `android_adapters` | `Enable Android emulator hardware acceleration`, `Run Android callback tests on an emulator (API 28)`, `Run Android callback tests on an emulator (API 35)`, `Verify Android native libraries in AAR`, `Generate a throwaway signing key` | Kept |
+| `ci.yml` `coverage` | `Generate LCOV report`, `Report coverage summary` | Kept |
+| `release.yml` | `Match SemVer release version to Cargo package version`, `Find the previous release for the release notes`, `Check signing key resolves at keys.openpgp.org`, `Record toolchain versions`, `Install iOS 18 simulator runtime`, `Remove cached XCFramework package output`, `Enable Android emulator hardware acceleration`, `Run Android callback tests on an emulator`, `Verify and stage Android AAR`, `Build and validate the documentation set`, `Build and package Windows library`, `Run Android release consumer on an emulator`, `Point Package.swift at the release archive`, `Create release commit and tag`, `Generate checksums and publish assets`, `Download and check the GitHub Release AAR`, `Classify the Maven Central state`, `Upload to Maven Central`, `Select the AAR to adopt`, `Classify the Maven Central state (read-only)`, `Check the Central Portal credentials (read-only)` | Kept |
+| `release-consumer.yml` | `Record toolchain versions`, `Download and verify Apple release archive`, `Validate the published Apple consumer package`, `Create the SPM consumer package`, `Resolve the published release tag and build for macOS`, `Resolve the former-URL release tag and build for macOS`, `Run the consumer smoke`, `Build for the iOS simulator`, `Enable Android emulator hardware acceleration`, `Download and verify Android release archive`, `Run Android release consumer on an emulator`, `Fail fast if the version was never published to Maven Central`, `Run Android release consumer (Maven Central) on an emulator`, `Download and verify Windows release archive`, `Validate the published Windows consumer package`, `Find the commit the release was built from`, `Download and verify the documentation set`, `Validate the published documentation set` | Kept |
+
+Comments in `dependency-audit.yml` that still say "Rust CI" are left to
+[#249](https://github.com/ProjectFlora/NativeOIDC/issues/249), which
+reworks that workflow.
+
+### Scripts that workflows run
+
+Only `check-android-maven-publication.sh` was renamed, to
+`check-android-maven-bundle.sh`: its name and that of
+`check-android-maven-publication-status.sh` did not tell them apart. Every
+other script was kept.
+
+| Script | What it runs |
+|---|---|
+| `android_maven_central_release.py` | The resumable Maven Central upload and state classification for `publish_maven` |
+| `apple-phase-timing.sh` | Phase timing helpers that the Apple packaging scripts source |
+| `build-release-docs.py` | Builds the release documentation set |
+| `check-android-maven-bundle.sh` (was `check-android-maven-publication.sh`) | Publishes to a throwaway local repository and checks the bundle files Central requires; does not contact Central |
+| `check-android-maven-consumer.sh` | Runs the Android consumer fixture against a Maven version |
+| `check-android-maven-publication-status.sh` | Checks whether a version is published on Maven Central |
+| `check-android-release-consumer.sh` | Checks an AAR's contents and runs the consumer fixture against it |
+| `check-apple-adapters.sh` | Type-checks the Swift adapters and their tests |
+| `check-apple-release-consumer.sh` | Validates an Apple release archive's consumer |
+| `check-apple-static-link-smoke.sh` | Links and runs the macOS flow smoke against the staged static library |
+| `check-authenticode-signature.ps1` | Checks a PE file's Authenticode signature |
+| `check-gpg-keyserver.sh` | Checks that the signing key resolves at the key server |
+| `check-ios-authorization-flow.sh` | Runs the iOS authorization flow on a simulator |
+| `check-release-docs.py` | Validates a built documentation set |
+| `check-spm-bindings.sh` | Requires the checked-in Swift bindings to match a fresh generation |
+| `check-spm-manifest.sh` | Checks that `Package.swift` matches the release state |
+| `check-spm-package.sh` | Builds and tests the Swift package against a local archive |
+| `check-windows-release-consumer.ps1` | Builds and runs the C++ and .NET consumers against a Windows package |
+| `download-release-aar.sh` | Downloads and checks the GitHub Release AAR |
+| `generate-bindings.sh` | Generates the UniFFI bindings |
+| `generate-third-party-licenses.sh` | Writes the license notices |
+| `install-ios-simulator-runtime.sh` | Installs an iOS simulator runtime and device |
+| `ios-mock-oauth-provider.py` | The mock OAuth provider for the iOS flow |
+| `normalize_xcframework_plist.py` | Canonicalizes the XCFramework `Info.plist` |
+| `normalize_zip.py` | Normalizes the Apple archive for deterministic packaging |
+| `package-apple-xcframework.sh` | Builds, verifies, and archives the Apple release package |
+| `package-windows.ps1` | Builds and packages the Windows library |
+| `select_ci_jobs.py` | Selects the CI jobs and verifies their results |
+| `select_ios_simulator.py` | Selects an iPhone simulator for an iOS version |
+| `update-package-swift.py` | Points `Package.swift` at a release archive |
+| `verify-android-maven-consumer.sh` | Verifies the published Maven Central library the way a consumer would |
+
+### Required checks
+
+`main` requires the checks `MSRV`, `Rust, Python, docs, and bindings`,
+`Apple validation`, `Android package and adapters validation`,
+`Windows package validation`, `Formatting and Clippy`, and `Coverage`. When
+a required job is renamed, the maintainer replaces its old name with the new
+one in the branch protection before the rename merges: a job that no longer
+reports the old name would leave it pending forever and block every pull
+request.

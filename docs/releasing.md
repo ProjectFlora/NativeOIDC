@@ -92,7 +92,7 @@ previous release (see [Release notes range](#release-notes-range)).
 The Apple jobs build and validate with the Xcode the `setup-xcode`
 composite action selects (a stable Xcode 26.x, since App Store Connect
 requires Xcode 26 or later), the same version in `release.yml` and
-`release-consumer.yml`. Check the **Build Apple release package** step
+`release-consumer.yml`. Check the **Build Apple release package and run its tests** step
 summary for the recorded Rust and Xcode versions and the iOS simulator
 runtime the iOS flow ran on. To change the Xcode version, update the
 runner label and the action's `version` input together, after checking
@@ -102,7 +102,7 @@ for the image's installed Xcode versions and simulator runtimes.
 [docs/ci-toolchains.md](ci-toolchains.md) records where the pin lives
 and how to bump it.
 
-The **Build release documentation set** step summary gives the
+The **Build and validate the release documentation set** step summary gives the
 documentation set's file count, the SHA-256 of the archive (the set is
 assembled twice and both assemblies must be identical), and which language
 guides still being written are present; an absent guide names its tracking

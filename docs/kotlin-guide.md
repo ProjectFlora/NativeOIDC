@@ -730,7 +730,7 @@ scripts/check-android-release-consumer.sh native-oidc-android-0.9.0.aar
 Recorded results, by tested revision:
 
 - `aae0cc4`, repository-built AAR: pull request CI
-  (`Android adapters validation`) passed `GuideExamplesTest` and
+  (`Android package and adapters validation`) passed `GuideExamplesTest` and
   `ReleaseConsumerTest` (9 tests) on x86_64 `google_apis_playstore`
   emulators at API 28 and API 35
   ([run 45136595660](https://github.com/ProjectFlora/NativeOIDC/actions/runs/45136595660/job/137564286601)).

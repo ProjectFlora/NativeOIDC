@@ -57,7 +57,7 @@ crates.io and with the upstream `main` branch
   the future or cancellation behavior of async calls is listed; NativeOIDC
   implements cancellation separately from UniFFI.
 - **MSRV.** UniFFI does not declare a `rust-version`. Compatibility with the
-  MSRV (1.99.1) is checked by the MSRV job in Rust CI when the version
+  MSRV (1.99.1) is checked by the MSRV job in CI when the version
   changes.
 
 ### Rationale
@@ -82,7 +82,7 @@ updates the version references in [ROADMAP.md](../ROADMAP.md) and
    [mozilla/uniffi-rs#2943](https://github.com/mozilla/uniffi-rs/pull/2943).
 3. Regenerate the bindings and review the diff of the checked-in Swift API
    and the generated Kotlin, including the module and file names.
-4. Run Rust CI, including the MSRV job and the Apple and Android adapter
+4. Run CI, including the MSRV job and the Apple and Android package and adapter
    validations, and the dependency license and audit checks.
 5. Build the regenerated Swift API in the Swift 6 language mode on macOS.
    A full build is needed: `swiftc -typecheck` does not run the check that
@@ -126,7 +126,7 @@ runs `cargo deny check advisories` against the
 [RustSec advisory database](https://rustsec.org/). It runs every Monday, on
 manual dispatch, and on pull requests and pushes to `main` that change
 `Cargo.toml`, `Cargo.lock`, `deny.toml`, or the workflow. It is not part of
-Rust CI, because a new advisory would otherwise fail every unrelated pull
+the CI workflow, because a new advisory would otherwise fail every unrelated pull
 request.
 
 The check covers the same graph as the license check (`[graph]` in
