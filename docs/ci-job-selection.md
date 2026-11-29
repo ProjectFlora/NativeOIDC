@@ -169,7 +169,8 @@ the `CI result` job summary.
 
 Every workflow, job, and step name in `ci.yml`, `release.yml`,
 `release-consumer.yml`, and `dependency-audit.yml`, and every script that a
-workflow runs, directly or through another script, was checked against what
+workflow runs, directly or through another script (including the
+`scripts/test_*.py` modules that the CI runs), was checked against what
 it runs ([#253](https://github.com/ProjectFlora/NativeOIDC/issues/253)).
 Scripts that no workflow runs are covered by the
 [naming audit](naming-audit.md). The renames change names only: the same
@@ -282,6 +283,29 @@ other script was kept.
 | `select_ios_simulator.py` | Selects an iPhone simulator for an iOS version |
 | `update-package-swift.py` | Points `Package.swift` at a release archive |
 | `verify-android-maven-consumer.sh` | Verifies the published Maven Central library the way a consumer would |
+
+The `test` job's `Test Python scripts` step runs every `scripts/test_*.py`
+module with `unittest discover`. The Apple matrix job's `Test the zip
+normalizer against real ditto` step also runs
+`test_normalize_zip.py`, limited to its `RealDittoTestCase`: those cases
+need macOS `ditto`, so the Linux run skips them. The module names follow the script they test, so they were
+kept; `test_check_android_maven_publication_status.py` tests
+`check-android-maven-publication-status.sh`, which keeps its name.
+
+| Test module | What it tests |
+|---|---|
+| `test_android_maven_central_release.py` | `android_maven_central_release.py` |
+| `test_apple_phase_timing.py` | The `apple-phase-timing.sh` helpers |
+| `test_build_release_docs.py` | `build-release-docs.py` |
+| `test_check_android_maven_publication_status.py` | `check-android-maven-publication-status.sh` |
+| `test_check_gpg_keyserver.py` | `check-gpg-keyserver.sh` |
+| `test_check_release_docs.py` | `check-release-docs.py` |
+| `test_normalize_xcframework_plist.py` | `normalize_xcframework_plist.py` |
+| `test_normalize_zip.py` | `normalize_zip.py`; its real-`ditto` cases run in the Apple matrix job |
+| `test_real_browser_mock_provider.py` | `real_browser_mock_provider.py`, the manual real-browser checks' mock provider (no workflow runs the provider itself) |
+| `test_select_ci_jobs.py` | The rules and the `verify` checks of `select_ci_jobs.py` |
+| `test_select_ios_simulator.py` | `select_ios_simulator.py` |
+| `test_verify_android_maven_consumer.py` | `verify-android-maven-consumer.sh` |
 
 ### Required checks
 
