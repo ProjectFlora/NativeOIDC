@@ -139,16 +139,16 @@ val configuration = FfiServiceConfiguration.discover(
 )
 ```
 
-Or build it from explicit endpoints. Add the OIDC validation endpoints when
-you request `openid`, and add optional endpoints only when the provider
-supports them:
+Or build it from explicit endpoints. Add ID Token validation (the issuer and
+the JWKS URI) when you request `openid`, and add optional endpoints only when
+the provider supports them:
 
 ```kotlin
 val configuration = FfiServiceConfiguration(
     "https://login.example.com/authorize",
     "https://login.example.com/token",
 )
-    .withOidcValidationEndpoints("https://login.example.com/", "https://login.example.com/jwks")
+    .withIdTokenValidation("https://login.example.com/", "https://login.example.com/jwks")
     .withEndSessionEndpoint("https://login.example.com/logout")
     .withRevocationEndpoint("https://login.example.com/revoke")
     .withRegistrationEndpoint("https://login.example.com/register")

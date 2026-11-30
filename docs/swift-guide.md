@@ -103,7 +103,7 @@ let configuration = try await FfiServiceConfiguration.discover(
 ```
 
 Or construct it from explicit endpoints when the provider is not discovery
-capable. Requests with the `openid` scope require OIDC validation
+capable. Requests with the `openid` scope require ID Token validation
 configuration:
 
 ```swift
@@ -111,7 +111,7 @@ let configuration = try FfiServiceConfiguration(
     authorizationEndpoint: "https://your-idp.example/authorize",
     tokenEndpoint: "https://your-idp.example/token"
 )
-.withOidcValidationEndpoints(
+.withIdTokenValidation(
     issuer: "https://your-idp.example",
     jwksUri: "https://your-idp.example/jwks"
 )

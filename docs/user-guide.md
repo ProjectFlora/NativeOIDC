@@ -287,7 +287,7 @@ discovery document's `issuer` and the ID Token `iss` claim (OpenID Connect
 Discovery §4.3, Core §3.1.3.7). No trailing slash is added or removed, so
 `https://idp.example` and `https://idp.example/` are different issuers, and
 `issuer()` returns the identifier as given. In Rust, `discover` and
-`with_oidc_validation_endpoints` take any `AsRef<str>`: pass a string for an
+`with_id_token_validation` take any `AsRef<str>`: pass a string for an
 issuer without a path, because a `Url` always serializes with one.
 
 Explicitly configured authorization, token, and revocation endpoints may also
