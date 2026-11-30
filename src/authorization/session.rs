@@ -5,9 +5,10 @@ use url::Url;
 use super::{
     http::{send_token_request, serialize_token_form},
     validation::{
-        parse_callback_query, reject_reserved_authorization_endpoint_parameters,
-        validate_additional_token_parameter, validate_redirect_uri, validate_redirect_uri_match,
-        validate_scope, CallbackQueryError, RESERVED_AUTHORIZATION_PARAMETERS,
+        is_valid_oauth_error_text, parse_callback_query,
+        reject_reserved_authorization_endpoint_parameters, validate_additional_token_parameter,
+        validate_redirect_uri, validate_redirect_uri_match, validate_scope, CallbackQueryError,
+        RESERVED_AUTHORIZATION_PARAMETERS,
     },
     AuthenticationState, ServiceConfiguration, TokenResponse,
 };
@@ -221,8 +222,11 @@ impl AuthorizationSession {
     /// `iss` does not match is rejected as invalid even when it carries an
     /// OAuth error: RFC 9207 §2.4 does not allow assuming the error
     /// originates from the intended authorization server, so its error
-    /// text is not surfaced as one. OAuth error responses from the intended
-    /// server are returned as [`AuthError::AuthorizationServer`].
+    /// text is not surfaced as one. An OAuth error whose `error`,
+    /// `error_description`, or `error_uri` text is not printable ASCII is
+    /// likewise rejected as invalid: like token errors, its provider text is
+    /// only surfaced when it cannot inject control characters. Errors with
+    /// valid text are returned as [`AuthError::AuthorizationServer`].
     pub fn parse_redirect(&self, redirect: &Url) -> Result<AuthorizationResponse> {
         validate_redirect_uri_match(&self.redirect_uri, redirect)?;
         let mut parameters =
@@ -298,10 +302,25 @@ impl AuthorizationSession {
                     "authorization error must not be empty",
                 ));
             }
-            return Err(AuthError::AuthorizationServer {
-                code,
-                description: parameters.remove("error_description"),
-            });
+            let description = parameters.remove("error_description");
+            if !is_valid_oauth_error_text(&code)
+                || description
+                    .as_deref()
+                    .is_some_and(|description| !is_valid_oauth_error_text(description))
+                || parameters
+                    .get("error_uri")
+                    .is_some_and(|uri| !is_valid_oauth_error_text(uri) || uri.contains(' '))
+            {
+                // Like token errors, limit error text to the RFC 6749
+                // character set: newline and other control characters or
+                // non-ASCII text from the provider could otherwise reach an
+                // error message on any surface. Invalid text makes the whole
+                // response invalid instead of surfacing part of it.
+                return Err(AuthError::InvalidAuthorizationResponse(
+                    "authorization response error text contains invalid characters",
+                ));
+            }
+            return Err(AuthError::AuthorizationServer { code, description });
         }
 
         Err(AuthError::InvalidAuthorizationResponse(
@@ -700,6 +719,46 @@ mod tests {
         let response = session.parse_redirect(&callback).unwrap();
         assert_eq!(response.code(), "a+b%");
         assert_eq!(response.additional_parameters["ext"], "日本 text");
+    }
+
+    #[test]
+    fn callback_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let session = request(&["openid"]).begin().unwrap();
+        for query in [
+            // The issue's evaluation: newline and escape sequence injection.
+            "error=access_denied%0AFAKE%20LOG%20LINE",
+            "error=access_denied%1B%5B31m",
+            "error=access_denied&error_description=line1%0Aline2%1B%5B31m",
+            "error=%C3%A9",
+            "error=access_denied&error_description=caf%C3%A9",
+            "error=access_denied&error_description=%22quoted%22",
+            "error=access_denied&error_description=back%5Cslash",
+            "error=access_denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp%0A",
+            "error=access_denied&error_uri=uri%20with%20spaces",
+        ] {
+            let redirect = redirect_with_query(&session, query);
+            assert!(
+                matches!(
+                    session.parse_redirect(&redirect),
+                    Err(AuthError::InvalidAuthorizationResponse(
+                        "authorization response error text contains invalid characters"
+                    ))
+                ),
+                "accepted {query}"
+            );
+        }
+        // Valid printable-ASCII error text is still surfaced as an
+        // authorization server error; the error_uri is validated, not
+        // returned.
+        let redirect = redirect_with_query(
+            &session,
+            "error=access_denied&error_description=Denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp",
+        );
+        assert!(matches!(
+            session.parse_redirect(&redirect),
+            Err(AuthError::AuthorizationServer { code, description: Some(description) })
+                if code == "access_denied" && description == "Denied"
+        ));
     }
 
     #[test]
