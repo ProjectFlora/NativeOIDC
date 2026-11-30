@@ -1022,6 +1022,154 @@ mod tests {
         assert!(transport.request.lock().unwrap().is_none());
     }
 
+    #[test]
+    fn native_callback_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap();
+        let transport = Arc::new(RecordingTransport {
+            request: Mutex::new(None),
+            response: Err(FfiError::Transport),
+        });
+        let session =
+            begin_authorization(configuration, authorization_options(), transport.clone()).unwrap();
+        let url = Url::parse(&session.authorization_url()).unwrap();
+        let state = url
+            .query_pairs()
+            .find(|(name, _)| name == "state")
+            .unwrap()
+            .1
+            .into_owned();
+        let invalid_values = [
+            "a\nb",     // newline
+            "a\u{1b}b", // ESC
+            "aéb",      // non-ASCII
+            "a\"b",     // quote
+            "a\\b",     // backslash
+        ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain.
+        let uri_invalid_values = ["a\nb", "a\u{1b}b", "aéb", "a\"b", "a\\b", "uri with spaces"];
+        let valid_values = ["access_denied", "Denied", "https://issuer.example/help"];
+        // One invalid character class at a time, in one field at a time,
+        // with the other error fields valid, so each rejection depends on
+        // the field under test.
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", valid_values[0]),
+                    ("error_description", valid_values[1]),
+                    ("error_uri", valid_values[2]),
+                ];
+                case[field_index] = (field, value);
+                let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+                for (name, value) in &case {
+                    serializer.append_pair(name, value);
+                }
+                serializer.append_pair("state", &state);
+                let query = serializer.finish();
+                assert!(
+                    matches!(
+                        session.parse_redirect(format!("com.example.app:/callback?{query}")),
+                        Err(FfiError::InvalidResponse(_))
+                    ),
+                    "{field}={value:?} must be rejected"
+                );
+            }
+        }
+        // Valid printable-ASCII error text is still surfaced as an
+        // authorization server error; the error_uri is validated, not
+        // returned.
+        assert!(matches!(
+            session.parse_redirect(format!(
+                "com.example.app:/callback?error=access_denied&error_description=Denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp&state={state}"
+            )),
+            Err(FfiError::AuthorizationServer { code, .. }) if code == "access_denied"
+        ));
+        assert!(transport.request.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn native_registration_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap()
+        .with_registration_endpoint("https://issuer.example/register".into())
+        .unwrap();
+        let register = |body: &str| {
+            let transport = Arc::new(RecordingTransport {
+                request: Mutex::new(None),
+                response: Ok(FfiHttpResponse {
+                    status: 400,
+                    headers: vec![],
+                    body: body.as_bytes().to_vec(),
+                }),
+            });
+            let options = FfiRegistrationOptions {
+                redirect_uris: vec!["com.example.app:/callback".into()],
+                client_name: None,
+                initial_access_token: None,
+            };
+            register_public_client(
+                configuration.clone(),
+                options,
+                transport,
+                FfiCancellationHandle::new(),
+            )
+        };
+        // JSON source fragments, one invalid character class each.
+        let invalid_values = [
+            r#"a\nb"#,     // newline
+            r#"a\u001bb"#, // ESC
+            "aéb",         // non-ASCII
+            r#"a\"b"#,     // quote
+            r#"a\\b"#,     // backslash
+        ];
+        // One invalid character class at a time, in one field at a time,
+        // with the other field valid, so each rejection depends on the
+        // field under test.
+        for (field_index, field) in ["error", "error_description"].into_iter().enumerate() {
+            for value in invalid_values {
+                let error = if field_index == 0 {
+                    value
+                } else {
+                    "access_denied"
+                };
+                let description = if field_index == 1 { value } else { "Denied" };
+                let body =
+                    format!("{{\"error\":\"{error}\",\"error_description\":\"{description}\"}}");
+                let result = register(&body).await;
+                assert!(
+                    matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
+                    "{field}={value} must be rejected"
+                );
+            }
+        }
+        // Valid printable-ASCII error text is still surfaced as a client
+        // registration server error.
+        let result = register(
+            r#"{"error":"invalid_redirect_uri","error_description":"redirect URI is not allowed"}"#,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(FfiError::ClientRegistrationServer { code, description: Some(description) })
+                if code == "invalid_redirect_uri" && description == "redirect URI is not allowed"
+        ));
+    }
+
     #[tokio::test]
     async fn native_revocation_preserves_status_and_oauth_error_classification() {
         let configuration = FfiServiceConfiguration::new(

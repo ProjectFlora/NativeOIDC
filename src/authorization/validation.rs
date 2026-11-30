@@ -245,6 +245,22 @@ pub(super) fn validate_scope(scope: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks that a value consists only of printable ASCII other than `"` and `\`.
+///
+/// This is the character set of RFC 6749 `error` and `error_description`
+/// values. Provider error text is validated with it before it is surfaced, so
+/// newline and other control characters or non-ASCII text from a provider
+/// cannot reach an error message. Callers that also validate `error_uri` must
+/// additionally reject spaces, as URIs cannot contain them.
+pub(super) fn is_valid_oauth_error_text(value: &str) -> bool {
+    value.bytes().all(|byte| {
+        byte == b' '
+            || byte == b'!'
+            || (b'#'..=b'[').contains(&byte)
+            || (b']'..=b'~').contains(&byte)
+    })
+}
+
 pub(super) fn reject_reserved_authorization_endpoint_parameters(endpoint: &Url) -> Result<()> {
     if endpoint
         .query_pairs()
@@ -425,6 +441,30 @@ mod tests {
             assert!(
                 matches!(result, Err(AuthError::InvalidConfiguration(_))),
                 "{issuer:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn oauth_error_text_is_limited_to_printable_ascii() {
+        for valid in ["", "access_denied", "The user denied the request. ~"] {
+            assert!(
+                is_valid_oauth_error_text(valid),
+                "{valid:?} must be accepted"
+            );
+        }
+        for invalid in [
+            "access_denied\n",
+            "a\tb",
+            "a\u{1b}[31m",
+            "a\"b",
+            "a\\b",
+            "a\u{7f}b",
+            "caf\u{e}",
+        ] {
+            assert!(
+                !is_valid_oauth_error_text(invalid),
+                "{invalid:?} must be rejected"
             );
         }
     }
