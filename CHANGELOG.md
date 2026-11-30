@@ -15,6 +15,15 @@ interoperability testing and support policies are still evolving. Each release r
   `auth_time`, are still accepted. This applies to Rust, UniFFI, and the
   Windows ABI
   ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)).
+- Authorization callback and client registration errors are validated
+  against the same printable-ASCII character set as token and revocation
+  errors. A callback whose `error`, `error_description`, or `error_uri`
+  text contains a control character, a non-ASCII byte, `"`, or `\` is
+  rejected as an invalid authorization response, and a registration
+  error response with such text yields the HTTP status instead of the
+  provider error. Before, such text reached the error message on every
+  surface and could forge lines in a host's logs
+  ([#265](https://github.com/ProjectFlora/NativeOIDC/issues/265)).
 
 ### Added
 
