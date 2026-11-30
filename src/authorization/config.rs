@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use url::Url;
 
 use super::validation::{
     parse_issuer, validate_end_session_endpoint, validate_endpoint, validate_jwks_endpoint,
     validate_registration_endpoint, validate_revocation_endpoint,
 };
-use crate::{id_token::JwksCache, Result};
+use crate::{id_token::JwksCache, AuthError, Result};
 
 #[derive(Clone)]
 /// Authorization, token, OIDC, registration, and end-session endpoint configuration.
@@ -17,6 +19,10 @@ pub struct ServiceConfiguration {
     pub(super) issuer: Option<String>,
     pub(super) jwks_uri: Option<Url>,
     pub(super) jwks_cache: JwksCache,
+    /// Additional ID Token audiences the host trusts, beyond the client ID
+    /// itself. Empty by default, which rejects every additional audience
+    /// (OpenID Connect Core 3.1.3.7).
+    pub(super) trusted_audiences: BTreeSet<String>,
     /// Whether the authorization server provides the `iss` parameter in
     /// authorization responses, as read from the discovery metadata
     /// (`authorization_response_iss_parameter_supported`, RFC 9207).
@@ -38,6 +44,7 @@ impl ServiceConfiguration {
             issuer: None,
             jwks_uri: None,
             jwks_cache: JwksCache::default(),
+            trusted_audiences: BTreeSet::new(),
             authorization_response_iss_parameter_supported: false,
         })
     }
@@ -88,6 +95,36 @@ impl ServiceConfiguration {
         Ok(self)
     }
 
+    /// Configures the additional audiences the host trusts in ID Tokens.
+    ///
+    /// The `aud` claim of a validated ID Token must contain the client ID;
+    /// every other value must be in this list, or the token is rejected
+    /// (OpenID Connect Core 1.0 section 3.1.3.7). The list is empty by
+    /// default, which rejects every additional audience. The client ID
+    /// itself is always trusted and should not be listed.
+    ///
+    /// Values are compared with the claim exactly as given, case-sensitively,
+    /// and must not be empty or whitespace-only. Duplicates are ignored, and
+    /// calling this method again replaces the previously configured list.
+    pub fn with_trusted_audiences<A, I>(mut self, audiences: I) -> Result<Self>
+    where
+        A: AsRef<str>,
+        I: IntoIterator<Item = A>,
+    {
+        let mut trusted_audiences = BTreeSet::new();
+        for audience in audiences {
+            let audience = audience.as_ref();
+            if audience.trim().is_empty() {
+                return Err(AuthError::InvalidConfiguration(
+                    "trusted audiences must not be empty or whitespace-only",
+                ));
+            }
+            trusted_audiences.insert(audience.to_owned());
+        }
+        self.trusted_audiences = trusted_audiences;
+        Ok(self)
+    }
+
     /// Returns the configured authorization endpoint.
     pub fn authorization_endpoint(&self) -> &Url {
         &self.authorization_endpoint
@@ -122,5 +159,89 @@ impl ServiceConfiguration {
     /// Returns the configured JWKS endpoint, if any.
     pub fn jwks_uri(&self) -> Option<&Url> {
         self.jwks_uri.as_ref()
+    }
+
+    /// Returns the additional audiences the host trusts in ID Tokens, as
+    /// configured with [`with_trusted_audiences`](Self::with_trusted_audiences).
+    pub fn trusted_audiences(&self) -> &BTreeSet<String> {
+        &self.trusted_audiences
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServiceConfiguration;
+    use crate::AuthError;
+    use std::collections::BTreeSet;
+    use url::Url;
+
+    fn configuration() -> ServiceConfiguration {
+        ServiceConfiguration::new(
+            Url::parse("https://issuer.example/authorize").unwrap(),
+            Url::parse("https://issuer.example/token").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn trusted_audiences_default_to_empty() {
+        assert!(configuration().trusted_audiences().is_empty());
+    }
+
+    #[test]
+    fn with_trusted_audiences_rejects_empty_and_whitespace_only_values() {
+        for value in ["", "  ", "\t", "\n"] {
+            let result = configuration().with_trusted_audiences([value]);
+            assert!(
+                matches!(result, Err(AuthError::InvalidConfiguration(_))),
+                "{value:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn with_trusted_audiences_keeps_values_exactly_and_deduplicates() {
+        let configuration = configuration()
+            .with_trusted_audiences([
+                "https://trusted.example",
+                "https://trusted.example",
+                "native-client",
+            ])
+            .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from([
+                "https://trusted.example".to_owned(),
+                "native-client".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn with_trusted_audiences_accepts_slices_and_owned_strings() {
+        let configuration = configuration()
+            .with_trusted_audiences(["https://trusted.example", "first"])
+            .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["first".to_owned(), "https://trusted.example".to_owned(),])
+        );
+
+        let configuration = configuration
+            .with_trusted_audiences(vec!["https://other.example".to_owned(), "first".to_owned()])
+            .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["first".to_owned(), "https://other.example".to_owned(),])
+        );
+
+        // A later call replaces the earlier list.
+        let configuration = configuration
+            .with_trusted_audiences(["https://again.example"])
+            .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["https://again.example".to_owned()])
+        );
     }
 }

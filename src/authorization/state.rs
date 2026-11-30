@@ -370,6 +370,7 @@ impl AuthenticationState {
             client_id,
             self.oidc_nonce.as_deref(),
             false,
+            &configuration.trusted_audiences,
             &configuration.jwks_cache,
             transport,
             cancellation,
@@ -527,11 +528,15 @@ mod tests {
     async fn refresh_with(
         state: &mut AuthenticationState,
         issuer: &str,
+        trusted_audiences: &[&str],
         transport: &ScriptedTransport,
     ) -> Result<()> {
+        let configuration = oidc_configuration(issuer)
+            .with_trusted_audiences(trusted_audiences.iter().copied())
+            .unwrap();
         state
             .refresh(
-                &oidc_configuration(issuer),
+                &configuration,
                 "native-client",
                 transport,
                 CancellationHandle::new(),
@@ -563,37 +568,52 @@ mod tests {
             claims["azp"] = serde_json::json!("native-client");
             claims
         };
-        for (issuer, refreshed, message) in [
+        for (issuer, trusted, refreshed, message) in [
             (
                 "https://other.example/",
+                None,
                 other_issuer,
                 "refreshed ID Token issuer does not match the original",
             ),
             (
                 "https://issuer.example/",
+                None,
                 other_subject,
                 "refreshed ID Token subject does not match the original",
             ),
             (
                 "https://issuer.example/",
+                None,
+                other_audience.clone(),
+                "ID Token contains an untrusted audience",
+            ),
+            (
+                // Trusted additional audiences pass validation, so a changed
+                // audience set is rejected by the identity merge instead.
+                "https://issuer.example/",
+                Some("another-client"),
                 other_audience,
                 "refreshed ID Token audience does not match the original",
             ),
             (
                 "https://issuer.example/",
+                None,
                 other_auth_time,
                 "refreshed ID Token auth_time does not match the original",
             ),
             (
                 "https://issuer.example/",
+                None,
                 reproduction,
                 "refreshed ID Token subject does not match the original",
             ),
         ] {
             let mut state = oidc_state(Some(original.clone()));
             let before = serde_json::to_value(&state).unwrap();
+            // A Vec keeps the borrowed audience alive for the pending future.
+            let trusted: Vec<&str> = trusted.into_iter().collect();
             let transport = refresh_transport(Some(&key.sign(refreshed)), &key);
-            let result = refresh_with(&mut state, issuer, &transport).await;
+            let result = refresh_with(&mut state, issuer, &trusted, &transport).await;
             assert!(
                 matches!(result, Err(AuthError::InvalidIdToken(actual)) if actual == message),
                 "{message}: {result:?}"
@@ -615,7 +635,7 @@ mod tests {
         let without_auth_time = key.sign(refreshed_claims.clone());
         let mut state = oidc_state(Some(original));
         let transport = refresh_transport(Some(&without_auth_time), &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         assert_eq!(
@@ -638,15 +658,63 @@ mod tests {
         // The original auth_time still applies to the next refresh.
         let same_auth_time = key.sign(id_token_claims("user-123", Some(auth_time)));
         let transport = refresh_transport(Some(&same_auth_time), &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         let other_auth_time = key.sign(id_token_claims("user-123", Some(auth_time + 1)));
         let transport = refresh_transport(Some(&other_auth_time), &key);
         assert!(matches!(
-            refresh_with(&mut state, "https://issuer.example/", &transport).await,
+            refresh_with(&mut state, "https://issuer.example/", &[], &transport).await,
             Err(AuthError::InvalidIdToken(
                 "refreshed ID Token auth_time does not match the original"
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn refresh_applies_the_current_audience_trust_list() {
+        let key = TestKey::rs256();
+        let auth_time = unix_now() - 10;
+        let mut original_claims = id_token_claims("user-123", Some(auth_time));
+        original_claims["aud"] = serde_json::json!(["native-client", "https://trusted.example"]);
+        let original = key.sign(original_claims.clone());
+        let with_authorized_party = {
+            let mut claims = original_claims.clone();
+            claims["azp"] = serde_json::json!("native-client");
+            key.sign(claims)
+        };
+        let without_authorized_party = key.sign(original_claims);
+
+        // The configuration still trusts the additional audience, so the
+        // refreshed token is accepted whether or not it carries azp.
+        for token in [
+            without_authorized_party.clone(),
+            with_authorized_party.clone(),
+        ] {
+            let mut state = oidc_state(Some(original.clone()));
+            let transport = refresh_transport(Some(&token), &key);
+            refresh_with(
+                &mut state,
+                "https://issuer.example/",
+                &["https://trusted.example"],
+                &transport,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                state.token_response().id_token.as_deref(),
+                Some(token.as_str())
+            );
+        }
+
+        // The host no longer trusts the audience: the same refresh is
+        // rejected during validation.
+        let mut state = oidc_state(Some(original.clone()));
+        let transport = refresh_transport(Some(&without_authorized_party), &key);
+        assert!(matches!(
+            refresh_with(&mut state, "https://issuer.example/", &[], &transport).await,
+            Err(AuthError::InvalidIdToken(
+                "ID Token contains an untrusted audience"
             ))
         ));
     }
@@ -660,7 +728,7 @@ mod tests {
         assert_eq!(claims["sub"], "user-123");
 
         let transport = refresh_transport(None, &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         assert_eq!(state.token_response().access_token, "new-access");
@@ -694,7 +762,7 @@ mod tests {
         let other_subject = key.sign(id_token_claims("someone-else", None));
         let transport = refresh_transport(Some(&other_subject), &key);
         assert!(matches!(
-            refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+            refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
             Err(AuthError::InvalidIdToken(
                 "refreshed ID Token subject does not match the original"
             ))
@@ -739,7 +807,7 @@ mod tests {
         let other_auth_time = key.sign(id_token_claims("user-123", Some(auth_time + 1)));
         let transport = refresh_transport(Some(&other_auth_time), &key);
         assert!(matches!(
-            refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+            refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
             Err(AuthError::InvalidIdToken(
                 "refreshed ID Token auth_time does not match the original"
             ))
@@ -748,7 +816,7 @@ mod tests {
         let refreshed_claims = id_token_claims("user-123", None);
         let refreshed = key.sign(refreshed_claims.clone());
         let transport = refresh_transport(Some(&refreshed), &key);
-        refresh_with(&mut restored, "https://issuer.example/", &transport)
+        refresh_with(&mut restored, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         let claims = restored.id_token_claims().unwrap();
@@ -803,7 +871,7 @@ mod tests {
             let transport = refresh_transport(Some(&other_subject), &key);
             assert!(
                 matches!(
-                    refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+                    refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
                     Err(AuthError::InvalidIdToken(
                         "refreshed ID Token subject does not match the original"
                     ))
@@ -829,7 +897,7 @@ mod tests {
 
             let first = key.sign(id_token_claims("user-123", None));
             let transport = refresh_transport(Some(&first), &key);
-            refresh_with(&mut restored, "https://issuer.example/", &transport)
+            refresh_with(&mut restored, "https://issuer.example/", &[], &transport)
                 .await
                 .unwrap();
             assert_eq!(
@@ -840,7 +908,7 @@ mod tests {
             let other_subject = key.sign(id_token_claims("someone-else", None));
             let transport = refresh_transport(Some(&other_subject), &key);
             assert!(matches!(
-                refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+                refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
                 Err(AuthError::InvalidIdToken(
                     "refreshed ID Token subject does not match the original"
                 ))
@@ -878,7 +946,7 @@ mod tests {
         refreshed_claims["exp"] = serde_json::json!(unix_now() + 600);
         refreshed_claims["email"] = serde_json::json!("new@example.com");
         let transport = refresh_transport(Some(&key.sign(refreshed_claims.clone())), &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         let claims = state.id_token_claims().unwrap();
@@ -897,7 +965,7 @@ mod tests {
         refreshed_claims["acr"] = serde_json::json!("urn:example:loa:3");
         refreshed_claims["amr"] = serde_json::json!(["hwk"]);
         let transport = refresh_transport(Some(&key.sign(refreshed_claims)), &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         let claims = state.id_token_claims().unwrap();
@@ -909,7 +977,7 @@ mod tests {
         // survives serialization.
         let before = state.id_token_claims().cloned();
         let transport = refresh_transport(None, &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         assert_eq!(state.id_token_claims().cloned(), before);
@@ -934,7 +1002,7 @@ mod tests {
         let mut deepest = id_token_claims("user-123", Some(auth_time));
         deepest["nested"] = nested(MAX_ADDITIONAL_CLAIM_DEPTH);
         let transport = refresh_transport(Some(&key.sign(deepest)), &key);
-        refresh_with(&mut state, "https://issuer.example/", &transport)
+        refresh_with(&mut state, "https://issuer.example/", &[], &transport)
             .await
             .unwrap();
         assert_eq!(
@@ -967,7 +1035,7 @@ mod tests {
         let too_deep = key.sign(too_deep);
         let before = serde_json::to_value(&state).unwrap();
         let transport = refresh_transport(Some(&too_deep), &key);
-        let result = refresh_with(&mut state, "https://issuer.example/", &transport).await;
+        let result = refresh_with(&mut state, "https://issuer.example/", &[], &transport).await;
         assert!(
             matches!(
                 result,
@@ -1040,7 +1108,7 @@ mod tests {
             let transport = refresh_transport(Some(&other_subject), &key);
             assert!(
                 matches!(
-                    refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+                    refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
                     Err(AuthError::InvalidIdToken(
                         "refreshed ID Token subject does not match the original"
                     ))
@@ -1052,7 +1120,7 @@ mod tests {
             let transport = refresh_transport(Some(&other_auth_time), &key);
             assert!(
                 matches!(
-                    refresh_with(&mut restored, "https://issuer.example/", &transport).await,
+                    refresh_with(&mut restored, "https://issuer.example/", &[], &transport).await,
                     Err(AuthError::InvalidIdToken(
                         "refreshed ID Token auth_time does not match the original"
                     ))

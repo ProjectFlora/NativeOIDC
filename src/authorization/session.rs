@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use url::Url;
 
@@ -157,6 +157,7 @@ impl AuthorizationRequest {
             oidc_issuer: self.configuration.issuer,
             jwks_uri: self.configuration.jwks_uri,
             jwks_cache: self.configuration.jwks_cache,
+            trusted_audiences: self.configuration.trusted_audiences.clone(),
             client_id: self.client_id,
             additional_token_parameters: self.additional_token_parameters,
             state,
@@ -177,6 +178,7 @@ pub struct AuthorizationSession {
     oidc_issuer: Option<String>,
     jwks_uri: Option<Url>,
     jwks_cache: JwksCache,
+    trusted_audiences: BTreeSet<String>,
     client_id: String,
     additional_token_parameters: BTreeMap<String, String>,
     state: String,
@@ -351,6 +353,7 @@ impl AuthorizationSession {
             &self.client_id,
             self.nonce.as_deref(),
             self.nonce.is_some(),
+            &self.trusted_audiences,
             &self.jwks_cache,
             transport,
             cancellation,
@@ -985,6 +988,116 @@ mod tests {
                 Err(AuthError::InvalidIdToken(message)) if message == expected_error
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn openid_code_exchange_applies_the_audience_trust_policy() {
+        use crate::id_token::tests::{jwks, ScriptedTransport, TestKey};
+        use crate::HttpResponse;
+        use serde_json::{json, Value};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let key = TestKey::rs256();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let base_claims = json!({
+            "iss": "https://issuer.example/",
+            "sub": "user-123",
+            "aud": "native-client",
+            "exp": now + 300,
+            "iat": now,
+        });
+        let jwks_body = serde_json::to_vec(&jwks(&[&key])).unwrap();
+        let plain = ServiceConfiguration::new(
+            Url::parse("https://issuer.example/authorize").unwrap(),
+            Url::parse("https://issuer.example/token").unwrap(),
+        )
+        .unwrap()
+        .with_oidc_validation_endpoints(
+            Url::parse("https://issuer.example/").unwrap(),
+            Url::parse("https://issuer.example/keys").unwrap(),
+        )
+        .unwrap();
+        let trusted = plain
+            .clone()
+            .with_trusted_audiences(["https://additional.example"])
+            .unwrap();
+
+        // Begins the session, signs a token for its nonce, and exchanges the
+        // code against the queued token and JWKS responses.
+        async fn exchange(
+            configuration: &ServiceConfiguration,
+            aud: Value,
+            base_claims: &Value,
+            key: &TestKey,
+            jwks_body: &[u8],
+        ) -> Result<TokenResponse> {
+            let session = AuthorizationRequest::new(
+                configuration.clone(),
+                "native-client",
+                Url::parse("com.example.app:/oauth2redirect").unwrap(),
+                vec!["openid".to_owned()],
+            )
+            .unwrap()
+            .begin()
+            .unwrap();
+            let mut claims = base_claims.clone();
+            claims["aud"] = aud;
+            claims["nonce"] = json!(session.nonce().unwrap());
+            let id_token = key.sign(claims);
+            let response_body = serde_json::to_vec(&json!({
+                "access_token": "access",
+                "token_type": "Bearer",
+                "id_token": id_token,
+            }))
+            .unwrap();
+            let redirect = Url::parse(&format!(
+                "com.example.app:/oauth2redirect?code=auth-code&state={}",
+                session.state
+            ))
+            .unwrap();
+            let response = session.parse_redirect(&redirect).unwrap();
+            let responses = vec![
+                Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                    body: response_body,
+                }),
+                Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                    body: jwks_body.to_vec(),
+                }),
+            ];
+            let transport = ScriptedTransport::new(responses, false);
+            session
+                .exchange_code(&transport, &response, CancellationHandle::new())
+                .await
+        }
+
+        let single = json!("native-client");
+        let additional = json!(["native-client", "https://additional.example"]);
+
+        // A token whose only audience is the client ID is accepted under the
+        // default (empty) trust list, as before.
+        exchange(&plain, single, &base_claims, &key, &jwks_body)
+            .await
+            .unwrap();
+
+        // With the default trust list the additional audience is rejected.
+        assert!(matches!(
+            exchange(&plain, additional.clone(), &base_claims, &key, &jwks_body).await,
+            Err(AuthError::InvalidIdToken(
+                "ID Token contains an untrusted audience"
+            ))
+        ));
+
+        // Listing the audience trusts it.
+        exchange(&trusted, additional, &base_claims, &key, &jwks_body)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

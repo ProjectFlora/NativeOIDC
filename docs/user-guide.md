@@ -290,6 +290,19 @@ Discovery §4.3, Core §3.1.3.7). No trailing slash is added or removed, so
 `with_oidc_validation_endpoints` take any `AsRef<str>`: pass a string for an
 issuer without a path, because a `Url` always serializes with one.
 
+When validating an ID Token, NativeOIDC requires its `aud` claim to contain
+the client ID and rejects the token when it contains any audience the host
+does not trust (OpenID Connect Core 1.0 §3.1.3.7). The trusted audiences are
+configured with `with_trusted_audiences` on the configuration of every
+surface, and with the `trusted_audiences` key in the Windows request JSON.
+The list is empty by default, and left that way it rejects every additional
+audience in an ID Token. The client ID itself is always trusted and should
+not be listed. Some providers add audiences to ID Tokens, for example a
+tenant or application identifier; list only audiences your application
+deliberately trusts. The decision is recorded in the
+[roadmap](../ROADMAP.md#confirmed-decisions)
+([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
+
 Explicitly configured authorization, token, and revocation endpoints may also
 use loopback HTTP (`127.0.0.0/8`, `::1`, `localhost`). The issuer, JWKS,
 end-session, and registration endpoints, and every discovered endpoint,

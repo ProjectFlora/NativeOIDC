@@ -53,6 +53,32 @@ This roadmap tracks work remaining for the initial scope in
   providers need it. Requiring HTTPS, with a test-only path for the mock
   providers, was declined. Hosts must not ship production configurations that
   point at loopback HTTP endpoints.
+- **ID Token audience trust:** Decided 2026-11-30
+  ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)). The `aud`
+  claim of a validated ID Token must contain the client ID, and every other
+  value must be in a host-configured list of trusted audiences
+  (`with_trusted_audiences` on the configuration of every surface); a token
+  with any other audience is rejected on code exchange and refresh. The
+  list is empty by default, which rejects every additional audience, so the
+  default is the strictest option. OpenID Connect Core 1.0 §3.1.3.7 item 3
+  requires rejecting a token that contains additional audiences "not
+  trusted by the Client" and delegates the trust decision to the client; the
+  client ID itself is always trusted and never needs listing. Requiring
+  hosts to enumerate trusted audiences is declined, both because the spec
+  bases the check on client trust and because providers do add audiences to
+  ID Tokens.
+- **ID Token `azp` check:** Decided 2026-11-30
+  ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)). A present
+  `azp` claim must exactly equal the client ID. The additional rule that a
+  multiple-audience token must carry `azp` equal to the client ID is
+  dropped: OpenID Connect Core 1.0 §3.1.3.7 items 4–5 condition the `azp`
+  checks on the claim being present and never require it just because `aud`
+  has several values, so the audience-trust decision above is the only gate
+  for additional audiences. Requiring `azp` for multiple audiences would
+  defeat the audience trust list for the common provider shape of a
+  multi-audience token without `azp`; for hosts that trust no additional
+  audiences, multiple-audience tokens are still rejected, by the trust
+  check instead of the `azp` rule.
 - **Windows scope:** Include Windows desktop browser and redirect integration
   in v1, using the external browser and loopback redirects. Initially target
   `x86_64-pc-windows-msvc`; support Windows client versions currently supported

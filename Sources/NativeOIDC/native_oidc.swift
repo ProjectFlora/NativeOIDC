@@ -1577,6 +1577,11 @@ public protocol FfiServiceConfigurationProtocol: AnyObject, Sendable {
     func tokenEndpoint()  -> String
     
     /**
+     * Returns the additional audiences the host trusts in ID Tokens.
+     */
+    func trustedAudiences()  -> [String]
+    
+    /**
      * Adds an HTTPS end-session endpoint.
      */
     func withEndSessionEndpoint(endpoint: String) throws  -> FfiServiceConfiguration
@@ -1595,6 +1600,18 @@ public protocol FfiServiceConfigurationProtocol: AnyObject, Sendable {
      * Adds an OAuth 2.0 token revocation endpoint: HTTPS, or HTTP on a loopback host.
      */
     func withRevocationEndpoint(endpoint: String) throws  -> FfiServiceConfiguration
+    
+    /**
+     * Configures the additional audiences the host trusts in ID Tokens.
+     *
+     * The `aud` claim of a validated ID Token must contain the client ID;
+     * every other value must be in this list, or the token is rejected
+     * (OpenID Connect Core 1.0 section 3.1.3.7). The list is empty by
+     * default, which rejects every additional audience. The client ID
+     * itself is always trusted and should not be listed. Calling this
+     * method again replaces the previously configured list.
+     */
+    func withTrustedAudiences(audiences: [String]) throws  -> FfiServiceConfiguration
     
 }
 /**
@@ -1745,6 +1762,18 @@ open func tokenEndpoint() -> String  {
 }
     
     /**
+     * Returns the additional audiences the host trusts in ID Tokens.
+     */
+open func trustedAudiences() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiserviceconfiguration_trusted_audiences(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Adds an HTTPS end-session endpoint.
      */
 open func withEndSessionEndpoint(endpoint: String)throws  -> FfiServiceConfiguration  {
@@ -1793,6 +1822,26 @@ open func withRevocationEndpoint(endpoint: String)throws  -> FfiServiceConfigura
     uniffi_native_oidc_fn_method_ffiserviceconfiguration_with_revocation_endpoint(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(endpoint),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Configures the additional audiences the host trusts in ID Tokens.
+     *
+     * The `aud` claim of a validated ID Token must contain the client ID;
+     * every other value must be in this list, or the token is rejected
+     * (OpenID Connect Core 1.0 section 3.1.3.7). The list is empty by
+     * default, which rejects every additional audience. The client ID
+     * itself is always trusted and should not be listed. Calling this
+     * method again replaces the previously configured list.
+     */
+open func withTrustedAudiences(audiences: [String])throws  -> FfiServiceConfiguration  {
+    return try  FfiConverterTypeFfiServiceConfiguration_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiserviceconfiguration_with_trusted_audiences(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceString.lower(audiences),uniffiCallStatus
     )
 })
 }
@@ -3851,6 +3900,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_token_endpoint() != 36720) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_trusted_audiences() != 36524) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 15654) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3861,6 +3913,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_revocation_endpoint() != 43520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_trusted_audiences() != 23933) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_nativehttptransport_execute() != 29726) {

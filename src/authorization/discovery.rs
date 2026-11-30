@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use http::{header, HeaderMap, HeaderValue, Method};
 use serde::Deserialize;
 use url::Url;
@@ -88,6 +90,7 @@ impl ServiceConfiguration {
             issuer: Some(issuer.to_owned()),
             jwks_uri,
             jwks_cache: JwksCache::default(),
+            trusted_audiences: BTreeSet::new(),
             authorization_response_iss_parameter_supported: metadata
                 .authorization_response_iss_parameter_supported,
         })
