@@ -6,7 +6,9 @@ use url::{form_urlencoded, Url};
 use super::{
     json::UniqueJsonObject,
     state::parse_token_response,
-    validation::{RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS},
+    validation::{
+        is_valid_oauth_error_text, RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS,
+    },
     TokenResponse,
 };
 use crate::{AuthError, CancellationHandle, HttpRequest, HttpTransport, Result};
@@ -124,22 +126,14 @@ fn parse_oauth_error(body: &[u8]) -> Option<AuthError> {
         return None;
     }
     let code = object.get("error")?.as_str()?;
-    let valid_text = |value: &str| {
-        value.bytes().all(|byte| {
-            byte == b'!'
-                || (b'#'..=b'[').contains(&byte)
-                || (b']'..=b'~').contains(&byte)
-                || byte == b' '
-        })
-    };
-    if code.is_empty() || !valid_text(code) {
+    if code.is_empty() || !is_valid_oauth_error_text(code) {
         return None;
     }
     let description = match object.get("error_description") {
         None => None,
         Some(value) => {
             let description = value.as_str()?;
-            if !valid_text(description) {
+            if !is_valid_oauth_error_text(description) {
                 return None;
             }
             Some(description.to_owned())
@@ -147,7 +141,7 @@ fn parse_oauth_error(body: &[u8]) -> Option<AuthError> {
     };
     if let Some(value) = object.get("error_uri") {
         let uri = value.as_str()?;
-        if !valid_text(uri) || uri.contains(' ') {
+        if !is_valid_oauth_error_text(uri) || uri.contains(' ') {
             return None;
         }
     }

@@ -5,9 +5,10 @@ use url::Url;
 use super::{
     http::{send_token_request, serialize_token_form},
     validation::{
-        parse_callback_query, reject_reserved_authorization_endpoint_parameters,
-        validate_additional_token_parameter, validate_redirect_uri, validate_redirect_uri_match,
-        validate_scope, CallbackQueryError, RESERVED_AUTHORIZATION_PARAMETERS,
+        is_valid_oauth_error_text, parse_callback_query,
+        reject_reserved_authorization_endpoint_parameters, validate_additional_token_parameter,
+        validate_redirect_uri, validate_redirect_uri_match, validate_scope, CallbackQueryError,
+        RESERVED_AUTHORIZATION_PARAMETERS,
     },
     AuthenticationState, ServiceConfiguration, TokenResponse,
 };
@@ -223,8 +224,11 @@ impl AuthorizationSession {
     /// `iss` does not match is rejected as invalid even when it carries an
     /// OAuth error: RFC 9207 §2.4 does not allow assuming the error
     /// originates from the intended authorization server, so its error
-    /// text is not surfaced as one. OAuth error responses from the intended
-    /// server are returned as [`AuthError::AuthorizationServer`].
+    /// text is not surfaced as one. An OAuth error whose `error`,
+    /// `error_description`, or `error_uri` text is not printable ASCII is
+    /// likewise rejected as invalid: like token errors, its provider text is
+    /// only surfaced when it cannot inject control characters. Errors with
+    /// valid text are returned as [`AuthError::AuthorizationServer`].
     pub fn parse_redirect(&self, redirect: &Url) -> Result<AuthorizationResponse> {
         validate_redirect_uri_match(&self.redirect_uri, redirect)?;
         let mut parameters =
@@ -300,10 +304,25 @@ impl AuthorizationSession {
                     "authorization error must not be empty",
                 ));
             }
-            return Err(AuthError::AuthorizationServer {
-                code,
-                description: parameters.remove("error_description"),
-            });
+            let description = parameters.remove("error_description");
+            if !is_valid_oauth_error_text(&code)
+                || description
+                    .as_deref()
+                    .is_some_and(|description| !is_valid_oauth_error_text(description))
+                || parameters
+                    .get("error_uri")
+                    .is_some_and(|uri| !is_valid_oauth_error_text(uri) || uri.contains(' '))
+            {
+                // Like token errors, limit error text to the RFC 6749
+                // character set: newline and other control characters or
+                // non-ASCII text from the provider could otherwise reach an
+                // error message on any surface. Invalid text makes the whole
+                // response invalid instead of surfacing part of it.
+                return Err(AuthError::InvalidAuthorizationResponse(
+                    "authorization response error text contains invalid characters",
+                ));
+            }
+            return Err(AuthError::AuthorizationServer { code, description });
         }
 
         Err(AuthError::InvalidAuthorizationResponse(
@@ -703,6 +722,75 @@ mod tests {
         let response = session.parse_redirect(&callback).unwrap();
         assert_eq!(response.code(), "a+b%");
         assert_eq!(response.additional_parameters["ext"], "日本 text");
+    }
+
+    /// Percent-encodes the given field-value pairs as a callback query.
+    fn callback_error_query(fields: &[(&str, &str)]) -> String {
+        let mut serializer = form_urlencoded::Serializer::new(String::new());
+        for (name, value) in fields {
+            serializer.append_pair(name, value);
+        }
+        serializer.finish()
+    }
+
+    #[test]
+    fn callback_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let session = request(&["openid"]).begin().unwrap();
+        let invalid_values = [
+            "a\nb",     // newline
+            "a\u{1b}b", // ESC
+            "aéb",      // non-ASCII
+            "a\"b",     // quote
+            "a\\b",     // backslash
+        ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain.
+        let uri_invalid_values = ["a\nb", "a\u{1b}b", "aéb", "a\"b", "a\\b", "uri with spaces"];
+        let valid_values = ["access_denied", "Denied", "https://issuer.example/help"];
+        // One invalid character class at a time, in one field at a time,
+        // with the other error fields valid, so each rejection depends on
+        // the field under test.
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", valid_values[0]),
+                    ("error_description", valid_values[1]),
+                    ("error_uri", valid_values[2]),
+                ];
+                case[field_index] = (field, value);
+                let query = callback_error_query(&case);
+                let redirect = redirect_with_query(&session, &query);
+                assert!(
+                    matches!(
+                        session.parse_redirect(&redirect),
+                        Err(AuthError::InvalidAuthorizationResponse(
+                            "authorization response error text contains invalid characters"
+                        ))
+                    ),
+                    "{field}={value:?} must be rejected"
+                );
+            }
+        }
+        // Valid printable-ASCII error text is still surfaced as an
+        // authorization server error; the error_uri is validated, not
+        // returned.
+        let redirect = redirect_with_query(
+            &session,
+            "error=access_denied&error_description=Denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp",
+        );
+        assert!(matches!(
+            session.parse_redirect(&redirect),
+            Err(AuthError::AuthorizationServer { code, description: Some(description) })
+                if code == "access_denied" && description == "Denied"
+        ));
     }
 
     #[test]
