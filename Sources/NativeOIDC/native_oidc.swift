@@ -3854,7 +3854,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 15654) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_id_token_validation() != 13902) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_id_token_validation() != 36514) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_registration_endpoint() != 19553) {
