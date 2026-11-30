@@ -62,7 +62,7 @@ interoperability testing and support policies are still evolving. Each release r
   Swift, Kotlin, and Windows JSON callers that passed `https://idp.example`
   for a provider whose issuer is `https://idp.example/` must pass the
   provider's exact identifier. In Rust, `ServiceConfiguration::discover` and
-  `with_oidc_validation_endpoints` take `impl AsRef<str>` for the issuer
+  `with_id_token_validation` take `impl AsRef<str>` for the issuer
   (existing `Url` arguments still compile and behave as before), and
   `ServiceConfiguration::issuer()` returns `Option<&str>` instead of
   `Option<&Url>` ([#261](https://github.com/ProjectFlora/NativeOIDC/issues/261)).
