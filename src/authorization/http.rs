@@ -7,7 +7,7 @@ use super::{
     json::UniqueJsonObject,
     state::parse_token_response,
     validation::{
-        RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS, is_valid_oauth_error_text,
+        is_valid_oauth_error_text, RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS,
     },
     TokenResponse,
 };

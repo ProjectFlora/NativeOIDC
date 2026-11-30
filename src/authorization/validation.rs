@@ -448,7 +448,10 @@ mod tests {
     #[test]
     fn oauth_error_text_is_limited_to_printable_ascii() {
         for valid in ["", "access_denied", "The user denied the request. ~"] {
-            assert!(is_valid_oauth_error_text(valid), "{valid:?} must be accepted");
+            assert!(
+                is_valid_oauth_error_text(valid),
+                "{valid:?} must be accepted"
+            );
         }
         for invalid in [
             "access_denied\n",
@@ -459,7 +462,10 @@ mod tests {
             "a\u{7f}b",
             "caf\u{e}",
         ] {
-            assert!(!is_valid_oauth_error_text(invalid), "{invalid:?} must be rejected");
+            assert!(
+                !is_valid_oauth_error_text(invalid),
+                "{invalid:?} must be rejected"
+            );
         }
     }
 
