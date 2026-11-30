@@ -440,6 +440,120 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn integrated_authorize_rejects_a_callback_with_a_mismatched_iss() {
+        // Explicit endpoints with an issuer (and JWKS) enable the iss check.
+        // A non-openid scope keeps the flow from fetching the JWKS endpoint,
+        // so the configuration never needs a live issuer.
+        let request = WindowsAuthorizationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: Some("http://127.0.0.1/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1/token".to_owned()),
+            jwks_uri: Some("https://issuer.example/keys".to_owned()),
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+        };
+        let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
+            let redirect = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
+                .unwrap();
+            let state = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                .unwrap();
+            let mut callback = Url::parse(&redirect).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", "authorization-code")
+                .append_pair("state", &state)
+                .append_pair("iss", "https://attacker.example");
+            let target = format!(
+                "{}?{}",
+                callback.path(),
+                callback.query().expect("callback has query parameters")
+            );
+            let port = callback.port().unwrap();
+            tokio::spawn(async move {
+                let _ = send_request(port, &target).await;
+            });
+            Ok(())
+        })
+        .await;
+
+        // The mismatched iss fails core validation before the token
+        // exchange, so no token request is made.
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidAuthorizationResponse("iss does not match the configured issuer")
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn integrated_authorize_accepts_a_callback_with_a_matching_iss() {
+        let provider = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let provider_port = provider.local_addr().unwrap().port();
+        let issuer = format!("http://127.0.0.1:{provider_port}");
+        let provider_task = tokio::spawn(async move {
+            let (mut stream, _) = provider.accept().await.unwrap();
+            read_http_request(&mut stream).await;
+            write_http_response(
+                &mut stream,
+                r#"{"access_token":"access","token_type":"Bearer"}"#,
+            )
+            .await;
+        });
+
+        let request = WindowsAuthorizationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: Some(format!("{issuer}/authorize")),
+            token_endpoint: Some(format!("{issuer}/token")),
+            jwks_uri: Some("https://issuer.example/keys".to_owned()),
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+        };
+        let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
+            let redirect = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
+                .unwrap();
+            let state = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                .unwrap();
+            let mut callback = Url::parse(&redirect).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", "authorization-code")
+                .append_pair("state", &state)
+                .append_pair("iss", "https://issuer.example");
+            let target = format!(
+                "{}?{}",
+                callback.path(),
+                callback.query().expect("callback has query parameters")
+            );
+            let port = callback.port().unwrap();
+            tokio::spawn(async move {
+                let _ = send_request(port, &target).await;
+            });
+            Ok(())
+        })
+        .await
+        .unwrap();
+        provider_task.await.unwrap();
+        assert_eq!(state.token_response().access_token, "access");
+    }
+
+    #[tokio::test]
     async fn refresh_honors_cancellation_before_network_setup() {
         let cancellation = CancellationHandle::new();
         cancellation.cancel();

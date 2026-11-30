@@ -162,6 +162,9 @@ impl AuthorizationRequest {
             state,
             nonce,
             pkce,
+            authorization_response_iss_parameter_supported: self
+                .configuration
+                .authorization_response_iss_parameter_supported,
         })
     }
 }
@@ -179,6 +182,9 @@ pub struct AuthorizationSession {
     state: String,
     nonce: Option<String>,
     pkce: PkcePair,
+    /// From the configuration's discovery metadata (RFC 9207): whether the
+    /// authorization server provides `iss` in authorization responses.
+    authorization_response_iss_parameter_supported: bool,
 }
 
 impl AuthorizationSession {
@@ -205,8 +211,18 @@ impl AuthorizationSession {
 
     /// Validates a callback URL and extracts its authorization response.
     ///
-    /// The redirect URI and state must match this session. OAuth error
-    /// responses are returned as [`AuthError::AuthorizationServer`].
+    /// The redirect URI and state must match this session. The `iss`
+    /// parameter must exactly equal this session's configured issuer, by
+    /// simple string comparison (RFC 9207 §2.4); a callback without `iss`
+    /// is rejected when the discovery metadata says the authorization
+    /// server supports the parameter. When no issuer is configured the
+    /// parameter cannot be validated and is exposed unvalidated through
+    /// [`AuthorizationResponse::additional_parameters`]. A response whose
+    /// `iss` does not match is rejected as invalid even when it carries an
+    /// OAuth error: RFC 9207 §2.4 does not allow assuming the error
+    /// originates from the intended authorization server, so its error
+    /// text is not surfaced as one. OAuth error responses from the intended
+    /// server are returned as [`AuthError::AuthorizationServer`].
     pub fn parse_redirect(&self, redirect: &Url) -> Result<AuthorizationResponse> {
         validate_redirect_uri_match(&self.redirect_uri, redirect)?;
         let mut parameters =
@@ -226,6 +242,36 @@ impl AuthorizationSession {
             return Err(AuthError::InvalidAuthorizationResponse("state mismatch"));
         }
         parameters.remove("state");
+
+        match parameters.remove("iss") {
+            Some(value) => {
+                match self.oidc_issuer.as_deref() {
+                    // RFC 9207 §2.4: simple string comparison against the
+                    // issuer identifier of the expected authorization server.
+                    Some(expected) if value != expected => {
+                        return Err(AuthError::InvalidAuthorizationResponse(
+                            "iss does not match the configured issuer",
+                        ))
+                    }
+                    // A validated `iss` is consumed: it is a protocol
+                    // parameter, not an additional one.
+                    Some(_) => {}
+                    // Without a configured issuer the client cannot validate
+                    // the parameter, so it is exposed unvalidated.
+                    None => {
+                        parameters.insert("iss".to_owned(), value);
+                    }
+                }
+            }
+            // RFC 9207 §2.4: reject responses without `iss` from servers
+            // that support the parameter.
+            None if self.authorization_response_iss_parameter_supported => {
+                return Err(AuthError::InvalidAuthorizationResponse(
+                    "iss is required by the authorization server",
+                ))
+            }
+            None => {}
+        }
 
         let code = parameters.remove("code");
         let error = parameters.remove("error");
@@ -333,6 +379,10 @@ impl AuthorizationResponse {
     }
 
     /// Returns unrecognized response parameters without interpreting them.
+    ///
+    /// A validated `iss` parameter is consumed by the session's issuer
+    /// check and is not included; when the session has no configured
+    /// issuer, an `iss` parameter is included unvalidated.
     pub fn additional_parameters(&self) -> &BTreeMap<String, String> {
         &self.additional_parameters
     }
@@ -430,6 +480,182 @@ mod tests {
                 "redirect URI does not match the request"
             ))
         ));
+    }
+
+    fn issuer_query(iss: &str) -> String {
+        let mut serializer = form_urlencoded::Serializer::new(String::new());
+        serializer.append_pair("iss", iss);
+        serializer.finish()
+    }
+
+    fn redirect_with_query(session: &AuthorizationSession, query: &str) -> Url {
+        let state = session.state.as_str();
+        Url::parse(&format!(
+            "com.example.app:/oauth2redirect?{query}&state={state}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn callback_iss_is_checked_by_exact_string_comparison() {
+        let session = request(&["openid"]).begin().unwrap();
+        let issuer = session.oidc_issuer.clone().unwrap();
+
+        // A matching iss is accepted and consumed, not exposed as an
+        // additional parameter.
+        let matching = redirect_with_query(
+            &session,
+            &format!("code=auth-code&{}", issuer_query(&issuer)),
+        );
+        let response = session.parse_redirect(&matching).unwrap();
+        assert_eq!(response.code(), "auth-code");
+        assert!(!response.additional_parameters.contains_key("iss"));
+
+        // A matching iss on an error response is accepted, and the error is
+        // still reported as an authorization server error.
+        let matching_error = redirect_with_query(
+            &session,
+            &format!("error=access_denied&{}", issuer_query(&issuer)),
+        );
+        assert!(matches!(
+            session.parse_redirect(&matching_error),
+            Err(AuthError::AuthorizationServer { code, .. })
+                if code == "access_denied"
+        ));
+
+        // A mismatched iss is rejected as an invalid response, on both a
+        // success and an error response.
+        for query in [
+            format!(
+                "code=auth-code&{}",
+                issuer_query("https://attacker.example")
+            ),
+            format!(
+                "error=access_denied&error_description=for&{}",
+                issuer_query("https://attacker.example")
+            ),
+        ] {
+            let redirect = redirect_with_query(&session, &query);
+            assert!(
+                matches!(
+                    session.parse_redirect(&redirect),
+                    Err(AuthError::InvalidAuthorizationResponse(
+                        "iss does not match the configured issuer"
+                    ))
+                ),
+                "accepted {query}"
+            );
+        }
+
+        // The comparison is an exact string comparison, so a trailing slash
+        // difference is a mismatch.
+        let without_slash = redirect_with_query(
+            &session,
+            &format!("code=auth-code&{}", issuer_query("https://issuer.example")),
+        );
+        assert!(matches!(
+            session.parse_redirect(&without_slash),
+            Err(AuthError::InvalidAuthorizationResponse(
+                "iss does not match the configured issuer"
+            ))
+        ));
+    }
+
+    #[test]
+    fn callback_iss_is_validated_only_when_an_issuer_is_configured() {
+        // Without a configured issuer, an iss parameter cannot be validated
+        // and stays exposed as an additional parameter.
+        let session = AuthorizationRequest::new(
+            service_configuration(),
+            "native-client",
+            Url::parse("com.example.app:/oauth2redirect").unwrap(),
+            vec![],
+        )
+        .unwrap()
+        .begin()
+        .unwrap();
+        assert!(session.oidc_issuer.is_none());
+        let redirect = redirect_with_query(
+            &session,
+            &format!(
+                "code=auth-code&{}",
+                issuer_query("https://elsewhere.example")
+            ),
+        );
+        let response = session.parse_redirect(&redirect).unwrap();
+        assert_eq!(
+            response
+                .additional_parameters
+                .get("iss")
+                .map(String::as_str),
+            Some("https://elsewhere.example")
+        );
+
+        // With a configured issuer and no metadata support, a missing iss is
+        // accepted and a matching one is consumed.
+        let configuration = service_configuration()
+            .with_oidc_validation_endpoints(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap();
+        let session = AuthorizationRequest::new(
+            configuration,
+            "native-client",
+            Url::parse("com.example.app:/oauth2redirect").unwrap(),
+            vec![],
+        )
+        .unwrap()
+        .begin()
+        .unwrap();
+        let without_iss = Url::parse(&format!(
+            "com.example.app:/oauth2redirect?code=auth-code&state={}",
+            session.state
+        ))
+        .unwrap();
+        session.parse_redirect(&without_iss).unwrap();
+        let issuer = session.oidc_issuer.clone().unwrap();
+        let redirect = redirect_with_query(
+            &session,
+            &format!("code=auth-code&{}", issuer_query(&issuer)),
+        );
+        let response = session.parse_redirect(&redirect).unwrap();
+        assert!(!response.additional_parameters.contains_key("iss"));
+    }
+
+    #[test]
+    fn callback_rejects_missing_iss_when_the_server_supports_the_parameter() {
+        let mut configuration = service_configuration();
+        configuration = configuration
+            .with_oidc_validation_endpoints(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap();
+        configuration.authorization_response_iss_parameter_supported = true;
+
+        let session = AuthorizationRequest::new(
+            configuration,
+            "native-client",
+            Url::parse("com.example.app:/oauth2redirect").unwrap(),
+            vec![],
+        )
+        .unwrap()
+        .begin()
+        .unwrap();
+
+        for query in ["code=auth-code", "error=access_denied"] {
+            let redirect = redirect_with_query(&session, query);
+            assert!(
+                matches!(
+                    session.parse_redirect(&redirect),
+                    Err(AuthError::InvalidAuthorizationResponse(
+                        "iss is required by the authorization server"
+                    ))
+                ),
+                "accepted {query}"
+            );
+        }
     }
 
     #[test]

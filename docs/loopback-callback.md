@@ -16,8 +16,11 @@ listener must keep it true, or update it together with the other
 implementation. The listener only routes the HTTP request: the callback URL
 it returns is validated by the Rust core (`parse_redirect` on the
 authorization or end-session session: redirect URI match, fragment, state,
-query encoding, duplicate parameters). That validation is shared and is not
-repeated here.
+query encoding, duplicate parameters, and — on authorization sessions only —
+the `iss` check: an `iss` that does not exactly equal the configured issuer
+is rejected, as is a callback without `iss` when the discovery metadata
+says the authorization server supports the parameter; RFC 9207 §2.4). That
+validation is shared and is not repeated here.
 
 Where the two implementations currently disagree, the specification below
 states the common behavior, and the difference is listed under
@@ -160,7 +163,7 @@ Both run on the macOS CI job.
 | Unrelated path: `404`, keep waiting | `parse_callback_request` (`Unrelated`), `handle_callback_connection` | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received` (`respond(status: 404, ...)`) | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (`/favicon.ico`) |
 | Matching but malformed: terminal | `parse_callback_request` (`Malformed { matches_path: true }`), `handle_callback_connection` | `matching_callback_with_invalid_host_is_terminal` | `LoopbackHTTPListener.received` (`completeCallback(.failure(...))`) | `testMatchingCallbackWithInvalidHostFailsTheWait` |
 | Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` |
-| Core validation of the returned URL | `authorize_with_browser` (`parse_redirect`) | `authorization_opens_external_url_and_exchanges_validated_callback` | `MacOSAuthorizationAdapter.authorize` (`parseRedirect`) | `testStateMismatchIsRejectedAndAdapterCanBeReused` |
+| Core validation of the returned URL | `authorize_with_browser` (`parse_redirect`) | `authorization_opens_external_url_and_exchanges_validated_callback`, `integrated_authorize_rejects_a_callback_with_a_mismatched_iss` | `MacOSAuthorizationAdapter.authorize` (`parseRedirect`) | `testStateMismatchIsRejectedAndAdapterCanBeReused` |
 | Slow connection does not block | `wait_for_callback` (`JoinSet`, `CALLBACK_REQUEST_TIMEOUT`) | `stalled_connection_does_not_block_matching_callback` | Independent `NWConnection` per request | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (stalled socket) |
 | Duplicate connections: one callback, port released | `wait_for_callback` (`abort_all`, listener dropped on return) | `duplicate_connections_return_one_callback_and_release_the_port`, `stalled_connection_does_not_block_matching_callback` | `LoopbackHTTPListener.completeCallback` | `testCompletedListenerRefusesAnotherCallback` (a second request after the callback fails to connect; overlapping matching requests are not covered) |
 | Cancellation | `wait_for_callback`, `read_request_headers` (`cancellation.cancelled()`) | `cancellation_stops_the_loopback_callback_wait`, `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.cancel`, `MacOSAuthorizationAdapter.cancel`, `authorize` (`onCancel`, `isCancelled()` check) | `testCancelledListenerRefusesToStart`, `testCancellingListenerFailsPendingCallbackWait` |
