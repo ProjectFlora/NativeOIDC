@@ -95,7 +95,7 @@ fn add_operation_endpoints(
             (_, Some(issuer), Some(jwks_uri)) => {
                 Url::parse(issuer).map_err(|_| WindowsOperationError::InvalidIssuer)?;
                 let jwks_uri = parse_endpoint(jwks_uri)?;
-                Ok(configuration.with_oidc_validation_endpoints(issuer, jwks_uri)?)
+                Ok(configuration.with_id_token_validation(issuer, jwks_uri)?)
             }
             _ => Err(WindowsOperationError::InvalidIssuer),
         },

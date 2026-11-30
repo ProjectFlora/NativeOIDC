@@ -399,7 +399,7 @@ mod tests {
             "https://issuer.example/tenant/",
         ] {
             let configuration = service_configuration()
-                .with_oidc_validation_endpoints(
+                .with_id_token_validation(
                     issuer,
                     Url::parse("https://issuer.example/keys").unwrap(),
                 )
@@ -418,7 +418,7 @@ mod tests {
             "https://issuer.example\n",
             "https://issuer.example/ten\tant",
         ] {
-            let result = service_configuration().with_oidc_validation_endpoints(
+            let result = service_configuration().with_id_token_validation(
                 issuer,
                 Url::parse("https://issuer.example/keys").unwrap(),
             );

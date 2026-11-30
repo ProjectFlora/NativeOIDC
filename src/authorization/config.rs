@@ -74,7 +74,7 @@ impl ServiceConfiguration {
     /// path; pass a string for an issuer without a path. The issuer must be an
     /// HTTPS URL without user info, query, fragment, whitespace, or control
     /// characters.
-    pub fn with_oidc_validation_endpoints(
+    pub fn with_id_token_validation(
         mut self,
         issuer: impl AsRef<str>,
         jwks_uri: Url,
