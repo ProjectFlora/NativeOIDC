@@ -1022,6 +1022,96 @@ mod tests {
         assert!(transport.request.lock().unwrap().is_none());
     }
 
+    #[test]
+    fn native_callback_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap();
+        let transport = Arc::new(RecordingTransport {
+            request: Mutex::new(None),
+            response: Err(FfiError::Transport),
+        });
+        let session =
+            begin_authorization(configuration, authorization_options(), transport.clone()).unwrap();
+        let url = Url::parse(&session.authorization_url()).unwrap();
+        let state = url
+            .query_pairs()
+            .find(|(name, _)| name == "state")
+            .unwrap()
+            .1
+            .into_owned();
+        for query in [
+            format!("error=access_denied%0AFAKE%20LOG%20LINE&state={state}"),
+            format!("error=access_denied%1B%5B31m&state={state}"),
+            format!("error=access_denied&error_description=line1%0Aline2%1B%5B31m&state={state}"),
+            format!("error=access_denied&error_description=caf%C3%A9&state={state}"),
+            format!("error=access_denied&error_description=%22quoted%22&state={state}"),
+            format!("error=access_denied&error_description=back%5Cslash&state={state}"),
+            format!(
+                "error=access_denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp%0A&state={state}"
+            ),
+        ] {
+            assert!(
+                matches!(
+                    session.parse_redirect(format!("com.example.app:/callback?{query}")),
+                    Err(FfiError::InvalidResponse(_))
+                ),
+                "accepted {query}"
+            );
+        }
+        assert!(matches!(
+            session.parse_redirect(format!(
+                "com.example.app:/callback?error=access_denied&error_description=Denied&state={state}"
+            )),
+            Err(FfiError::AuthorizationServer { code, .. }) if code == "access_denied"
+        ));
+        assert!(transport.request.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn native_registration_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap()
+        .with_registration_endpoint("https://issuer.example/register".into())
+        .unwrap();
+        for body in [
+            r#"{"error":"invalid\nx","error_description":"a\nb"}"#,
+            r#"{"error":"invalid\u001b[31m"}"#,
+            r#"{"error":"caf\u00e9"}"#,
+            r#"{"error":"invalid\"x"}"#,
+        ] {
+            let transport = Arc::new(RecordingTransport {
+                request: Mutex::new(None),
+                response: Ok(FfiHttpResponse {
+                    status: 400,
+                    headers: vec![],
+                    body: body.as_bytes().to_vec(),
+                }),
+            });
+            let options = FfiRegistrationOptions {
+                redirect_uris: vec!["com.example.app:/callback".into()],
+                client_name: None,
+                initial_access_token: None,
+            };
+            let result = register_public_client(
+                configuration.clone(),
+                options,
+                transport.clone(),
+                FfiCancellationHandle::new(),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
+                "accepted {body}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn native_revocation_preserves_status_and_oauth_error_classification() {
         let configuration = FfiServiceConfiguration::new(
