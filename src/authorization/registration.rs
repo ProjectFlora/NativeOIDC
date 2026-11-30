@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{
-    validation::{validate_bearer_token, validate_redirect_uri},
+    validation::{is_valid_oauth_error_text, validate_bearer_token, validate_redirect_uri},
     ServiceConfiguration,
 };
 use crate::{AuthError, CancellationHandle, HttpRequest, HttpTransport, Result};
@@ -124,22 +124,36 @@ impl ClientRegistrationRequest {
             response = transport.execute(request, cancellation.clone()) => response,
         }?;
         if !response.status.is_success() {
-            if let Ok(value) = serde_json::from_slice::<Value>(&response.body) {
-                if let Some(code) = value.get("error").and_then(Value::as_str) {
-                    return Err(AuthError::ClientRegistrationServer {
-                        code: code.to_owned(),
-                        description: value
-                            .get("error_description")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                    });
-                }
-            }
-            return Err(AuthError::HttpStatus(response.status));
+            return Err(parse_registration_error(&response.body)
+                .unwrap_or(AuthError::HttpStatus(response.status)));
         }
 
         parse_client_registration_response(&response.body)
     }
+}
+
+/// Parses a registration error body and returns it as
+/// [`AuthError::ClientRegistrationServer`].
+///
+/// RFC 7591 section 3.2.2 uses the same `error` and `error_description`
+/// fields as OAuth error responses, and like token errors they are limited
+/// to the RFC 6749 character set. A body whose text fails the check is
+/// unusable, so `None` is returned and the caller reports the HTTP status
+/// instead of the provider text.
+fn parse_registration_error(body: &[u8]) -> Option<AuthError> {
+    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let code = value.get("error")?.as_str()?;
+    if !is_valid_oauth_error_text(code) {
+        return None;
+    }
+    let description = value.get("error_description").and_then(Value::as_str);
+    if description.is_some_and(|description| !is_valid_oauth_error_text(description)) {
+        return None;
+    }
+    Some(AuthError::ClientRegistrationServer {
+        code: code.to_owned(),
+        description: description.map(str::to_owned),
+    })
 }
 
 #[derive(Serialize)]
@@ -336,6 +350,37 @@ mod tests {
                 description: Some(description),
             }) if code == "invalid_redirect_uri" && description == "redirect URI is not allowed"
         ));
+    }
+
+    #[tokio::test]
+    async fn client_registration_error_text_is_limited_to_the_rfc_6749_character_set() {
+        let configuration = service_configuration()
+            .with_registration_endpoint(Url::parse("https://issuer.example/register").unwrap())
+            .unwrap();
+        let request = || {
+            ClientRegistrationRequest::new(
+                &configuration,
+                vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+            )
+            .unwrap()
+        };
+        for body in [
+            // The issue's evaluation: newline in both fields.
+            r#"{"error":"invalid\nx","error_description":"a\nb"}"#,
+            r#"{"error":"invalid\u001b[31m"}"#,
+            r#"{"error":"caf\u00e9"}"#,
+            r#"{"error":"invalid\"x"}"#,
+            r#"{"error":"invalid","error_description":"a\nb"}"#,
+        ] {
+            let transport = test_transport(StatusCode::BAD_REQUEST, body.as_bytes());
+            let result = request()
+                .register(&transport, CancellationHandle::new())
+                .await;
+            assert!(
+                matches!(result, Err(AuthError::HttpStatus(StatusCode::BAD_REQUEST))),
+                "accepted {body}"
+            );
+        }
     }
 
     #[test]
