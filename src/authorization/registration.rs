@@ -364,22 +364,36 @@ mod tests {
             )
             .unwrap()
         };
-        for body in [
-            // The issue's evaluation: newline in both fields.
-            r#"{"error":"invalid\nx","error_description":"a\nb"}"#,
-            r#"{"error":"invalid\u001b[31m"}"#,
-            r#"{"error":"caf\u00e9"}"#,
-            r#"{"error":"invalid\"x"}"#,
-            r#"{"error":"invalid","error_description":"a\nb"}"#,
-        ] {
-            let transport = test_transport(StatusCode::BAD_REQUEST, body.as_bytes());
-            let result = request()
-                .register(&transport, CancellationHandle::new())
-                .await;
-            assert!(
-                matches!(result, Err(AuthError::HttpStatus(StatusCode::BAD_REQUEST))),
-                "accepted {body}"
-            );
+        // JSON source fragments, one invalid character class each.
+        let invalid_values = [
+            r#"a\nb"#,     // newline
+            r#"a\u001bb"#, // ESC
+            "aéb",         // non-ASCII
+            r#"a\"b"#,     // quote
+            r#"a\\b"#,     // backslash
+        ];
+        // One invalid character class at a time, in one field at a time,
+        // with the other field valid, so each rejection depends on the
+        // field under test.
+        for (field_index, field) in ["error", "error_description"].into_iter().enumerate() {
+            for value in invalid_values {
+                let error = if field_index == 0 {
+                    value
+                } else {
+                    "access_denied"
+                };
+                let description = if field_index == 1 { value } else { "Denied" };
+                let body =
+                    format!("{{\"error\":\"{error}\",\"error_description\":\"{description}\"}}");
+                let transport = test_transport(StatusCode::BAD_REQUEST, body.as_bytes());
+                let result = request()
+                    .register(&transport, CancellationHandle::new())
+                    .await;
+                assert!(
+                    matches!(result, Err(AuthError::HttpStatus(StatusCode::BAD_REQUEST))),
+                    "{field}={value} must be rejected"
+                );
+            }
         }
     }
 

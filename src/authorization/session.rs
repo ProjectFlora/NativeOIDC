@@ -721,31 +721,60 @@ mod tests {
         assert_eq!(response.additional_parameters["ext"], "日本 text");
     }
 
+    /// Percent-encodes the given field-value pairs as a callback query.
+    fn callback_error_query(fields: &[(&str, &str)]) -> String {
+        let mut serializer = form_urlencoded::Serializer::new(String::new());
+        for (name, value) in fields {
+            serializer.append_pair(name, value);
+        }
+        serializer.finish()
+    }
+
     #[test]
     fn callback_error_text_is_limited_to_the_rfc_6749_character_set() {
         let session = request(&["openid"]).begin().unwrap();
-        for query in [
-            // The issue's evaluation: newline and escape sequence injection.
-            "error=access_denied%0AFAKE%20LOG%20LINE",
-            "error=access_denied%1B%5B31m",
-            "error=access_denied&error_description=line1%0Aline2%1B%5B31m",
-            "error=%C3%A9",
-            "error=access_denied&error_description=caf%C3%A9",
-            "error=access_denied&error_description=%22quoted%22",
-            "error=access_denied&error_description=back%5Cslash",
-            "error=access_denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp%0A",
-            "error=access_denied&error_uri=uri%20with%20spaces",
-        ] {
-            let redirect = redirect_with_query(&session, query);
-            assert!(
-                matches!(
-                    session.parse_redirect(&redirect),
-                    Err(AuthError::InvalidAuthorizationResponse(
-                        "authorization response error text contains invalid characters"
-                    ))
-                ),
-                "accepted {query}"
-            );
+        let invalid_values = [
+            "a\nb",     // newline
+            "a\u{1b}b", // ESC
+            "aéb",      // non-ASCII
+            "a\"b",     // quote
+            "a\\b",     // backslash
+        ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain.
+        let uri_invalid_values = ["a\nb", "a\u{1b}b", "aéb", "a\"b", "a\\b", "uri with spaces"];
+        let valid_values = ["access_denied", "Denied", "https://issuer.example/help"];
+        // One invalid character class at a time, in one field at a time,
+        // with the other error fields valid, so each rejection depends on
+        // the field under test.
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", valid_values[0]),
+                    ("error_description", valid_values[1]),
+                    ("error_uri", valid_values[2]),
+                ];
+                case[field_index] = (field, value);
+                let query = callback_error_query(&case);
+                let redirect = redirect_with_query(&session, &query);
+                assert!(
+                    matches!(
+                        session.parse_redirect(&redirect),
+                        Err(AuthError::InvalidAuthorizationResponse(
+                            "authorization response error text contains invalid characters"
+                        ))
+                    ),
+                    "{field}={value:?} must be rejected"
+                );
+            }
         }
         // Valid printable-ASCII error text is still surfaced as an
         // authorization server error; the error_uri is validated, not

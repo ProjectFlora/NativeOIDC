@@ -1042,28 +1042,57 @@ mod tests {
             .unwrap()
             .1
             .into_owned();
-        for query in [
-            format!("error=access_denied%0AFAKE%20LOG%20LINE&state={state}"),
-            format!("error=access_denied%1B%5B31m&state={state}"),
-            format!("error=access_denied&error_description=line1%0Aline2%1B%5B31m&state={state}"),
-            format!("error=access_denied&error_description=caf%C3%A9&state={state}"),
-            format!("error=access_denied&error_description=%22quoted%22&state={state}"),
-            format!("error=access_denied&error_description=back%5Cslash&state={state}"),
-            format!(
-                "error=access_denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp%0A&state={state}"
-            ),
-        ] {
-            assert!(
-                matches!(
-                    session.parse_redirect(format!("com.example.app:/callback?{query}")),
-                    Err(FfiError::InvalidResponse(_))
-                ),
-                "accepted {query}"
-            );
+        let invalid_values = [
+            "a\nb",     // newline
+            "a\u{1b}b", // ESC
+            "aéb",      // non-ASCII
+            "a\"b",     // quote
+            "a\\b",     // backslash
+        ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain.
+        let uri_invalid_values = ["a\nb", "a\u{1b}b", "aéb", "a\"b", "a\\b", "uri with spaces"];
+        let valid_values = ["access_denied", "Denied", "https://issuer.example/help"];
+        // One invalid character class at a time, in one field at a time,
+        // with the other error fields valid, so each rejection depends on
+        // the field under test.
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", valid_values[0]),
+                    ("error_description", valid_values[1]),
+                    ("error_uri", valid_values[2]),
+                ];
+                case[field_index] = (field, value);
+                let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+                for (name, value) in &case {
+                    serializer.append_pair(name, value);
+                }
+                serializer.append_pair("state", &state);
+                let query = serializer.finish();
+                assert!(
+                    matches!(
+                        session.parse_redirect(format!("com.example.app:/callback?{query}")),
+                        Err(FfiError::InvalidResponse(_))
+                    ),
+                    "{field}={value:?} must be rejected"
+                );
+            }
         }
+        // Valid printable-ASCII error text is still surfaced as an
+        // authorization server error; the error_uri is validated, not
+        // returned.
         assert!(matches!(
             session.parse_redirect(format!(
-                "com.example.app:/callback?error=access_denied&error_description=Denied&state={state}"
+                "com.example.app:/callback?error=access_denied&error_description=Denied&error_uri=https%3A%2F%2Fissuer.example%2Fhelp&state={state}"
             )),
             Err(FfiError::AuthorizationServer { code, .. }) if code == "access_denied"
         ));
@@ -1079,12 +1108,7 @@ mod tests {
         .unwrap()
         .with_registration_endpoint("https://issuer.example/register".into())
         .unwrap();
-        for body in [
-            r#"{"error":"invalid\nx","error_description":"a\nb"}"#,
-            r#"{"error":"invalid\u001b[31m"}"#,
-            r#"{"error":"caf\u00e9"}"#,
-            r#"{"error":"invalid\"x"}"#,
-        ] {
+        let register = |body: &str| {
             let transport = Arc::new(RecordingTransport {
                 request: Mutex::new(None),
                 response: Ok(FfiHttpResponse {
@@ -1098,18 +1122,52 @@ mod tests {
                 client_name: None,
                 initial_access_token: None,
             };
-            let result = register_public_client(
+            register_public_client(
                 configuration.clone(),
                 options,
-                transport.clone(),
+                transport,
                 FfiCancellationHandle::new(),
             )
-            .await;
-            assert!(
-                matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
-                "accepted {body}"
-            );
+        };
+        // JSON source fragments, one invalid character class each.
+        let invalid_values = [
+            r#"a\nb"#,     // newline
+            r#"a\u001bb"#, // ESC
+            "aéb",         // non-ASCII
+            r#"a\"b"#,     // quote
+            r#"a\\b"#,     // backslash
+        ];
+        // One invalid character class at a time, in one field at a time,
+        // with the other field valid, so each rejection depends on the
+        // field under test.
+        for (field_index, field) in ["error", "error_description"].into_iter().enumerate() {
+            for value in invalid_values {
+                let error = if field_index == 0 {
+                    value
+                } else {
+                    "access_denied"
+                };
+                let description = if field_index == 1 { value } else { "Denied" };
+                let body =
+                    format!("{{\"error\":\"{error}\",\"error_description\":\"{description}\"}}");
+                let result = register(&body).await;
+                assert!(
+                    matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
+                    "{field}={value} must be rejected"
+                );
+            }
         }
+        // Valid printable-ASCII error text is still surfaced as a client
+        // registration server error.
+        let result = register(
+            r#"{"error":"invalid_redirect_uri","error_description":"redirect URI is not allowed"}"#,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(FfiError::ClientRegistrationServer { code, description: Some(description) })
+                if code == "invalid_redirect_uri" && description == "redirect URI is not allowed"
+        ));
     }
 
     #[tokio::test]
