@@ -63,10 +63,13 @@ This roadmap tracks work remaining for the initial scope in
   default is the strictest option. OpenID Connect Core 1.0 §3.1.3.7 item 3
   requires rejecting a token that contains additional audiences "not
   trusted by the Client" and delegates the trust decision to the client; the
-  client ID itself is always trusted and never needs listing. Requiring
-  hosts to enumerate trusted audiences is declined, both because the spec
-  bases the check on client trust and because providers do add audiences to
-  ID Tokens.
+  client ID itself is always trusted and never needs listing.
+  Rejecting every additional audience without a configuration option was
+  declined: a library with no way to express trust cannot implement that
+  rule for hosts whose provider adds audiences to ID Tokens (Core §2: `aud`
+  MAY also contain identifiers for other audiences). Both options reject
+  all additional audiences by default; the list only adds an explicit
+  opt-in.
 - **ID Token `azp` check:** Decided 2026-11-30
   ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)). A present
   `azp` claim must exactly equal the client ID. The additional rule that a
