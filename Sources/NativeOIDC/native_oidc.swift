@@ -3180,9 +3180,10 @@ enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     
     
     /**
-     * A caller-provided request or configuration value was invalid.
+     * A caller-supplied value was invalid: a call argument, saved state,
+     * or configuration.
      */
-    case InvalidRequest(String
+    case InvalidInput(String
     )
     /**
      * The server response was malformed or failed validation.
@@ -3274,7 +3275,7 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
         
 
         
-        case 1: return .InvalidRequest(
+        case 1: return .InvalidInput(
             try FfiConverterString.read(from: &buf)
             )
         case 2: return .InvalidResponse(
@@ -3313,7 +3314,7 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
 
         
         
-        case let .InvalidRequest(v1):
+        case let .InvalidInput(v1):
             writeInt(&buf, Int32(1))
             FfiConverterString.write(v1, into: &buf)
             
