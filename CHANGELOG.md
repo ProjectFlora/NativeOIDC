@@ -67,6 +67,18 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Changed
 
+- Compatibility: the caller-input error is renamed to `InvalidInput` on every
+  surface: Rust `AuthError::InvalidInput` (was `InvalidConfiguration`) and
+  Swift and Kotlin `FfiError` / `FfiException.InvalidInput` (was
+  `InvalidRequest`), with the error text now reading `invalid input: ...`.
+  The variant reports any invalid value the caller supplied, a call argument,
+  saved state, a configuration value, or a URL, and neither old name fits all
+  of it: `InvalidConfiguration` is narrower than the coverage, and
+  `InvalidRequest` reads like the OAuth `invalid_request` error code the
+  library reports as `AuthorizationServer`. No behavior changes; replace the
+  variant name in every `switch`, `when`, and match. The Windows operation
+  JSON and result statuses are unchanged
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)).
 - Compatibility: `with_oidc_validation_endpoints(issuer, jwks_uri)` is renamed
   `with_id_token_validation(issuer, jwks_uri)` on Rust `ServiceConfiguration`
   and UniFFI `FfiServiceConfiguration`
