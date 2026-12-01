@@ -366,7 +366,7 @@ func guideRegisterClient(
 /// the host branches on, and provider descriptions are untrusted diagnostics.
 func guideCategorizeError(_ error: FfiError) -> String {
   switch error {
-  case .InvalidRequest: return "caller configuration"
+  case .InvalidInput: return "caller input"
   case .InvalidResponse: return "invalid protocol response"
   case .AuthorizationServer(let code, _): return "provider rejection (\(code))"
   case .ClientRegistrationServer(let code, _): return "registration rejected (\(code))"
@@ -725,16 +725,16 @@ private func checkErrorBranches() async throws {
   }
   print("guide check ok: provider rejection (.AuthorizationServer)")
 
-  // Malformed stored JSON surfaces as .InvalidRequest.
+  // Malformed stored JSON surfaces as .InvalidInput.
   do {
     _ = try FfiAuthenticationState.fromJson(serialized: "{")
     fatalError("guide check: malformed state JSON unexpectedly parsed")
   } catch let error as FfiError {
-    guard case .InvalidRequest = error else {
-      fatalError("guide check: expected .InvalidRequest, got \(error)")
+    guard case .InvalidInput = error else {
+      fatalError("guide check: expected .InvalidInput, got \(error)")
     }
   }
-  print("guide check ok: malformed state JSON (.InvalidRequest)")
+  print("guide check ok: malformed state JSON (.InvalidInput)")
 
   // A registered post-logout redirect validates the returned state, through
   // the lifecycle entry points: prepare the session (which generates a

@@ -150,8 +150,8 @@ class GuideExamplesTest {
                     FfiAuthorizationOptions(CLIENT_ID, REDIRECT, emptyList(), parameters, emptyList()),
                     transport,
                 )
-                fail("Expected FfiException.InvalidRequest for $parameters")
-            } catch (error: FfiException.InvalidRequest) {
+                fail("Expected FfiException.InvalidInput for $parameters")
+            } catch (error: FfiException.InvalidInput) {
                 // Expected.
             }
         }

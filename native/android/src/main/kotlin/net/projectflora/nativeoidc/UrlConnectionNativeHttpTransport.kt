@@ -64,7 +64,7 @@ class UrlConnectionNativeHttpTransport : NativeHttpTransport {
                     continuation.resumeWithException(failure)
                 } catch (error: IllegalArgumentException) {
                     continuation.resumeWithException(
-                        FfiException.InvalidRequest(error.message ?: "HTTP request is invalid"),
+                        FfiException.InvalidInput(error.message ?: "HTTP request is invalid"),
                     )
                 } catch (error: SecurityException) {
                     continuation.resumeWithException(
@@ -84,12 +84,12 @@ class UrlConnectionNativeHttpTransport : NativeHttpTransport {
             try {
                 URL(requestUrl)
             } catch (_: MalformedURLException) {
-                throw FfiException.InvalidRequest("HTTP request URL is invalid")
+                throw FfiException.InvalidInput("HTTP request URL is invalid")
             }
         return try {
             url.openConnection() as HttpURLConnection
         } catch (_: ClassCastException) {
-            throw FfiException.InvalidRequest("HTTP request URL must use HTTP or HTTPS")
+            throw FfiException.InvalidInput("HTTP request URL must use HTTP or HTTPS")
         } catch (error: SecurityException) {
             throw FfiException.TransportFailure(error.message ?: "HTTP request was denied")
         }
