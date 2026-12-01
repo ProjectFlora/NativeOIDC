@@ -72,9 +72,8 @@ interoperability testing and support policies are still evolving. Each release r
   that basis when all of its audiences are the client ID or trusted
   audiences, with or without `azp`. A present `azp` that differs from the
   client ID is still rejected, as OpenID Connect Core 1.0 §3.1.3.7 items
-  4–5 require. For hosts that configure no trusted audiences, behavior is
-  unchanged: every multiple-audience token is still rejected, now by the
-  audience-trust check instead of the `azp` rule
+  4–5 require. With the default empty trust list, ID Tokens that include
+  any audience other than the client ID are rejected
   ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
 - Authentication-state JSON has a new optional `id_token_claims` object
   (`iss`, `sub`, `aud`, `exp`, `iat`, and, when present, `auth_time`, `acr`,
