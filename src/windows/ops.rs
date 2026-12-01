@@ -386,7 +386,9 @@ pub(super) fn id_token_claims_json(state_json: &str) -> serde_json::Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id_token::tests::ScriptedTransport;
     use crate::TokenResponse;
+    use std::collections::BTreeSet;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
@@ -1213,8 +1215,20 @@ mod tests {
             .unwrap();
     }
 
-    #[test]
-    fn authorize_request_endpoints_carry_the_trusted_audiences() {
+    /// The request's `trusted_audiences` must become the configuration's
+    /// trusted list through the same `build_configuration` call that
+    /// `authorize_with_browser` makes, so the code exchange applies the
+    /// host's audience-trust policy.
+    ///
+    /// A full operation flow cannot exercise a signed ID Token from a local
+    /// test provider: the configuration requires an HTTPS-only issuer and
+    /// JWKS endpoint, validation fetches the JWKS before applying the
+    /// audience check, and the operation owns its reqwest client, which
+    /// trusts only the bundled root CAs. The core covers the complete
+    /// policy with signed tokens, trust entry present and omitted, in the
+    /// `authorization::session` and `authorization::state` tests.
+    #[tokio::test]
+    async fn authorize_applies_the_requests_trusted_audiences_to_the_configuration() {
         fn request(trusted_audiences: Vec<String>) -> WindowsAuthorizationRequest {
             WindowsAuthorizationRequest {
                 issuer: Some("https://issuer.example".to_owned()),
@@ -1230,26 +1244,53 @@ mod tests {
             }
         }
 
-        // A configured additional audience reaches the configuration
-        // endpoints, so the operation applies the host's trust policy.
-        let with_audience = request(vec!["https://trusted.example".to_owned()]);
-        let selection = authorization_endpoints(&with_audience);
-        assert_eq!(
-            selection.trusted_audiences,
-            &["https://trusted.example".to_owned()]
-        );
-        assert_eq!(selection.issuer, Some("https://issuer.example"));
-        assert_eq!(selection.jwks_uri, Some("https://issuer.example/keys"));
+        let transport = ScriptedTransport::new(Vec::new(), false);
+        let cancellation = CancellationHandle::new();
 
-        // An omitted list reaches the endpoints empty, which is the strict
-        // default: every additional audience is rejected.
+        // A configured additional audience becomes the configuration's
+        // trusted list, so the exchange applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            authorization_endpoints(&with_audience),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["https://trusted.example".to_owned()])
+        );
+
+        // An omitted list reaches the configuration empty: the strict
+        // default that rejects every additional audience.
         let without_audiences = request(Vec::new());
-        let selection = authorization_endpoints(&without_audiences);
-        assert!(selection.trusted_audiences.is_empty());
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            authorization_endpoints(&without_audiences),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
     }
 
-    #[test]
-    fn refresh_request_endpoints_carry_the_trusted_audiences() {
+    /// The request's `trusted_audiences` must become the configuration's
+    /// trusted list through the same `build_configuration` call that
+    /// `refresh_with_windows_request` makes, so the refreshed ID Token is
+    /// validated against the host's audience-trust policy.
+    ///
+    /// A full operation flow cannot exercise a signed ID Token from a local
+    /// test provider: the configuration requires an HTTPS-only issuer and
+    /// JWKS endpoint, validation fetches the JWKS before applying the
+    /// audience check, and the operation owns its reqwest client, which
+    /// trusts only the bundled root CAs. The core covers the complete
+    /// policy with signed tokens, trust entry present and omitted, in the
+    /// `authorization::state` refresh tests.
+    #[tokio::test]
+    async fn refresh_applies_the_requests_trusted_audiences_to_the_configuration() {
         fn request(trusted_audiences: Vec<String>) -> WindowsRefreshRequest {
             WindowsRefreshRequest {
                 issuer: Some("https://issuer.example".to_owned()),
@@ -1272,21 +1313,36 @@ mod tests {
             }
         }
 
-        // A configured additional audience reaches the configuration
-        // endpoints, so the operation applies the host's trust policy.
-        let with_audience = request(vec!["https://trusted.example".to_owned()]);
-        let selection = refresh_endpoints(&with_audience);
-        assert_eq!(
-            selection.trusted_audiences,
-            &["https://trusted.example".to_owned()]
-        );
-        assert_eq!(selection.issuer, Some("https://issuer.example"));
-        assert_eq!(selection.jwks_uri, Some("https://issuer.example/keys"));
+        let transport = ScriptedTransport::new(Vec::new(), false);
+        let cancellation = CancellationHandle::new();
 
-        // An omitted list reaches the endpoints empty, which is the strict
-        // default: every additional audience is rejected.
+        // A configured additional audience becomes the configuration's
+        // trusted list, so the refresh applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            refresh_endpoints(&with_audience),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["https://trusted.example".to_owned()])
+        );
+
+        // An omitted list reaches the configuration empty: the strict
+        // default that rejects every additional audience.
         let without_audiences = request(Vec::new());
-        let selection = refresh_endpoints(&without_audiences);
-        assert!(selection.trusted_audiences.is_empty());
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            refresh_endpoints(&without_audiences),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
     }
 }
