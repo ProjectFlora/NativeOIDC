@@ -15,7 +15,7 @@ final class NativeOIDCTests: XCTestCase {
             authorizationEndpoint: "https://idp.example/authorize",
             tokenEndpoint: "https://idp.example/token"
         )
-        let withValidation = try configuration.withOidcValidationEndpoints(
+        let withValidation = try configuration.withIdTokenValidation(
             issuer: "https://idp.example",
             jwksUri: "https://idp.example/.well-known/jwks.json"
         )

@@ -145,7 +145,7 @@ before the 1.0.0 tag; the pre-1.0 release policy in
 ## OpenID Connect ID Token validation
 
 - Authorization requests containing `openid` require an issuer and `jwks_uri`
-  from discovery or `with_oidc_validation_endpoints`. The code exchange rejects
+  from discovery or `with_id_token_validation`. The code exchange rejects
   missing ID Tokens and verifies any returned ID Token before exposing it.
 - Only RS256 and ES256 signatures are accepted. Issuer, audience, subject,
   expiry, issued-at time, authorized party, and the request nonce are checked;

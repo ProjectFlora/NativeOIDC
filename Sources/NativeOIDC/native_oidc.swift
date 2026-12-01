@@ -1584,7 +1584,7 @@ public protocol FfiServiceConfigurationProtocol: AnyObject, Sendable {
     /**
      * Configures the issuer and JWKS endpoint used to validate ID Tokens.
      */
-    func withOidcValidationEndpoints(issuer: String, jwksUri: String) throws  -> FfiServiceConfiguration
+    func withIdTokenValidation(issuer: String, jwksUri: String) throws  -> FfiServiceConfiguration
     
     /**
      * Adds an HTTPS dynamic client registration endpoint.
@@ -1760,10 +1760,10 @@ open func withEndSessionEndpoint(endpoint: String)throws  -> FfiServiceConfigura
     /**
      * Configures the issuer and JWKS endpoint used to validate ID Tokens.
      */
-open func withOidcValidationEndpoints(issuer: String, jwksUri: String)throws  -> FfiServiceConfiguration  {
+open func withIdTokenValidation(issuer: String, jwksUri: String)throws  -> FfiServiceConfiguration  {
     return try  FfiConverterTypeFfiServiceConfiguration_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
         uniffiCallStatus in
-    uniffi_native_oidc_fn_method_ffiserviceconfiguration_with_oidc_validation_endpoints(
+    uniffi_native_oidc_fn_method_ffiserviceconfiguration_with_id_token_validation(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(issuer),
         FfiConverterString.lower(jwksUri),uniffiCallStatus
@@ -3854,7 +3854,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 15654) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_oidc_validation_endpoints() != 13902) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_id_token_validation() != 36514) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_registration_endpoint() != 19553) {

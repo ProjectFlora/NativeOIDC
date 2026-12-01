@@ -51,6 +51,16 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Changed
 
+- Compatibility: `with_oidc_validation_endpoints(issuer, jwks_uri)` is renamed
+  `with_id_token_validation(issuer, jwks_uri)` on Rust `ServiceConfiguration`
+  and UniFFI `FfiServiceConfiguration`
+  (`withIdTokenValidation(issuer:jwksUri:)` in Swift and
+  `withIdTokenValidation(issuer, jwksUri)` in Kotlin), because it configures ID Token
+  validation and the issuer is an identifier, not an endpoint. The arguments
+  and behavior are unchanged, and the old name is not kept as an alias: replace
+  the method name in each call. The Windows operation JSON keys `issuer` and
+  `jwks_uri` are unchanged
+  ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)).
 - Authentication-state JSON has a new optional `id_token_claims` object
   (`iss`, `sub`, `aud`, `exp`, `iat`, and, when present, `auth_time`, `acr`,
   `amr`, `azp`, and `additional_claims`). State saved by earlier versions
@@ -71,7 +81,7 @@ interoperability testing and support policies are still evolving. Each release r
   Swift, Kotlin, and Windows JSON callers that passed `https://idp.example`
   for a provider whose issuer is `https://idp.example/` must pass the
   provider's exact identifier. In Rust, `ServiceConfiguration::discover` and
-  `with_oidc_validation_endpoints` take `impl AsRef<str>` for the issuer
+  `with_id_token_validation` take `impl AsRef<str>` for the issuer
   (existing `Url` arguments still compile and behave as before), and
   `ServiceConfiguration::issuer()` returns `Option<&str>` instead of
   `Option<&Url>` ([#261](https://github.com/ProjectFlora/NativeOIDC/issues/261)).
