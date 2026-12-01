@@ -38,7 +38,7 @@ public final class URLSessionNativeHttpTransport: NativeHttpTransport, @unchecke
     cancellation: FfiCancellationHandle
   ) async throws -> FfiHttpResponse {
     guard let url = URL(string: request.url) else {
-      throw FfiError.InvalidRequest("HTTP request URL is invalid")
+      throw FfiError.InvalidInput("HTTP request URL is invalid")
     }
     guard !cancellation.isCancelled() else {
       throw FfiError.Cancelled
@@ -49,7 +49,7 @@ public final class URLSessionNativeHttpTransport: NativeHttpTransport, @unchecke
     urlRequest.httpBody = request.body
     for header in request.headers {
       guard let value = String(bytes: header.value, encoding: .utf8) else {
-        throw FfiError.InvalidRequest("HTTP header value is not valid UTF-8")
+        throw FfiError.InvalidInput("HTTP header value is not valid UTF-8")
       }
       urlRequest.setValue(value, forHTTPHeaderField: header.name)
     }

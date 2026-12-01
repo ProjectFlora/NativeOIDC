@@ -117,7 +117,7 @@ fn oidc_discovery_url(issuer: &Url) -> Result<Url> {
     let mut discovery_url = issuer.clone();
     let mut path_segments = discovery_url
         .path_segments_mut()
-        .map_err(|_| AuthError::InvalidConfiguration("OIDC issuer URL cannot be a base URL"))?;
+        .map_err(|_| AuthError::InvalidInput("OIDC issuer URL cannot be a base URL"))?;
     path_segments.pop_if_empty();
     path_segments.extend(OIDC_DISCOVERY_PATH);
     drop(path_segments);
@@ -401,7 +401,7 @@ mod tests {
                 .unwrap();
             assert!(matches!(
                 AuthorizationRequest::new(configuration, "client", redirect, vec!["openid".into()]),
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
         }
     }

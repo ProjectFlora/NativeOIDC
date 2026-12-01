@@ -614,7 +614,7 @@ Direct UniFFI operations throw the `FfiError` cases:
 
 | Failure | `FfiError` case |
 | --- | --- |
-| Caller configuration | `InvalidRequest` |
+| Caller input | `InvalidInput` |
 | Invalid protocol response or ID Token | `InvalidResponse` |
 | Provider rejection | `AuthorizationServer(code, description)` |
 | Registration rejected | `ClientRegistrationServer(code, description)` |

@@ -113,7 +113,7 @@ Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discov
 
 | Variant | Test IDs | How the fixtures produce it |
 | --- | --- | --- |
-| `.InvalidRequest` | D5, R3, R4, G5, G6, E4, E5, S2 | invalid input or a missing endpoint. D5, R3, R4, G5, and G6 also assert the transport recorded no request, so validation must happen before any request; E4, E5, and S2 are synchronous and take no transport |
+| `.InvalidInput` | D5, R3, R4, G5, G6, E4, E5, S2 | invalid input or a missing endpoint. D5, R3, R4, G5, and G6 also assert the transport recorded no request, so validation must happen before any request; E4, E5, and S2 are synchronous and take no transport |
 | `.InvalidResponse` | D3, D4, G3, E2, E3 | malformed or semantically invalid data: non-JSON discovery body, discovery `issuer` mismatch, `client_secret` in a public registration, a mismatched end-session state (same callback URI as E1, varied state), and `parseRedirect` without a configured redirect |
 | `.HttpStatus` | D2, R6, G4 | non-OAuth HTTP statuses (404, 503, 500) that must not be parsed as OAuth error bodies |
 | `.AuthorizationServer` | R5 | OAuth error body on a 400 from the revocation endpoint |
@@ -159,7 +159,7 @@ Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discov
 
 | Variant | Test IDs | How the fixtures produce it |
 | --- | --- | --- |
-| `FfiException.InvalidRequest` | D5, R3, R4, G5, G6, E4, E5, S2 | invalid input or a missing endpoint. D5, R3, R4, G5, and G6 also assert the transport recorded no request, so validation must happen before any request; E4, E5, and S2 are synchronous and take no transport |
+| `FfiException.InvalidInput` | D5, R3, R4, G5, G6, E4, E5, S2 | invalid input or a missing endpoint. D5, R3, R4, G5, and G6 also assert the transport recorded no request, so validation must happen before any request; E4, E5, and S2 are synchronous and take no transport |
 | `FfiException.InvalidResponse` | D3, D4, G3, E2, E3 | malformed or semantically invalid data: non-JSON discovery body, discovery `issuer` mismatch, `client_secret` in a public registration, a mismatched end-session state (same callback URI as E1, varied state), and `parseRedirect` without a configured redirect |
 | `FfiException.HttpStatus` | D2, R6, G4 | non-OAuth HTTP statuses (404, 503, 500) that must not be parsed as OAuth error bodies |
 | `FfiException.AuthorizationServer` | R5 | OAuth error body on a 400 from the revocation endpoint |

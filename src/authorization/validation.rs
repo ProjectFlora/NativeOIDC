@@ -61,7 +61,7 @@ pub(super) fn validate_endpoint(endpoint: &Url) -> Result<()> {
         || endpoint.password().is_some()
         || endpoint.fragment().is_some()
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "endpoints must use HTTPS or loopback HTTP without user info or fragments",
         ));
     }
@@ -70,7 +70,7 @@ pub(super) fn validate_endpoint(endpoint: &Url) -> Result<()> {
 
 pub(super) fn validate_end_session_endpoint(endpoint: &Url) -> Result<()> {
     if endpoint.scheme() != "https" || validate_endpoint(endpoint).is_err() {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "end-session endpoint must use HTTPS without user info or fragments",
         ));
     }
@@ -79,7 +79,7 @@ pub(super) fn validate_end_session_endpoint(endpoint: &Url) -> Result<()> {
 
 pub(super) fn validate_registration_endpoint(endpoint: &Url) -> Result<()> {
     if endpoint.scheme() != "https" || validate_endpoint(endpoint).is_err() {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "client registration endpoint must use HTTPS without user info or fragments",
         ));
     }
@@ -88,7 +88,7 @@ pub(super) fn validate_registration_endpoint(endpoint: &Url) -> Result<()> {
 
 pub(super) fn validate_revocation_endpoint(endpoint: &Url) -> Result<()> {
     if validate_endpoint(endpoint).is_err() {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "revocation endpoint must use HTTPS or loopback HTTP without user info or fragments",
         ));
     }
@@ -97,7 +97,7 @@ pub(super) fn validate_revocation_endpoint(endpoint: &Url) -> Result<()> {
 
 pub(super) fn validate_jwks_endpoint(endpoint: &Url) -> Result<()> {
     if endpoint.scheme() != "https" || validate_endpoint(endpoint).is_err() {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "JWKS endpoint must use HTTPS without user info or fragments",
         ));
     }
@@ -114,19 +114,19 @@ pub(super) fn validate_bearer_token(token: &str) -> Result<()> {
             || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'+' | b'/')
         {
             if padding_started {
-                return Err(AuthError::InvalidConfiguration(
+                return Err(AuthError::InvalidInput(
                     "initial access token is not a valid bearer token",
                 ));
             }
             has_token_character = true;
         } else {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "initial access token is not a valid bearer token",
             ));
         }
     }
     if !has_token_character {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "initial access token is not a valid bearer token",
         ));
     }
@@ -138,7 +138,7 @@ pub(super) fn reject_reserved_end_session_parameters(endpoint: &Url) -> Result<(
         .query_pairs()
         .any(|(name, _)| RESERVED_END_SESSION_PARAMETERS.contains(&name.as_ref()))
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "end-session endpoint query contains a reserved parameter",
         ));
     }
@@ -147,7 +147,7 @@ pub(super) fn reject_reserved_end_session_parameters(endpoint: &Url) -> Result<(
 
 pub(super) fn validate_additional_token_parameter(name: &str) -> Result<()> {
     if name.is_empty() || RESERVED_TOKEN_PARAMETERS.contains(&name) {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "additional token parameter has an empty or reserved name",
         ));
     }
@@ -172,7 +172,7 @@ pub(super) fn validate_additional_token_parameters(
 /// to different text.
 pub(super) fn parse_issuer(issuer: &str) -> Result<Url> {
     let invalid = || {
-        AuthError::InvalidConfiguration(
+        AuthError::InvalidInput(
             "OIDC issuer must be an HTTPS URL without user info, query, or fragment",
         )
     };
@@ -201,12 +201,12 @@ pub(super) fn validate_redirect_uri(redirect_uri: &Url) -> Result<()> {
         || !redirect_uri.username().is_empty()
         || redirect_uri.password().is_some()
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "redirect URI must have a scheme and must not contain credentials or a fragment",
         ));
     }
     if !has_valid_query_encoding(redirect_uri) {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "redirect URI query has invalid percent encoding or UTF-8",
         ));
     }
@@ -215,7 +215,7 @@ pub(super) fn validate_redirect_uri(redirect_uri: &Url) -> Result<()> {
         .query_pairs()
         .any(|(name, _)| !names.insert(name.into_owned()))
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "redirect URI query contains a duplicate parameter",
         ));
     }
@@ -225,7 +225,7 @@ pub(super) fn validate_redirect_uri(redirect_uri: &Url) -> Result<()> {
             "code" | "state" | "error" | "error_description" | "error_uri" | "iss"
         )
     }) {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "redirect URI query contains an authorization response parameter",
         ));
     }
@@ -238,7 +238,7 @@ pub(super) fn validate_scope(scope: &str) -> Result<()> {
             byte == b'!' || (b'#'..=b'[').contains(&byte) || (b']'..=b'~').contains(&byte)
         })
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "scope values must be non-empty RFC 6749 scope tokens",
         ));
     }
@@ -266,7 +266,7 @@ pub(super) fn reject_reserved_authorization_endpoint_parameters(endpoint: &Url) 
         .query_pairs()
         .any(|(name, _)| RESERVED_AUTHORIZATION_PARAMETERS.contains(&name.as_ref()))
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "authorization endpoint query contains a reserved parameter",
         ));
     }
@@ -400,7 +400,7 @@ mod tests {
             let endpoint = Url::parse(url).unwrap();
             let result = service_configuration().with_revocation_endpoint(endpoint);
             assert!(
-                matches!(result, Err(AuthError::InvalidConfiguration(_))),
+                matches!(result, Err(AuthError::InvalidInput(_))),
                 "{url} must be rejected"
             );
         }
@@ -439,7 +439,7 @@ mod tests {
                 Url::parse("https://issuer.example/keys").unwrap(),
             );
             assert!(
-                matches!(result, Err(AuthError::InvalidConfiguration(_))),
+                matches!(result, Err(AuthError::InvalidInput(_))),
                 "{issuer:?} must be rejected"
             );
         }
@@ -474,13 +474,13 @@ mod tests {
         let endpoint = Url::parse("http://127.0.0.1/logout").unwrap();
         assert!(matches!(
             service_configuration().with_end_session_endpoint(endpoint),
-            Err(AuthError::InvalidConfiguration(_))
+            Err(AuthError::InvalidInput(_))
         ));
 
         let endpoint = Url::parse("http://127.0.0.1/register").unwrap();
         assert!(matches!(
             service_configuration().with_registration_endpoint(endpoint),
-            Err(AuthError::InvalidConfiguration(_))
+            Err(AuthError::InvalidInput(_))
         ));
     }
 
@@ -490,10 +490,7 @@ mod tests {
             Url::parse("http://issuer.example/authorize").unwrap(),
             Url::parse("https://issuer.example/token").unwrap(),
         );
-        assert!(matches!(
-            insecure_endpoint,
-            Err(AuthError::InvalidConfiguration(_))
-        ));
+        assert!(matches!(insecure_endpoint, Err(AuthError::InvalidInput(_))));
 
         let configuration = ServiceConfiguration::new(
             Url::parse("https://issuer.example/authorize").unwrap(),
@@ -507,7 +504,7 @@ mod tests {
                 Url::parse("com.example.app:/callback?state=static").unwrap(),
                 vec![],
             ),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "redirect URI query contains an authorization response parameter"
             ))
         ));

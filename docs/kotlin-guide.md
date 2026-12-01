@@ -155,7 +155,7 @@ val configuration = FfiServiceConfiguration(
 ```
 
 Each `with…` call returns a new configuration and throws
-`FfiException.InvalidRequest` for an invalid URL.
+`FfiException.InvalidInput` for an invalid URL.
 `withTrustedAudiences(audiences)` sets the additional `aud` values your app
 trusts in ID Tokens. Left unset, an ID Token containing any audience other
 than the client ID is rejected on code exchange and refresh; the client ID
@@ -544,7 +544,7 @@ suspend fun signOut() {
 ```
 
 The type hint is `"access_token"`, `"refresh_token"`, or `null`; any other
-value is `InvalidRequest`. Revocation requires a revocation endpoint.
+value is `InvalidInput`. Revocation requires a revocation endpoint.
 
 ## 7. Dynamic registration and additional parameters
 
@@ -583,7 +583,7 @@ FfiAuthorizationOptions(
 
 Parameters that the library sets itself (for example `state`, `nonce`,
 `client_id`, `redirect_uri`, `scope`) and duplicate names are rejected with
-`FfiException.InvalidRequest` before any request is sent.
+`FfiException.InvalidInput` before any request is sent.
 
 ## 8. Cancellation, errors, and lifecycle
 
@@ -634,7 +634,7 @@ Other cancellation rules:
 
 | Type | Meaning |
 | --- | --- |
-| `FfiException.InvalidRequest` | Invalid caller input or a missing endpoint; nothing was sent |
+| `FfiException.InvalidInput` | Invalid caller input or a missing endpoint; nothing was sent |
 | `FfiException.InvalidResponse` | Malformed or invalid provider data, ID Token, or callback state |
 | `FfiException.AuthorizationServer` | OAuth error from the provider (`code`, optional `description`) |
 | `FfiException.ClientRegistrationServer` | Registration error from the provider |

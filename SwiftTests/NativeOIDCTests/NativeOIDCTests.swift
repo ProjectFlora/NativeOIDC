@@ -281,10 +281,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try await FfiServiceConfiguration.discover(issuer: "http://idp.example", transport: transport, cancellation: FfiCancellationHandle())
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -388,10 +388,10 @@ final class NativeOIDCTests: XCTestCase {
             try await NativeOIDC.revoke(configuration: config, clientId: "c1", token: "t1", tokenTypeHint: "id_token", transport: transport, cancellation: FfiCancellationHandle())
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -409,10 +409,10 @@ final class NativeOIDCTests: XCTestCase {
             try await NativeOIDC.revoke(configuration: config, clientId: "c1", token: "t1", tokenTypeHint: nil, transport: transport, cancellation: FfiCancellationHandle())
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -610,10 +610,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try await NativeOIDC.registerPublicClient(configuration: config, options: options, transport: transport, cancellation: FfiCancellationHandle())
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -636,10 +636,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try await NativeOIDC.registerPublicClient(configuration: config, options: options, transport: transport, cancellation: FfiCancellationHandle())
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -780,10 +780,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try NativeOIDC.beginEndSession(configuration: config, options: options)
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -800,10 +800,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try session.parseRedirect(redirectUri: "not a url")
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -860,10 +860,10 @@ final class NativeOIDCTests: XCTestCase {
             _ = try FfiAuthenticationState.fromJson(serialized: "{")
             XCTFail("Expected error")
         } catch let error as FfiError {
-            if case .InvalidRequest = error {
+            if case .InvalidInput = error {
                 // Success
             } else {
-                XCTFail("Expected .InvalidRequest, got \(error)")
+                XCTFail("Expected .InvalidInput, got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")

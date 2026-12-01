@@ -623,7 +623,7 @@ mod tests {
                     .to_str()
                     .unwrap()
             },
-            "invalid configuration: end-session endpoint must use HTTPS without user info or fragments"
+            "invalid input: end-session endpoint must use HTTPS without user info or fragments"
         );
         unsafe {
             native_oidc_windows_authorization_result_free(result);

@@ -35,22 +35,17 @@ pub async fn revoke_token(
     cancellation: CancellationHandle,
 ) -> Result<()> {
     if client_id.trim().is_empty() {
-        return Err(AuthError::InvalidConfiguration(
-            "client ID must not be empty",
-        ));
+        return Err(AuthError::InvalidInput("client ID must not be empty"));
     }
     if token.trim().is_empty() {
-        return Err(AuthError::InvalidConfiguration(
-            "token to revoke must not be empty",
-        ));
+        return Err(AuthError::InvalidInput("token to revoke must not be empty"));
     }
-    let endpoint =
-        configuration
-            .revocation_endpoint
-            .as_ref()
-            .ok_or(AuthError::InvalidConfiguration(
-                "service configuration has no token revocation endpoint",
-            ))?;
+    let endpoint = configuration
+        .revocation_endpoint
+        .as_ref()
+        .ok_or(AuthError::InvalidInput(
+            "service configuration has no token revocation endpoint",
+        ))?;
 
     let body = {
         let mut form = form_urlencoded::Serializer::new(String::new());
@@ -174,7 +169,7 @@ mod tests {
                         CancellationHandle::new()
                     )
                     .await,
-                    Err(AuthError::InvalidConfiguration(_))
+                    Err(AuthError::InvalidInput(_))
                 ));
                 assert!(transport.request.lock().unwrap().is_none());
             }
@@ -199,7 +194,7 @@ mod tests {
                     CancellationHandle::new()
                 )
                 .await,
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
             assert!(transport.request.lock().unwrap().is_none());
         }
@@ -299,7 +294,7 @@ mod tests {
                 CancellationHandle::new(),
             )
             .await,
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "service configuration has no token revocation endpoint"
             ))
         ));

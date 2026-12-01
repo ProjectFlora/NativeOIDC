@@ -207,14 +207,14 @@ class ReleaseConsumerTest {
                 )
             }
 
-            // Malformed stored JSON surfaces as InvalidRequest.
+            // Malformed stored JSON surfaces as InvalidInput.
             try {
                 FfiAuthenticationState.fromJson(serialized = "{")
                 fail("malformed state JSON unexpectedly parsed")
             } catch (error: FfiException) {
                 assertTrue(
-                    "expected FfiException.InvalidRequest, got $error",
-                    error is FfiException.InvalidRequest,
+                    "expected FfiException.InvalidInput, got $error",
+                    error is FfiException.InvalidInput,
                 )
             }
 

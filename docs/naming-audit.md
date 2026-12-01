@@ -44,6 +44,24 @@ item, so the bucket rule puts each in `v0.10.0`.
 
 Outcomes of the public renames:
 
+- **P1** ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)):
+  renamed the caller-input error to `InvalidInput` on every surface: Rust
+  `AuthError::InvalidInput` (was `InvalidConfiguration`) and the UniFFI
+  `FfiError::InvalidInput` (was `InvalidRequest`; Swift `FfiError.InvalidInput`
+  and Kotlin `FfiException.InvalidInput`). It names what the value is, the
+  caller's input, and keeps the OAuth `invalid_request` error code out of the
+  name; that code is reported as `AuthorizationServer`. The Rust `Display`
+  text, which the Windows C ABI and .NET surface as the error message, now
+  reads `invalid input: ...`; the generated Swift and Kotlin bindings render
+  the case in their own generated form (`InvalidInput(...)` in Swift and
+  `v1=...` in Kotlin), so match the variant, not the message. Rejected:
+  `InvalidRequest` (reads like the OAuth
+  error code and is narrower than the coverage) and `InvalidArgument` (the
+  variant also reports saved state and configuration, which are not function
+  arguments). The old names are not kept as deprecated aliases: the crate is
+  not published ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64)),
+  and Swift and Kotlin could not get aliases without a second UniFFI variant,
+  so the surfaces would differ for a release
 - **P4** ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)):
   renamed `with_id_token_validation(issuer, jwks_uri)` (Swift and Kotlin
   `withIdTokenValidation`). It names what the method configures and does not

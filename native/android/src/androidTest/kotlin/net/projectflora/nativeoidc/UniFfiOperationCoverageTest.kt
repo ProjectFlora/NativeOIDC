@@ -222,8 +222,8 @@ class UniFfiOperationCoverageTest {
                 )
             }
         assertTrue(
-            "D5: expected FfiException.InvalidRequest, got $error",
-            error is FfiException.InvalidRequest,
+            "D5: expected FfiException.InvalidInput, got $error",
+            error is FfiException.InvalidInput,
         )
         // An invalid issuer must be rejected before calling the transport.
         assertEquals(0, transport.recordedRequests.size)
@@ -382,8 +382,8 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             assertTrue(
-                "R3: expected FfiException.InvalidRequest, got $error",
-                error is FfiException.InvalidRequest,
+                "R3: expected FfiException.InvalidInput, got $error",
+                error is FfiException.InvalidInput,
             )
             // An unsupported hint must be rejected before calling the
             // transport.
@@ -413,8 +413,8 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             assertTrue(
-                "R4: expected FfiException.InvalidRequest, got $error",
-                error is FfiException.InvalidRequest,
+                "R4: expected FfiException.InvalidInput, got $error",
+                error is FfiException.InvalidInput,
             )
             // A missing revocation endpoint must be rejected before calling
             // the transport.
@@ -747,8 +747,8 @@ class UniFfiOperationCoverageTest {
             // A missing registration endpoint must be rejected before
             // calling the transport.
             assertTrue(
-                "G5: expected FfiException.InvalidRequest, got $error",
-                error is FfiException.InvalidRequest,
+                "G5: expected FfiException.InvalidInput, got $error",
+                error is FfiException.InvalidInput,
             )
             assertEquals(0, transport.recordedRequests.size)
         } finally {
@@ -783,8 +783,8 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             assertTrue(
-                "G6: expected FfiException.InvalidRequest, got $error",
-                error is FfiException.InvalidRequest,
+                "G6: expected FfiException.InvalidInput, got $error",
+                error is FfiException.InvalidInput,
             )
             // The malformed redirect URI must be rejected before calling the
             // transport.
@@ -980,8 +980,8 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             assertTrue(
-                "E4: expected FfiException.InvalidRequest, got $error",
-                error is FfiException.InvalidRequest,
+                "E4: expected FfiException.InvalidInput, got $error",
+                error is FfiException.InvalidInput,
             )
         } finally {
             config.close()
@@ -1007,8 +1007,8 @@ class UniFfiOperationCoverageTest {
                 val error =
                     expectFfiException { session.parseRedirect("not a url") }
                 assertTrue(
-                    "E5: expected FfiException.InvalidRequest, got $error",
-                    error is FfiException.InvalidRequest,
+                    "E5: expected FfiException.InvalidInput, got $error",
+                    error is FfiException.InvalidInput,
                 )
             } finally {
                 session.close()
@@ -1084,8 +1084,8 @@ class UniFfiOperationCoverageTest {
     fun testS2() {
         val error = expectFfiException { FfiAuthenticationState.fromJson("{") }
         assertTrue(
-            "S2: expected FfiException.InvalidRequest, got $error",
-            error is FfiException.InvalidRequest,
+            "S2: expected FfiException.InvalidInput, got $error",
+            error is FfiException.InvalidInput,
         )
     }
 

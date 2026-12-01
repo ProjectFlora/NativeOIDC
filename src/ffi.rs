@@ -14,9 +14,10 @@ use crate::{
 /// Errors exposed to Swift and Kotlin callers.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
-    /// A caller-provided request or configuration value was invalid.
-    #[error("invalid request: {0}")]
-    InvalidRequest(String),
+    /// A caller-supplied value was invalid: a call argument, saved state,
+    /// or configuration.
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
     /// The server response was malformed or failed validation.
     #[error("invalid response: {0}")]
     InvalidResponse(String),
@@ -65,7 +66,7 @@ pub enum FfiError {
 impl From<AuthError> for FfiError {
     fn from(error: AuthError) -> Self {
         match error {
-            AuthError::InvalidConfiguration(message) => Self::InvalidRequest(message.to_owned()),
+            AuthError::InvalidInput(message) => Self::InvalidInput(message.to_owned()),
             AuthError::InvalidAuthorizationResponse(message)
             | AuthError::InvalidEndSessionResponse(message)
             | AuthError::InvalidTokenResponse(message)
@@ -388,7 +389,7 @@ pub async fn revoke(
         Some("access_token") => Some(RevocationTokenType::AccessToken),
         Some("refresh_token") => Some(RevocationTokenType::RefreshToken),
         Some(_) => {
-            return Err(FfiError::InvalidRequest(
+            return Err(FfiError::InvalidInput(
                 "token type hint must be access_token or refresh_token".to_owned(),
             ));
         }
@@ -477,7 +478,7 @@ fn apply_parameters(
 
 fn ensure_unique_parameter_names(parameters: &[FfiParameter]) -> std::result::Result<(), FfiError> {
     if !are_parameter_names_unique(parameters.iter().map(|parameter| parameter.name.as_str())) {
-        return Err(FfiError::InvalidRequest(
+        return Err(FfiError::InvalidInput(
             "parameter names must be unique".to_owned(),
         ));
     }
@@ -674,9 +675,8 @@ impl FfiAuthenticationState {
     #[uniffi::constructor]
     /// Restores authentication state from JSON previously produced by [`Self::to_json`].
     pub fn from_json(serialized: String) -> std::result::Result<Arc<Self>, FfiError> {
-        let inner = serde_json::from_str(&serialized).map_err(|_| {
-            FfiError::InvalidRequest("invalid authentication state JSON".to_owned())
-        })?;
+        let inner = serde_json::from_str(&serialized)
+            .map_err(|_| FfiError::InvalidInput("invalid authentication state JSON".to_owned()))?;
         Ok(Arc::new(Self {
             inner: tokio::sync::Mutex::new(inner),
         }))
@@ -869,7 +869,7 @@ pub fn begin_end_session(
 
 fn parse_url(value: &str, description: &str) -> std::result::Result<Url, FfiError> {
     Url::parse(value)
-        .map_err(|_| FfiError::InvalidRequest(format!("{description} is not a valid URL")))
+        .map_err(|_| FfiError::InvalidInput(format!("{description} is not a valid URL")))
 }
 
 #[cfg(test)]
@@ -979,7 +979,7 @@ mod tests {
                 assert!(
                     matches!(
                         begin_authorization(configuration.clone(), options, transport.clone()),
-                        Err(FfiError::InvalidRequest(_))
+                        Err(FfiError::InvalidInput(_))
                     ),
                     "accepted {name}, token={token}"
                 );
@@ -998,7 +998,7 @@ mod tests {
             }
             assert!(matches!(
                 begin_authorization(configuration.clone(), options, transport.clone()),
-                Err(FfiError::InvalidRequest(_))
+                Err(FfiError::InvalidInput(_))
             ));
         }
         assert!(transport.request.lock().unwrap().is_none());
@@ -1260,7 +1260,7 @@ mod tests {
                 FfiCancellationHandle::new()
             )
             .await,
-            Err(FfiError::InvalidRequest(_))
+            Err(FfiError::InvalidInput(_))
         ));
         let cancellation = FfiCancellationHandle::new();
         cancellation.cancel();
@@ -1328,7 +1328,7 @@ mod tests {
 
         assert!(matches!(
             configuration.with_trusted_audiences(vec!["".into()]),
-            Err(FfiError::InvalidRequest(_))
+            Err(FfiError::InvalidInput(_))
         ));
     }
 
@@ -1448,7 +1448,7 @@ mod tests {
                         FfiCancellationHandle::new()
                     )
                     .await,
-                Err(FfiError::InvalidRequest(_))
+                Err(FfiError::InvalidInput(_))
             ));
         }
         let duplicates = ["first", "second"]
@@ -1468,7 +1468,7 @@ mod tests {
                     FfiCancellationHandle::new()
                 )
                 .await,
-            Err(FfiError::InvalidRequest(_))
+            Err(FfiError::InvalidInput(_))
         ));
         assert!(transport.request.lock().unwrap().is_none());
         assert_eq!(state.to_json().await.unwrap(), before);
