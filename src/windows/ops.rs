@@ -1345,4 +1345,78 @@ mod tests {
         .unwrap();
         assert!(configuration.trusted_audiences().is_empty());
     }
+
+    /// `authorize_with_browser` itself, not only its configuration helper,
+    /// must forward the request's trusted audiences. A whitespace-only entry
+    /// is rejected while building the configuration, before the browser is
+    /// opened or any network request is made; dropping the list at the
+    /// operation entry would reach the browser instead and fail the test.
+    #[tokio::test]
+    async fn authorize_with_browser_rejects_a_whitespace_only_trusted_audience() {
+        let request = WindowsAuthorizationRequest {
+            issuer: None,
+            authorization_endpoint: Some("http://127.0.0.1:9/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1:9/token".to_owned()),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: vec!["  ".to_owned()],
+        };
+
+        let result = authorize_with_browser(request, CancellationHandle::new(), |_| {
+            panic!("the browser must not open when the trusted audience is invalid")
+        })
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidConfiguration(
+                    "trusted audiences must not be empty or whitespace-only"
+                )
+            ))
+        ));
+    }
+
+    /// `refresh_with_windows_request` itself, not only its configuration
+    /// helper, must forward the request's trusted audiences. A whitespace-only
+    /// entry is rejected while building the configuration, before any network
+    /// request; dropping the list at the operation entry would attempt the
+    /// refresh instead and fail the test.
+    #[tokio::test]
+    async fn refresh_with_windows_request_rejects_a_whitespace_only_trusted_audience() {
+        let request = WindowsRefreshRequest {
+            issuer: None,
+            authorization_endpoint: Some("http://127.0.0.1:9/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1:9/token".to_owned()),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            state: AuthenticationState::new(TokenResponse {
+                access_token: "access".to_owned(),
+                token_type: "Bearer".to_owned(),
+                expires_in: None,
+                refresh_token: Some("refresh-token".to_owned()),
+                scope: None,
+                id_token: None,
+                additional_parameters: BTreeMap::new(),
+            })
+            .unwrap(),
+            additional_parameters: Vec::new(),
+            trusted_audiences: vec!["\t".to_owned()],
+        };
+
+        let result = refresh_with_windows_request(request, CancellationHandle::new()).await;
+
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidConfiguration(
+                    "trusted audiences must not be empty or whitespace-only"
+                )
+            ))
+        ));
+    }
 }
