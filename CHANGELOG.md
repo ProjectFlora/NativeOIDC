@@ -53,8 +53,9 @@ interoperability testing and support policies are still evolving. Each release r
 
 - Compatibility: `with_oidc_validation_endpoints(issuer, jwks_uri)` is renamed
   `with_id_token_validation(issuer, jwks_uri)` on Rust `ServiceConfiguration`
-  and UniFFI `FfiServiceConfiguration` (Swift and Kotlin
-  `withIdTokenValidation(issuer:jwksUri:)`), because it configures ID Token
+  and UniFFI `FfiServiceConfiguration`
+  (`withIdTokenValidation(issuer:jwksUri:)` in Swift and
+  `withIdTokenValidation(issuer, jwksUri)` in Kotlin), because it configures ID Token
   validation and the issuer is an identifier, not an endpoint. The arguments
   and behavior are unchanged, and the old name is not kept as an alias: replace
   the method name in each call. The Windows operation JSON keys `issuer` and
