@@ -50,8 +50,12 @@ Outcomes of the public renames:
   `FfiError::InvalidInput` (was `InvalidRequest`; Swift `FfiError.InvalidInput`
   and Kotlin `FfiException.InvalidInput`). It names what the value is, the
   caller's input, and keeps the OAuth `invalid_request` error code out of the
-  name; that code is reported as `AuthorizationServer`. The error text now
-  reads `invalid input: ...`. Rejected: `InvalidRequest` (reads like the OAuth
+  name; that code is reported as `AuthorizationServer`. The Rust `Display`
+  text, which the Windows C ABI and .NET surface as the error message, now
+  reads `invalid input: ...`; the generated Swift and Kotlin bindings render
+  the case in their own generated form (`InvalidInput(...)` in Swift and
+  `v1=...` in Kotlin), so match the variant, not the message. Rejected:
+  `InvalidRequest` (reads like the OAuth
   error code and is narrower than the coverage) and `InvalidArgument` (the
   variant also reports saved state and configuration, which are not function
   arguments). The old names are not kept as deprecated aliases: the crate is

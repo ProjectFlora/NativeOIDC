@@ -70,8 +70,12 @@ interoperability testing and support policies are still evolving. Each release r
 - Compatibility: the caller-input error is renamed to `InvalidInput` on every
   surface: Rust `AuthError::InvalidInput` (was `InvalidConfiguration`) and
   Swift and Kotlin `FfiError` / `FfiException.InvalidInput` (was
-  `InvalidRequest`), with the error text now reading `invalid input: ...`.
-  The variant reports any invalid value the caller supplied, a call argument,
+  `InvalidRequest`). The Rust `Display` text, which the Windows C ABI and
+  .NET surface as the error message, now reads `invalid input: ...`; the
+  generated Swift and Kotlin bindings render the case in their own generated
+  form (`InvalidInput(...)` in Swift and `v1=...` in Kotlin), so hosts should
+  match the variant, not the message. The variant reports any invalid value
+  the caller supplied, a call argument,
   saved state, a configuration value, or a URL, and neither old name fits all
   of it: `InvalidConfiguration` is narrower than the coverage, and
   `InvalidRequest` reads like the OAuth `invalid_request` error code the
