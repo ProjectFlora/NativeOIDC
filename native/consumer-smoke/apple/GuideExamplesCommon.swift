@@ -51,7 +51,7 @@ func guideExplicitConfiguration() throws -> FfiServiceConfiguration {
     authorizationEndpoint: "https://your-idp.example/authorize",
     tokenEndpoint: "https://your-idp.example/token"
   )
-  .withOidcValidationEndpoints(
+  .withIdTokenValidation(
     issuer: "https://your-idp.example",
     jwksUri: "https://your-idp.example/jwks"
   )

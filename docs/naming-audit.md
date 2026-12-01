@@ -42,6 +42,19 @@ item, so the bucket rule puts each in `v0.10.0`.
 | P3 | `native/windows/include/native_oidc_windows.h:18,24,102,107,111`, `src/windows/abi.rs:27,459,477,492` | `NativeOidcWindowsAuthorizationResult`, `NativeOidcWindowsAuthorizationStatus`, `NATIVE_OIDC_WINDOWS_AUTHORIZATION_*`, `native_oidc_windows_authorization_result_{status,value,free}` | The result handle, status values, and accessors of every operation: refresh, end-session, revocation, and ID Token claims return the same handle | [#293](https://github.com/ProjectFlora/NativeOIDC/issues/293), `v0.10.0` |
 | P4 | `src/authorization/config.rs:72`, `src/ffi.rs:282` | `with_oidc_validation_endpoints(issuer, jwks_uri)` | Configures ID Token validation. The issuer is an identifier compared with `iss`, not an endpoint | [#294](https://github.com/ProjectFlora/NativeOIDC/issues/294), `v0.10.0` |
 
+Outcomes of the public renames:
+
+- **P4** ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)):
+  renamed `with_id_token_validation(issuer, jwks_uri)` (Swift and Kotlin
+  `withIdTokenValidation`). It names what the method configures and does not
+  call the issuer an endpoint. Rejected: `with_id_token_issuer_and_jwks`
+  (lists the arguments, not the purpose), `with_id_token_validator` (reads like
+  it takes a validator object), and `with_oidc_validation` (does not say what
+  is validated). The old Rust name is not kept as a deprecated alias: the crate
+  is not published ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64)),
+  and Swift and Kotlin could not get the alias without a second UniFFI method,
+  so the surfaces would differ for a release
+
 ## Internal renames
 
 All of these were done with this audit.

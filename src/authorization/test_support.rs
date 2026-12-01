@@ -48,7 +48,7 @@ pub(super) fn request(scopes: &[&str]) -> AuthorizationRequest {
     .unwrap();
     if scopes.contains(&"openid") {
         configuration = configuration
-            .with_oidc_validation_endpoints(
+            .with_id_token_validation(
                 Url::parse("https://issuer.example/").unwrap(),
                 Url::parse("https://issuer.example/keys").unwrap(),
             )

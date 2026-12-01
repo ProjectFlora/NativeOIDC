@@ -465,7 +465,7 @@ mod tests {
 
     fn oidc_configuration(issuer: &str) -> ServiceConfiguration {
         service_configuration()
-            .with_oidc_validation_endpoints(
+            .with_id_token_validation(
                 Url::parse(issuer).unwrap(),
                 Url::parse("https://issuer.example/keys").unwrap(),
             )
@@ -1445,7 +1445,7 @@ mod tests {
         .unwrap();
         let before = serde_json::to_value(&state).unwrap();
         let configuration = service_configuration()
-            .with_oidc_validation_endpoints(
+            .with_id_token_validation(
                 Url::parse("https://issuer.example/").unwrap(),
                 Url::parse("https://issuer.example/keys").unwrap(),
             )

@@ -279,7 +279,7 @@ impl FfiServiceConfiguration {
     }
 
     /// Configures the issuer and JWKS endpoint used to validate ID Tokens.
-    pub fn with_oidc_validation_endpoints(
+    pub fn with_id_token_validation(
         &self,
         issuer: String,
         jwks_uri: String,
@@ -289,7 +289,7 @@ impl FfiServiceConfiguration {
         let inner = self
             .inner
             .clone()
-            .with_oidc_validation_endpoints(issuer, jwks_uri)?;
+            .with_id_token_validation(issuer, jwks_uri)?;
         Ok(Arc::new(Self { inner }))
     }
 
@@ -1373,7 +1373,7 @@ mod tests {
             "https://issuer.example/token".into(),
         )
         .unwrap()
-        .with_oidc_validation_endpoints(
+        .with_id_token_validation(
             "https://issuer.example/".into(),
             "https://issuer.example/keys".into(),
         )
@@ -1567,7 +1567,7 @@ mod tests {
                 "https://idp.example/token".into(),
             )
             .unwrap()
-            .with_oidc_validation_endpoints(issuer.into(), "https://idp.example/keys".into())
+            .with_id_token_validation(issuer.into(), "https://idp.example/keys".into())
             .unwrap();
             assert_eq!(configuration.issuer().as_deref(), Some(issuer));
 
@@ -1663,7 +1663,7 @@ mod tests {
             "https://idp.example/token".into(),
         )
         .unwrap()
-        .with_oidc_validation_endpoints(ISSUER.into(), "https://idp.example/keys".into())
+        .with_id_token_validation(ISSUER.into(), "https://idp.example/keys".into())
         .unwrap();
 
         let mut accepted_state = None;
@@ -1770,7 +1770,7 @@ mod tests {
             "https://idp.example/token".into(),
         )
         .unwrap()
-        .with_oidc_validation_endpoints(ISSUER.into(), "https://idp.example/keys".into())
+        .with_id_token_validation(ISSUER.into(), "https://idp.example/keys".into())
         .unwrap();
 
         let mut options = authorization_options();

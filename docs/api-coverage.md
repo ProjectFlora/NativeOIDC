@@ -26,7 +26,7 @@ languages](user-guide.md#supported-application-languages).
 | Operation | Rust core | Swift / Kotlin (UniFFI) | Windows C++ | Windows .NET |
 | --- | --- | --- | --- | --- |
 | Discovery | `ServiceConfiguration::discover` | `FfiServiceConfiguration::discover` | `issuer` in operation JSON; no standalone call | Same JSON via operation methods |
-| Explicit endpoints / OIDC | `ServiceConfiguration::new`, `with_oidc_validation_endpoints`, `with_trusted_audiences` | Same methods on `FfiServiceConfiguration` | Operation JSON endpoint fields, `trusted_audiences` | Same JSON |
+| Explicit endpoints / OIDC | `ServiceConfiguration::new`, `with_id_token_validation`, `with_trusted_audiences` | Same methods on `FfiServiceConfiguration` | Operation JSON endpoint fields, `trusted_audiences` | Same JSON |
 | Optional endpoints | `with_end_session_endpoint`, `with_revocation_endpoint`, `with_registration_endpoint` | Same methods on `FfiServiceConfiguration` | End-session/revocation endpoint fields; registration not exposed | Same JSON; registration not exposed |
 | Configuration inspection | Eight endpoint/issuer getters, plus `trusted_audiences` | Six getters: authorization/token/revocation endpoint, issuer, JWKS, trusted audiences | Not exposed | Not exposed |
 | Prepare authorization | `AuthorizationRequest::new`, `begin` | `begin_authorization`, `FfiAuthorizationOptions` | Integrated in `native_oidc_windows_authorize` | `AuthorizeAsync` |

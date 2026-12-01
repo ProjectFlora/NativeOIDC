@@ -616,7 +616,7 @@ mod tests {
         // With a configured issuer and no metadata support, a missing iss is
         // accepted and a matching one is consumed.
         let configuration = service_configuration()
-            .with_oidc_validation_endpoints(
+            .with_id_token_validation(
                 "https://issuer.example/",
                 Url::parse("https://issuer.example/keys").unwrap(),
             )
@@ -649,7 +649,7 @@ mod tests {
     fn callback_rejects_missing_iss_when_the_server_supports_the_parameter() {
         let mut configuration = service_configuration();
         configuration = configuration
-            .with_oidc_validation_endpoints(
+            .with_id_token_validation(
                 "https://issuer.example/",
                 Url::parse("https://issuer.example/keys").unwrap(),
             )
@@ -1103,8 +1103,8 @@ mod tests {
             Url::parse("https://issuer.example/token").unwrap(),
         )
         .unwrap()
-        .with_oidc_validation_endpoints(
-            Url::parse("https://issuer.example/").unwrap(),
+        .with_id_token_validation(
+            "https://issuer.example/",
             Url::parse("https://issuer.example/keys").unwrap(),
         )
         .unwrap();
