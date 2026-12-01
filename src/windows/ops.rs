@@ -357,7 +357,7 @@ pub(super) async fn revoke_with_windows_request(
         Some("access_token") => Some(RevocationTokenType::AccessToken),
         Some("refresh_token") => Some(RevocationTokenType::RefreshToken),
         Some(_) => {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "token type hint must be access_token or refresh_token",
             )
             .into());
@@ -1373,11 +1373,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(WindowsOperationError::Core(
-                AuthError::InvalidConfiguration(
-                    "trusted audiences must not be empty or whitespace-only"
-                )
-            ))
+            Err(WindowsOperationError::Core(AuthError::InvalidInput(
+                "trusted audiences must not be empty or whitespace-only"
+            )))
         ));
     }
 
@@ -1412,11 +1410,9 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(WindowsOperationError::Core(
-                AuthError::InvalidConfiguration(
-                    "trusted audiences must not be empty or whitespace-only"
-                )
-            ))
+            Err(WindowsOperationError::Core(AuthError::InvalidInput(
+                "trusted audiences must not be empty or whitespace-only"
+            )))
         ));
     }
 }

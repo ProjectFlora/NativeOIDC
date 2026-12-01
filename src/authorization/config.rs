@@ -115,7 +115,7 @@ impl ServiceConfiguration {
         for audience in audiences {
             let audience = audience.as_ref();
             if audience.trim().is_empty() {
-                return Err(AuthError::InvalidConfiguration(
+                return Err(AuthError::InvalidInput(
                     "trusted audiences must not be empty or whitespace-only",
                 ));
             }
@@ -193,7 +193,7 @@ mod tests {
         for value in ["", "  ", "\t", "\n"] {
             let result = configuration().with_trusted_audiences([value]);
             assert!(
-                matches!(result, Err(AuthError::InvalidConfiguration(_))),
+                matches!(result, Err(AuthError::InvalidInput(_))),
                 "{value:?} must be rejected"
             );
         }

@@ -63,9 +63,7 @@ impl AuthorizationRequest {
     ) -> Result<Self> {
         let client_id = client_id.into();
         if client_id.trim().is_empty() {
-            return Err(AuthError::InvalidConfiguration(
-                "client ID must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("client ID must not be empty"));
         }
 
         validate_redirect_uri(&redirect_uri)?;
@@ -75,7 +73,7 @@ impl AuthorizationRequest {
         if scopes.iter().any(|scope| scope == "openid")
             && (configuration.issuer.is_none() || configuration.jwks_uri.is_none())
         {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "OIDC issuer and JWKS endpoint are required to validate ID Tokens",
             ));
         }
@@ -98,7 +96,7 @@ impl AuthorizationRequest {
     ) -> Result<Self> {
         let name = name.into();
         if name.is_empty() || RESERVED_AUTHORIZATION_PARAMETERS.contains(&name.as_str()) {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "additional parameter has an empty or reserved name",
             ));
         }
@@ -343,7 +341,7 @@ impl AuthorizationSession {
             ));
         }
         if self.nonce.is_some() && (self.oidc_issuer.is_none() || self.jwks_uri.is_none()) {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "OIDC issuer and JWKS endpoint are required to validate ID Tokens",
             ));
         }
@@ -430,7 +428,7 @@ mod tests {
                 Url::parse("com.example.app:/oauth2redirect").unwrap(),
                 vec!["openid".to_owned()],
             ),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "OIDC issuer and JWKS endpoint are required to validate ID Tokens"
             ))
         ));
@@ -852,7 +850,7 @@ mod tests {
                     Url::parse(&format!("com.example.app:/callback?{query}")).unwrap(),
                     vec![]
                 ),
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
         }
     }
@@ -889,7 +887,7 @@ mod tests {
         let result = request(&[]).with_additional_parameter("state", "attacker-controlled");
         assert!(matches!(
             result,
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "additional parameter has an empty or reserved name"
             ))
         ));
@@ -904,7 +902,7 @@ mod tests {
         {
             assert!(matches!(
                 request(&[]).with_additional_parameter(name, "override"),
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
             if name.is_empty() {
                 continue;
@@ -930,7 +928,7 @@ mod tests {
                     )
                     .unwrap()
                     .begin(),
-                    Err(AuthError::InvalidConfiguration(_))
+                    Err(AuthError::InvalidInput(_))
                 ));
             }
         }
@@ -941,7 +939,7 @@ mod tests {
         {
             assert!(matches!(
                 request(&[]).with_additional_token_parameter(name, "override"),
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
         }
         // Names are case-sensitive, and percent signs in caller-supplied names
@@ -969,7 +967,7 @@ mod tests {
             let result = request(&[]).with_additional_token_parameter(name, "caller-value");
             assert!(matches!(
                 result,
-                Err(AuthError::InvalidConfiguration(
+                Err(AuthError::InvalidInput(
                     "additional token parameter has an empty or reserved name"
                 ))
             ));

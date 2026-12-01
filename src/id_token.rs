@@ -383,10 +383,10 @@ pub(crate) async fn validate_id_token_if_present(
     let Some(id_token) = id_token else {
         return Ok(None);
     };
-    let issuer = issuer.ok_or(AuthError::InvalidConfiguration(
+    let issuer = issuer.ok_or(AuthError::InvalidInput(
         "OIDC issuer is required to validate ID Tokens",
     ))?;
-    let jwks_uri = jwks_uri.ok_or(AuthError::InvalidConfiguration(
+    let jwks_uri = jwks_uri.ok_or(AuthError::InvalidInput(
         "JWKS endpoint is required to validate ID Tokens",
     ))?;
     validate_id_token(

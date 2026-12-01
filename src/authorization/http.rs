@@ -39,7 +39,7 @@ pub(super) async fn send_token_request(
         .query_pairs()
         .any(|(name, _)| RESERVED_TOKEN_PARAMETERS.contains(&name.as_ref()))
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "token endpoint query contains a reserved parameter",
         ));
     }
@@ -60,7 +60,7 @@ pub(super) async fn send_revocation_request(
         .query_pairs()
         .any(|(name, _)| RESERVED_REVOCATION_PARAMETERS.contains(&name.as_ref()))
     {
-        return Err(AuthError::InvalidConfiguration(
+        return Err(AuthError::InvalidInput(
             "revocation endpoint query contains a reserved parameter",
         ));
     }
@@ -181,7 +181,7 @@ mod tests {
                         CancellationHandle::new()
                     )
                     .await,
-                    Err(AuthError::InvalidConfiguration(_))
+                    Err(AuthError::InvalidInput(_))
                 ));
                 let mut configuration = service_configuration();
                 configuration.token_endpoint = endpoint;
@@ -196,7 +196,7 @@ mod tests {
                             CancellationHandle::new()
                         )
                         .await,
-                    Err(AuthError::InvalidConfiguration(_))
+                    Err(AuthError::InvalidInput(_))
                 ));
                 assert_eq!(serde_json::to_value(&state).unwrap(), before);
                 assert!(transport.request.lock().unwrap().is_none());

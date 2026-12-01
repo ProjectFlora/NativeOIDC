@@ -229,9 +229,7 @@ impl AuthenticationState {
             .as_deref()
             .is_some_and(|nonce| nonce.trim().is_empty())
         {
-            return Err(AuthError::InvalidConfiguration(
-                "OIDC nonce must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("OIDC nonce must not be empty"));
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -334,9 +332,7 @@ impl AuthenticationState {
         cancellation: CancellationHandle,
     ) -> Result<()> {
         if client_id.trim().is_empty() {
-            return Err(AuthError::InvalidConfiguration(
-                "client ID must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("client ID must not be empty"));
         }
         validate_additional_token_parameters(additional_parameters)?;
         let refresh_token = self
@@ -344,7 +340,7 @@ impl AuthenticationState {
             .refresh_token
             .as_deref()
             .filter(|refresh_token| !refresh_token.trim().is_empty())
-            .ok_or(AuthError::InvalidConfiguration(
+            .ok_or(AuthError::InvalidInput(
                 "authentication state has no refresh token",
             ))?;
 
@@ -1501,7 +1497,7 @@ mod tests {
                     CancellationHandle::new(),
                 )
                 .await,
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "authentication state has no refresh token"
             ))
         ));
@@ -1525,7 +1521,7 @@ mod tests {
                     CancellationHandle::new(),
                 )
                 .await,
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "additional token parameter has an empty or reserved name"
             ))
         ));
@@ -1553,7 +1549,7 @@ mod tests {
                         CancellationHandle::new()
                     )
                     .await,
-                Err(AuthError::InvalidConfiguration(_))
+                Err(AuthError::InvalidInput(_))
             ));
             assert_eq!(serde_json::to_value(&state).unwrap(), before);
             assert!(transport.request.lock().unwrap().is_none());

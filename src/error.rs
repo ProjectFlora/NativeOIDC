@@ -4,9 +4,10 @@ use http::StatusCode;
 #[non_exhaustive]
 /// Errors produced while configuring or running an OAuth/OIDC operation.
 pub enum AuthError {
-    /// A client-supplied configuration value is invalid.
-    #[error("invalid configuration: {0}")]
-    InvalidConfiguration(&'static str),
+    /// A caller-supplied value was invalid: a call argument, saved state,
+    /// or configuration.
+    #[error("invalid input: {0}")]
+    InvalidInput(&'static str),
     /// The authorization redirect is malformed, mismatched, or belongs to another session.
     #[error("invalid authorization response: {0}")]
     InvalidAuthorizationResponse(&'static str),

@@ -28,11 +28,11 @@ impl ClientRegistrationRequest {
             configuration
                 .registration_endpoint
                 .clone()
-                .ok_or(AuthError::InvalidConfiguration(
+                .ok_or(AuthError::InvalidInput(
                     "client registration endpoint is not configured",
                 ))?;
         if redirect_uris.is_empty() {
-            return Err(AuthError::InvalidConfiguration(
+            return Err(AuthError::InvalidInput(
                 "client registration requires at least one redirect URI",
             ));
         }
@@ -41,7 +41,7 @@ impl ClientRegistrationRequest {
         for redirect_uri in &redirect_uris {
             validate_redirect_uri(redirect_uri)?;
             if !unique_redirect_uris.insert(redirect_uri.as_str()) {
-                return Err(AuthError::InvalidConfiguration(
+                return Err(AuthError::InvalidInput(
                     "client registration contains a duplicate redirect URI",
                 ));
             }
@@ -59,9 +59,7 @@ impl ClientRegistrationRequest {
     pub fn with_client_name(mut self, client_name: impl Into<String>) -> Result<Self> {
         let client_name = client_name.into();
         if client_name.trim().is_empty() {
-            return Err(AuthError::InvalidConfiguration(
-                "client name must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("client name must not be empty"));
         }
         self.client_name = Some(client_name);
         Ok(self)
@@ -93,7 +91,7 @@ impl ClientRegistrationRequest {
             client_name: self.client_name.as_deref(),
         };
         let body = serde_json::to_vec(&metadata)
-            .map_err(|_| AuthError::InvalidConfiguration("registration metadata is invalid"))?;
+            .map_err(|_| AuthError::InvalidInput("registration metadata is invalid"))?;
 
         let mut headers = HeaderMap::new();
         headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
@@ -104,9 +102,7 @@ impl ClientRegistrationRequest {
         if let Some(initial_access_token) = &self.initial_access_token {
             let mut authorization =
                 HeaderValue::from_str(&format!("Bearer {initial_access_token}")).map_err(|_| {
-                    AuthError::InvalidConfiguration(
-                        "initial access token is not a valid bearer token",
-                    )
+                    AuthError::InvalidInput("initial access token is not a valid bearer token")
                 })?;
             authorization.set_sensitive(true);
             headers.insert(header::AUTHORIZATION, authorization);
@@ -405,13 +401,13 @@ mod tests {
             configuration
                 .clone()
                 .with_registration_endpoint(Url::parse("http://issuer.example/register").unwrap()),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "client registration endpoint must use HTTPS without user info or fragments"
             ))
         ));
         assert!(matches!(
             ClientRegistrationRequest::new(&configuration, vec![redirect_uri.clone()]),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "client registration endpoint is not configured"
             ))
         ));
@@ -421,7 +417,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             ClientRegistrationRequest::new(&configuration, vec![]),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "client registration requires at least one redirect URI"
             ))
         ));
@@ -430,7 +426,7 @@ mod tests {
                 &configuration,
                 vec![redirect_uri.clone(), redirect_uri]
             ),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "client registration contains a duplicate redirect URI"
             ))
         ));
@@ -439,7 +435,7 @@ mod tests {
                 &configuration,
                 vec![Url::parse("com.example.app:/oauth2redirect?state=unexpected").unwrap()]
             ),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "redirect URI query contains an authorization response parameter"
             ))
         ));
@@ -450,7 +446,7 @@ mod tests {
             )
             .unwrap()
             .with_initial_access_token("not a bearer token"),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "initial access token is not a valid bearer token"
             ))
         ));

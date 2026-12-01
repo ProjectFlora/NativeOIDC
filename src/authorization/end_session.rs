@@ -24,16 +24,14 @@ impl EndSessionRequest {
     pub fn new(configuration: &ServiceConfiguration, client_id: impl Into<String>) -> Result<Self> {
         let client_id = client_id.into();
         if client_id.trim().is_empty() {
-            return Err(AuthError::InvalidConfiguration(
-                "client ID must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("client ID must not be empty"));
         }
 
         let end_session_endpoint =
             configuration
                 .end_session_endpoint
                 .clone()
-                .ok_or(AuthError::InvalidConfiguration(
+                .ok_or(AuthError::InvalidInput(
                     "end-session endpoint is not configured",
                 ))?;
         reject_reserved_end_session_parameters(&end_session_endpoint)?;
@@ -50,9 +48,7 @@ impl EndSessionRequest {
     pub fn with_id_token_hint(mut self, id_token_hint: impl Into<String>) -> Result<Self> {
         let id_token_hint = id_token_hint.into();
         if id_token_hint.trim().is_empty() {
-            return Err(AuthError::InvalidConfiguration(
-                "ID Token hint must not be empty",
-            ));
+            return Err(AuthError::InvalidInput("ID Token hint must not be empty"));
         }
         self.id_token_hint = Some(id_token_hint);
         Ok(self)
@@ -256,7 +252,7 @@ mod tests {
         let configuration = service_configuration();
         assert!(matches!(
             EndSessionRequest::new(&configuration, "native-client"),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "end-session endpoint is not configured"
             ))
         ));
@@ -265,7 +261,7 @@ mod tests {
             configuration
                 .clone()
                 .with_end_session_endpoint(Url::parse("http://issuer.example/logout").unwrap()),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "end-session endpoint must use HTTPS without user info or fragments"
             ))
         ));
@@ -277,7 +273,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             EndSessionRequest::new(&endpoint_with_reserved_query, "native-client"),
-            Err(AuthError::InvalidConfiguration(
+            Err(AuthError::InvalidInput(
                 "end-session endpoint query contains a reserved parameter"
             ))
         ));
