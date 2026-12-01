@@ -131,6 +131,32 @@ fn parse_endpoint(endpoint: &str) -> std::result::Result<Url, WindowsOperationEr
     Url::parse(endpoint).map_err(|_| WindowsOperationError::InvalidEndpoint)
 }
 
+/// The endpoints of an authorize request, including the trusted ID Token
+/// audiences the host supplied.
+fn authorization_endpoints(request: &WindowsAuthorizationRequest) -> EndpointSelection<'_> {
+    EndpointSelection {
+        issuer: request.issuer.as_deref(),
+        authorization_endpoint: request.authorization_endpoint.as_deref(),
+        token_endpoint: request.token_endpoint.as_deref(),
+        jwks_uri: request.jwks_uri.as_deref(),
+        named_endpoint: None,
+        trusted_audiences: request.trusted_audiences.as_slice(),
+    }
+}
+
+/// The endpoints of a refresh request, including the trusted ID Token
+/// audiences the host supplied.
+fn refresh_endpoints(request: &WindowsRefreshRequest) -> EndpointSelection<'_> {
+    EndpointSelection {
+        issuer: request.issuer.as_deref(),
+        authorization_endpoint: request.authorization_endpoint.as_deref(),
+        token_endpoint: request.token_endpoint.as_deref(),
+        jwks_uri: request.jwks_uri.as_deref(),
+        named_endpoint: None,
+        trusted_audiences: request.trusted_audiences.as_slice(),
+    }
+}
+
 /// Builds the service configuration shared by all blocking operations.
 ///
 /// Either both `authorization_endpoint` and `token_endpoint` must be supplied
@@ -164,14 +190,7 @@ where
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Oidc,
-        EndpointSelection {
-            issuer: request.issuer.as_deref(),
-            authorization_endpoint: request.authorization_endpoint.as_deref(),
-            token_endpoint: request.token_endpoint.as_deref(),
-            jwks_uri: request.jwks_uri.as_deref(),
-            named_endpoint: None,
-            trusted_audiences: request.trusted_audiences.as_slice(),
-        },
+        authorization_endpoints(&request),
         &transport,
         &cancellation,
     )
@@ -221,14 +240,7 @@ pub(super) async fn refresh_with_windows_request(
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Oidc,
-        EndpointSelection {
-            issuer: request.issuer.as_deref(),
-            authorization_endpoint: request.authorization_endpoint.as_deref(),
-            token_endpoint: request.token_endpoint.as_deref(),
-            jwks_uri: request.jwks_uri.as_deref(),
-            named_endpoint: None,
-            trusted_audiences: request.trusted_audiences.as_slice(),
-        },
+        refresh_endpoints(&request),
         &transport,
         &cancellation,
     )
@@ -1199,5 +1211,82 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn authorize_request_endpoints_carry_the_trusted_audiences() {
+        fn request(trusted_audiences: Vec<String>) -> WindowsAuthorizationRequest {
+            WindowsAuthorizationRequest {
+                issuer: Some("https://issuer.example".to_owned()),
+                authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+                token_endpoint: Some("https://issuer.example/token".to_owned()),
+                jwks_uri: Some("https://issuer.example/keys".to_owned()),
+                client_id: "windows-client".to_owned(),
+                redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+                scopes: vec!["openid".to_owned()],
+                additional_parameters: Vec::new(),
+                additional_token_parameters: Vec::new(),
+                trusted_audiences,
+            }
+        }
+
+        // A configured additional audience reaches the configuration
+        // endpoints, so the operation applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let selection = authorization_endpoints(&with_audience);
+        assert_eq!(
+            selection.trusted_audiences,
+            &["https://trusted.example".to_owned()]
+        );
+        assert_eq!(selection.issuer, Some("https://issuer.example"));
+        assert_eq!(selection.jwks_uri, Some("https://issuer.example/keys"));
+
+        // An omitted list reaches the endpoints empty, which is the strict
+        // default: every additional audience is rejected.
+        let without_audiences = request(Vec::new());
+        let selection = authorization_endpoints(&without_audiences);
+        assert!(selection.trusted_audiences.is_empty());
+    }
+
+    #[test]
+    fn refresh_request_endpoints_carry_the_trusted_audiences() {
+        fn request(trusted_audiences: Vec<String>) -> WindowsRefreshRequest {
+            WindowsRefreshRequest {
+                issuer: Some("https://issuer.example".to_owned()),
+                authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+                token_endpoint: Some("https://issuer.example/token".to_owned()),
+                jwks_uri: Some("https://issuer.example/keys".to_owned()),
+                client_id: "windows-client".to_owned(),
+                state: AuthenticationState::new(TokenResponse {
+                    access_token: "access".to_owned(),
+                    token_type: "Bearer".to_owned(),
+                    expires_in: None,
+                    refresh_token: Some("refresh-token".to_owned()),
+                    scope: None,
+                    id_token: None,
+                    additional_parameters: BTreeMap::new(),
+                })
+                .unwrap(),
+                additional_parameters: Vec::new(),
+                trusted_audiences,
+            }
+        }
+
+        // A configured additional audience reaches the configuration
+        // endpoints, so the operation applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let selection = refresh_endpoints(&with_audience);
+        assert_eq!(
+            selection.trusted_audiences,
+            &["https://trusted.example".to_owned()]
+        );
+        assert_eq!(selection.issuer, Some("https://issuer.example"));
+        assert_eq!(selection.jwks_uri, Some("https://issuer.example/keys"));
+
+        // An omitted list reaches the endpoints empty, which is the strict
+        // default: every additional audience is rejected.
+        let without_audiences = request(Vec::new());
+        let selection = refresh_endpoints(&without_audiences);
+        assert!(selection.trusted_audiences.is_empty());
     }
 }
