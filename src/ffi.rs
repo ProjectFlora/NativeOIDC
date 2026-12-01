@@ -323,6 +323,22 @@ impl FfiServiceConfiguration {
         Ok(Arc::new(Self { inner }))
     }
 
+    /// Configures the additional audiences the host trusts in ID Tokens.
+    ///
+    /// The `aud` claim of a validated ID Token must contain the client ID;
+    /// every other value must be in this list, or the token is rejected
+    /// (OpenID Connect Core 1.0 section 3.1.3.7). The list is empty by
+    /// default, which rejects every additional audience. The client ID
+    /// itself is always trusted and should not be listed. Calling this
+    /// method again replaces the previously configured list.
+    pub fn with_trusted_audiences(
+        &self,
+        audiences: Vec<String>,
+    ) -> std::result::Result<Arc<Self>, FfiError> {
+        let inner = self.inner.clone().with_trusted_audiences(audiences)?;
+        Ok(Arc::new(Self { inner }))
+    }
+
     /// Returns the authorization endpoint URL.
     pub fn authorization_endpoint(&self) -> String {
         self.inner.authorization_endpoint().to_string()
@@ -346,6 +362,11 @@ impl FfiServiceConfiguration {
     /// Returns the configured JWKS URL, if any.
     pub fn jwks_uri(&self) -> Option<String> {
         self.inner.jwks_uri().map(ToString::to_string)
+    }
+
+    /// Returns the additional audiences the host trusts in ID Tokens.
+    pub fn trusted_audiences(&self) -> Vec<String> {
+        self.inner.trusted_audiences().iter().cloned().collect()
     }
 }
 
@@ -1280,6 +1301,35 @@ mod tests {
                 body,
             })
         }
+    }
+
+    #[test]
+    fn service_configuration_holds_trusted_audiences() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
+
+        let configuration = configuration
+            .with_trusted_audiences(vec![
+                "https://trusted.example".to_owned(),
+                "native-client".to_owned(),
+            ])
+            .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            vec![
+                "https://trusted.example".to_owned(),
+                "native-client".to_owned()
+            ]
+        );
+
+        assert!(matches!(
+            configuration.with_trusted_audiences(vec!["".into()]),
+            Err(FfiError::InvalidRequest(_))
+        ));
     }
 
     #[tokio::test]

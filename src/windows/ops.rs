@@ -38,6 +38,7 @@ async fn build_service_configuration(
         token_endpoint,
         jwks_uri,
         named_endpoint,
+        ..
     } = endpoints;
     match (authorization_endpoint, token_endpoint) {
         (Some(authorization_endpoint), Some(token_endpoint)) => {
@@ -84,21 +85,25 @@ fn add_operation_endpoints(
         issuer,
         jwks_uri,
         named_endpoint,
+        trusted_audiences,
         ..
     } = endpoints;
     // The first stage already rejected explicit `Revocation` and `EndSession`
     // endpoints without their named endpoint, so `None` here means discovery.
     let named_endpoint = named_endpoint.map(parse_endpoint).transpose()?;
     match kind {
-        ConfigurationKind::Oidc => match (source, issuer, jwks_uri) {
-            (ConfigurationSource::Discovered, ..) | (_, None, None) => Ok(configuration),
-            (_, Some(issuer), Some(jwks_uri)) => {
-                Url::parse(issuer).map_err(|_| WindowsOperationError::InvalidIssuer)?;
-                let jwks_uri = parse_endpoint(jwks_uri)?;
-                Ok(configuration.with_id_token_validation(issuer, jwks_uri)?)
-            }
-            _ => Err(WindowsOperationError::InvalidIssuer),
-        },
+        ConfigurationKind::Oidc => {
+            let configuration = match (source, issuer, jwks_uri) {
+                (ConfigurationSource::Discovered, ..) | (_, None, None) => configuration,
+                (_, Some(issuer), Some(jwks_uri)) => {
+                    Url::parse(issuer).map_err(|_| WindowsOperationError::InvalidIssuer)?;
+                    let jwks_uri = parse_endpoint(jwks_uri)?;
+                    configuration.with_id_token_validation(issuer, jwks_uri)?
+                }
+                _ => return Err(WindowsOperationError::InvalidIssuer),
+            };
+            attach_trusted_audiences(configuration, trusted_audiences)
+        }
         ConfigurationKind::Revocation => match named_endpoint {
             Some(endpoint) => Ok(configuration.with_revocation_endpoint(endpoint)?),
             None => Ok(configuration),
@@ -110,9 +115,46 @@ fn add_operation_endpoints(
     }
 }
 
+/// Applies the request's trusted ID Token audiences, if it supplied any.
+fn attach_trusted_audiences(
+    mut configuration: ServiceConfiguration,
+    trusted_audiences: &[String],
+) -> std::result::Result<ServiceConfiguration, WindowsOperationError> {
+    if !trusted_audiences.is_empty() {
+        configuration = configuration.with_trusted_audiences(trusted_audiences.iter().cloned())?;
+    }
+    Ok(configuration)
+}
+
 /// Parses an endpoint URL, reporting a malformed URL as an invalid endpoint.
 fn parse_endpoint(endpoint: &str) -> std::result::Result<Url, WindowsOperationError> {
     Url::parse(endpoint).map_err(|_| WindowsOperationError::InvalidEndpoint)
+}
+
+/// The endpoints of an authorize request, including the trusted ID Token
+/// audiences the host supplied.
+fn authorization_endpoints(request: &WindowsAuthorizationRequest) -> EndpointSelection<'_> {
+    EndpointSelection {
+        issuer: request.issuer.as_deref(),
+        authorization_endpoint: request.authorization_endpoint.as_deref(),
+        token_endpoint: request.token_endpoint.as_deref(),
+        jwks_uri: request.jwks_uri.as_deref(),
+        named_endpoint: None,
+        trusted_audiences: request.trusted_audiences.as_slice(),
+    }
+}
+
+/// The endpoints of a refresh request, including the trusted ID Token
+/// audiences the host supplied.
+fn refresh_endpoints(request: &WindowsRefreshRequest) -> EndpointSelection<'_> {
+    EndpointSelection {
+        issuer: request.issuer.as_deref(),
+        authorization_endpoint: request.authorization_endpoint.as_deref(),
+        token_endpoint: request.token_endpoint.as_deref(),
+        jwks_uri: request.jwks_uri.as_deref(),
+        named_endpoint: None,
+        trusted_audiences: request.trusted_audiences.as_slice(),
+    }
 }
 
 /// Builds the service configuration shared by all blocking operations.
@@ -148,13 +190,7 @@ where
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Oidc,
-        EndpointSelection {
-            issuer: request.issuer.as_deref(),
-            authorization_endpoint: request.authorization_endpoint.as_deref(),
-            token_endpoint: request.token_endpoint.as_deref(),
-            jwks_uri: request.jwks_uri.as_deref(),
-            named_endpoint: None,
-        },
+        authorization_endpoints(&request),
         &transport,
         &cancellation,
     )
@@ -204,13 +240,7 @@ pub(super) async fn refresh_with_windows_request(
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Oidc,
-        EndpointSelection {
-            issuer: request.issuer.as_deref(),
-            authorization_endpoint: request.authorization_endpoint.as_deref(),
-            token_endpoint: request.token_endpoint.as_deref(),
-            jwks_uri: request.jwks_uri.as_deref(),
-            named_endpoint: None,
-        },
+        refresh_endpoints(&request),
         &transport,
         &cancellation,
     )
@@ -254,6 +284,7 @@ where
             token_endpoint: request.token_endpoint.as_deref(),
             jwks_uri: None,
             named_endpoint: request.end_session_endpoint.as_deref(),
+            trusted_audiences: &[],
         },
         &transport,
         &cancellation,
@@ -315,6 +346,7 @@ pub(super) async fn revoke_with_windows_request(
             token_endpoint: request.token_endpoint.as_deref(),
             jwks_uri: None,
             named_endpoint: request.revocation_endpoint.as_deref(),
+            trusted_audiences: &[],
         },
         &transport,
         &cancellation,
@@ -354,7 +386,9 @@ pub(super) fn id_token_claims_json(state_json: &str) -> serde_json::Result<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id_token::tests::ScriptedTransport;
     use crate::TokenResponse;
+    use std::collections::BTreeSet;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
@@ -407,6 +441,7 @@ mod tests {
             scopes: vec!["profile".to_owned()],
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
         };
         let runtime = tokio::runtime::Handle::current();
         let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
@@ -454,6 +489,7 @@ mod tests {
             scopes: vec!["profile".to_owned()],
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
         };
         let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
             let redirect = url
@@ -520,6 +556,7 @@ mod tests {
             scopes: vec!["profile".to_owned()],
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
         };
         let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
             let redirect = url
@@ -574,6 +611,7 @@ mod tests {
             })
             .unwrap(),
             additional_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
         };
 
         assert!(matches!(
@@ -625,6 +663,7 @@ mod tests {
                 name: "prompt".to_owned(),
                 value: "none".to_owned(),
             }],
+            trusted_audiences: Vec::new(),
         };
 
         let refreshed = refresh_with_windows_request(request, CancellationHandle::new())
@@ -667,6 +706,7 @@ mod tests {
                     value: "consent".to_owned(),
                 },
             ],
+            trusted_audiences: Vec::new(),
         };
 
         assert!(matches!(
@@ -808,12 +848,56 @@ mod tests {
                     token_endpoint: Some("https://issuer.example/token"),
                     jwks_uri: Some("https://issuer.example/keys"),
                     named_endpoint: None,
+                    trusted_audiences: &[],
                 },
                 configuration,
             )
             .unwrap();
             assert_eq!(configuration.issuer(), Some(issuer));
         }
+    }
+
+    #[test]
+    fn oidc_configuration_applies_trusted_audiences_and_keeps_the_default_without_them() {
+        fn selection<'a>(trusted_audiences: &'a [String]) -> EndpointSelection<'a> {
+            EndpointSelection {
+                issuer: Some("https://issuer.example"),
+                authorization_endpoint: Some("https://issuer.example/authorize"),
+                token_endpoint: Some("https://issuer.example/token"),
+                jwks_uri: Some("https://issuer.example/keys"),
+                named_endpoint: None,
+                trusted_audiences,
+            }
+        }
+        let base = || {
+            ServiceConfiguration::new(
+                Url::parse("https://issuer.example/authorize").unwrap(),
+                Url::parse("https://issuer.example/token").unwrap(),
+            )
+            .unwrap()
+        };
+
+        let configuration = add_operation_endpoints(
+            ConfigurationKind::Oidc,
+            ConfigurationSource::Explicit,
+            selection(&[]),
+            base(),
+        )
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
+
+        let trusted = ["https://trusted.example".to_owned()];
+        let configuration = add_operation_endpoints(
+            ConfigurationKind::Oidc,
+            ConfigurationSource::Explicit,
+            selection(&trusted),
+            base(),
+        )
+        .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &std::collections::BTreeSet::from(trusted)
+        );
     }
 
     #[tokio::test]
@@ -856,6 +940,7 @@ mod tests {
                     token_endpoint: None,
                     jwks_uri: None,
                     named_endpoint: None,
+                    trusted_audiences: &[],
                 },
                 &transport,
                 &CancellationHandle::new(),
@@ -1128,5 +1213,210 @@ mod tests {
             )
             .await
             .unwrap();
+    }
+
+    /// The request's `trusted_audiences` must become the configuration's
+    /// trusted list through the same `build_configuration` call that
+    /// `authorize_with_browser` makes, so the code exchange applies the
+    /// host's audience-trust policy.
+    ///
+    /// A full operation flow cannot exercise a signed ID Token from a local
+    /// test provider: the configuration requires an HTTPS-only issuer and
+    /// JWKS endpoint, validation fetches the JWKS before applying the
+    /// audience check, and the operation owns its reqwest client, which
+    /// trusts only the bundled root CAs. The core covers the complete
+    /// policy with signed tokens, trust entry present and omitted, in the
+    /// `authorization::session` and `authorization::state` tests.
+    #[tokio::test]
+    async fn authorize_applies_the_requests_trusted_audiences_to_the_configuration() {
+        fn request(trusted_audiences: Vec<String>) -> WindowsAuthorizationRequest {
+            WindowsAuthorizationRequest {
+                issuer: Some("https://issuer.example".to_owned()),
+                authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+                token_endpoint: Some("https://issuer.example/token".to_owned()),
+                jwks_uri: Some("https://issuer.example/keys".to_owned()),
+                client_id: "windows-client".to_owned(),
+                redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+                scopes: vec!["openid".to_owned()],
+                additional_parameters: Vec::new(),
+                additional_token_parameters: Vec::new(),
+                trusted_audiences,
+            }
+        }
+
+        let transport = ScriptedTransport::new(Vec::new(), false);
+        let cancellation = CancellationHandle::new();
+
+        // A configured additional audience becomes the configuration's
+        // trusted list, so the exchange applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            authorization_endpoints(&with_audience),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["https://trusted.example".to_owned()])
+        );
+
+        // An omitted list reaches the configuration empty: the strict
+        // default that rejects every additional audience.
+        let without_audiences = request(Vec::new());
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            authorization_endpoints(&without_audiences),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
+    }
+
+    /// The request's `trusted_audiences` must become the configuration's
+    /// trusted list through the same `build_configuration` call that
+    /// `refresh_with_windows_request` makes, so the refreshed ID Token is
+    /// validated against the host's audience-trust policy.
+    ///
+    /// A full operation flow cannot exercise a signed ID Token from a local
+    /// test provider: the configuration requires an HTTPS-only issuer and
+    /// JWKS endpoint, validation fetches the JWKS before applying the
+    /// audience check, and the operation owns its reqwest client, which
+    /// trusts only the bundled root CAs. The core covers the complete
+    /// policy with signed tokens, trust entry present and omitted, in the
+    /// `authorization::state` refresh tests.
+    #[tokio::test]
+    async fn refresh_applies_the_requests_trusted_audiences_to_the_configuration() {
+        fn request(trusted_audiences: Vec<String>) -> WindowsRefreshRequest {
+            WindowsRefreshRequest {
+                issuer: Some("https://issuer.example".to_owned()),
+                authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+                token_endpoint: Some("https://issuer.example/token".to_owned()),
+                jwks_uri: Some("https://issuer.example/keys".to_owned()),
+                client_id: "windows-client".to_owned(),
+                state: AuthenticationState::new(TokenResponse {
+                    access_token: "access".to_owned(),
+                    token_type: "Bearer".to_owned(),
+                    expires_in: None,
+                    refresh_token: Some("refresh-token".to_owned()),
+                    scope: None,
+                    id_token: None,
+                    additional_parameters: BTreeMap::new(),
+                })
+                .unwrap(),
+                additional_parameters: Vec::new(),
+                trusted_audiences,
+            }
+        }
+
+        let transport = ScriptedTransport::new(Vec::new(), false);
+        let cancellation = CancellationHandle::new();
+
+        // A configured additional audience becomes the configuration's
+        // trusted list, so the refresh applies the host's trust policy.
+        let with_audience = request(vec!["https://trusted.example".to_owned()]);
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            refresh_endpoints(&with_audience),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            configuration.trusted_audiences(),
+            &BTreeSet::from(["https://trusted.example".to_owned()])
+        );
+
+        // An omitted list reaches the configuration empty: the strict
+        // default that rejects every additional audience.
+        let without_audiences = request(Vec::new());
+        let configuration = build_configuration(
+            ConfigurationKind::Oidc,
+            refresh_endpoints(&without_audiences),
+            &transport,
+            &cancellation,
+        )
+        .await
+        .unwrap();
+        assert!(configuration.trusted_audiences().is_empty());
+    }
+
+    /// `authorize_with_browser` itself, not only its configuration helper,
+    /// must forward the request's trusted audiences. A whitespace-only entry
+    /// is rejected while building the configuration, before the browser is
+    /// opened or any network request is made; dropping the list at the
+    /// operation entry would reach the browser instead and fail the test.
+    #[tokio::test]
+    async fn authorize_with_browser_rejects_a_whitespace_only_trusted_audience() {
+        let request = WindowsAuthorizationRequest {
+            issuer: None,
+            authorization_endpoint: Some("http://127.0.0.1:9/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1:9/token".to_owned()),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: vec!["  ".to_owned()],
+        };
+
+        let result = authorize_with_browser(request, CancellationHandle::new(), |_| {
+            panic!("the browser must not open when the trusted audience is invalid")
+        })
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidConfiguration(
+                    "trusted audiences must not be empty or whitespace-only"
+                )
+            ))
+        ));
+    }
+
+    /// `refresh_with_windows_request` itself, not only its configuration
+    /// helper, must forward the request's trusted audiences. A whitespace-only
+    /// entry is rejected while building the configuration, before any network
+    /// request; dropping the list at the operation entry would attempt the
+    /// refresh instead and fail the test.
+    #[tokio::test]
+    async fn refresh_with_windows_request_rejects_a_whitespace_only_trusted_audience() {
+        let request = WindowsRefreshRequest {
+            issuer: None,
+            authorization_endpoint: Some("http://127.0.0.1:9/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1:9/token".to_owned()),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            state: AuthenticationState::new(TokenResponse {
+                access_token: "access".to_owned(),
+                token_type: "Bearer".to_owned(),
+                expires_in: None,
+                refresh_token: Some("refresh-token".to_owned()),
+                scope: None,
+                id_token: None,
+                additional_parameters: BTreeMap::new(),
+            })
+            .unwrap(),
+            additional_parameters: Vec::new(),
+            trusted_audiences: vec!["\t".to_owned()],
+        };
+
+        let result = refresh_with_windows_request(request, CancellationHandle::new()).await;
+
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidConfiguration(
+                    "trusted audiences must not be empty or whitespace-only"
+                )
+            ))
+        ));
     }
 }

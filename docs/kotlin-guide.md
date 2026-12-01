@@ -156,6 +156,11 @@ val configuration = FfiServiceConfiguration(
 
 Each `with…` call returns a new configuration and throws
 `FfiException.InvalidRequest` for an invalid URL.
+`withTrustedAudiences(audiences)` sets the additional `aud` values your app
+trusts in ID Tokens. Left unset, an ID Token containing any audience other
+than the client ID is rejected on code exchange and refresh; the client ID
+itself is always trusted. See the
+[shared guide](user-guide.md#configure-a-native-public-client).
 
 ### Transport
 

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -45,6 +45,7 @@ pub(crate) struct IdTokenValidation<'a> {
     pub(crate) client_id: &'a str,
     pub(crate) expected_nonce: Option<&'a str>,
     pub(crate) require_nonce: bool,
+    pub(crate) trusted_audiences: &'a BTreeSet<String>,
 }
 
 struct CachedJwks {
@@ -344,19 +345,6 @@ enum Audience {
     Multiple(Vec<String>),
 }
 
-impl Audience {
-    fn contains(&self, value: &str) -> bool {
-        match self {
-            Self::Single(audience) => audience == value,
-            Self::Multiple(audiences) => audiences.iter().any(|audience| audience == value),
-        }
-    }
-
-    fn is_multiple(&self) -> bool {
-        matches!(self, Self::Multiple(audiences) if audiences.len() > 1)
-    }
-}
-
 pub(crate) async fn validate_id_token(
     validation: IdTokenValidation<'_>,
     jwks_cache: &JwksCache,
@@ -376,6 +364,9 @@ pub(crate) async fn validate_id_token(
 /// claims.
 ///
 /// A present ID Token requires both the OIDC issuer and the JWKS endpoint.
+/// The token's `aud` must contain the client ID, and every other audience
+/// must be in `trusted_audiences` (OpenID Connect Core §3.1.3.7 item 3); a
+/// present `azp` must equal the client ID.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn validate_id_token_if_present(
     id_token: Option<&str>,
@@ -384,6 +375,7 @@ pub(crate) async fn validate_id_token_if_present(
     client_id: &str,
     expected_nonce: Option<&str>,
     require_nonce: bool,
+    trusted_audiences: &BTreeSet<String>,
     jwks_cache: &JwksCache,
     transport: &dyn HttpTransport,
     cancellation: CancellationHandle,
@@ -405,6 +397,7 @@ pub(crate) async fn validate_id_token_if_present(
             client_id,
             expected_nonce,
             require_nonce,
+            trusted_audiences,
         },
         jwks_cache,
         transport,
@@ -430,6 +423,7 @@ async fn validate_id_token_with_clock(
         client_id,
         expected_nonce,
         require_nonce,
+        trusted_audiences,
     } = validation;
     let header = decode_header(token)
         .map_err(|_| AuthError::InvalidIdToken("JWT header is malformed or unsupported"))?;
@@ -501,7 +495,8 @@ async fn validate_id_token_with_clock(
         .map_err(|_| AuthError::InvalidIdToken("signature or required claims are invalid"))?
         .claims;
 
-    if claims.iss != issuer || !claims.aud.contains(client_id) {
+    let aud = audiences(claims.aud);
+    if claims.iss != issuer || !aud.iter().any(|audience| audience == client_id) {
         return Err(AuthError::InvalidIdToken(
             "issuer or audience does not match the request",
         ));
@@ -509,9 +504,16 @@ async fn validate_id_token_with_clock(
     if claims.sub.trim().is_empty() {
         return Err(AuthError::InvalidIdToken("subject must not be empty"));
     }
-    if claims.aud.is_multiple() && claims.azp.as_deref() != Some(client_id) {
+    // OpenID Connect Core §3.1.3.7 item 3: reject the token when it contains
+    // additional audiences not trusted by the client. The client ID itself is
+    // always trusted; every other audience must be listed in the configuration
+    // (product decision, ROADMAP).
+    if !aud
+        .iter()
+        .all(|audience| audience == client_id || trusted_audiences.contains(audience))
+    {
         return Err(AuthError::InvalidIdToken(
-            "authorized party is missing or does not match the client",
+            "ID Token contains an untrusted audience",
         ));
     }
     if claims
@@ -569,7 +571,7 @@ async fn validate_id_token_with_clock(
     Ok(IdTokenClaims {
         iss: claims.iss,
         sub: claims.sub,
-        aud: audiences(claims.aud),
+        aud,
         exp: claims.exp,
         iat: claims.iat,
         auth_time: claims.auth_time,
@@ -1019,6 +1021,7 @@ pub(crate) mod tests {
         transport: &dyn HttpTransport,
         expected_nonce: Option<&str>,
         require_nonce: bool,
+        trusted_audiences: &BTreeSet<String>,
     ) -> Result<()> {
         validate_for_issuer(
             ISSUER,
@@ -1027,6 +1030,7 @@ pub(crate) mod tests {
             transport,
             expected_nonce,
             require_nonce,
+            trusted_audiences,
         )
         .await
     }
@@ -1038,6 +1042,7 @@ pub(crate) mod tests {
         transport: &dyn HttpTransport,
         expected_nonce: Option<&str>,
         require_nonce: bool,
+        trusted_audiences: &BTreeSet<String>,
     ) -> Result<()> {
         let jwks_uri = jwks_uri();
         validate_id_token(
@@ -1048,6 +1053,7 @@ pub(crate) mod tests {
                 client_id: "native-client",
                 expected_nonce,
                 require_nonce,
+                trusted_audiences,
             },
             jwks_cache,
             transport,
@@ -1062,6 +1068,7 @@ pub(crate) mod tests {
         cache: &JwksCache,
         transport: &dyn HttpTransport,
         now: u64,
+        trusted_audiences: &BTreeSet<String>,
     ) -> Result<()> {
         let jwks_uri = jwks_uri();
         validate_id_token_with_clock(
@@ -1072,6 +1079,7 @@ pub(crate) mod tests {
                 client_id: "native-client",
                 expected_nonce: Some("expected-nonce"),
                 require_nonce: true,
+                trusted_audiences,
             },
             cache,
             transport,
@@ -1113,7 +1121,9 @@ pub(crate) mod tests {
                     } else {
                         now + offset
                     });
-                    let result = validate_at(&key.sign(claims), &cache, &transport, now).await;
+                    let result =
+                        validate_at(&key.sign(claims), &cache, &transport, now, &BTreeSet::new())
+                            .await;
                     if offset <= 60 {
                         assert!(result.is_ok(), "{claim} offset {offset}: {result:?}");
                     } else {
@@ -1140,6 +1150,7 @@ pub(crate) mod tests {
             cache: &JwksCache,
             transport: &TestTransport,
             now: u64,
+            trusted_audiences: &BTreeSet<String>,
         ) -> Result<IdTokenClaims> {
             let token = key.sign(claims);
             let jwks_uri = jwks_uri();
@@ -1151,6 +1162,7 @@ pub(crate) mod tests {
                     client_id: "native-client",
                     expected_nonce: Some("expected-nonce"),
                     require_nonce: true,
+                    trusted_audiences,
                 },
                 cache,
                 transport,
@@ -1160,6 +1172,11 @@ pub(crate) mod tests {
             .await
         }
 
+        // The token carries an additional audience; trust it so the acr and
+        // amr checks below, not the audience trust policy, are what is under
+        // test.
+        let trusted = BTreeSet::from(["second".to_owned()]);
+
         let mut claims = claims_at(now);
         claims["aud"] = json!(["second", "native-client"]);
         claims["azp"] = json!("native-client");
@@ -1168,7 +1185,7 @@ pub(crate) mod tests {
         claims["amr"] = json!(["pwd", "otp"]);
         claims["email"] = json!("user@example.com");
         claims["nbf"] = json!(now - 1);
-        let validated = validate_claims(claims, &key, &cache, &transport, now)
+        let validated = validate_claims(claims, &key, &cache, &transport, now, &trusted)
             .await
             .unwrap();
         assert_eq!(
@@ -1204,7 +1221,7 @@ pub(crate) mod tests {
             claims[claim] = value;
             assert!(
                 matches!(
-                    validate_claims(claims, &key, &cache, &transport, now).await,
+                    validate_claims(claims, &key, &cache, &transport, now, &BTreeSet::new()).await,
                     Err(AuthError::InvalidIdToken(_))
                 ),
                 "accepted malformed {claim}"
@@ -1269,7 +1286,8 @@ pub(crate) mod tests {
                 claims[claim] = value;
                 assert!(
                     matches!(
-                        validate_at(&key.sign(claims), &cache, &transport, now).await,
+                        validate_at(&key.sign(claims), &cache, &transport, now, &BTreeSet::new())
+                            .await,
                         Err(AuthError::InvalidIdToken(_))
                     ),
                     "accepted malformed {claim}"
@@ -1286,7 +1304,8 @@ pub(crate) mod tests {
                 }
                 assert!(
                     matches!(
-                        validate_at(&key.sign(claims), &cache, &transport, now).await,
+                        validate_at(&key.sign(claims), &cache, &transport, now, &BTreeSet::new())
+                            .await,
                         Err(AuthError::InvalidIdToken(_))
                     ),
                     "accepted missing/null {claim}"
@@ -1299,7 +1318,7 @@ pub(crate) mod tests {
             if null {
                 claims["nbf"] = Value::Null;
             }
-            validate_at(&key.sign(claims), &cache, &transport, now)
+            validate_at(&key.sign(claims), &cache, &transport, now, &BTreeSet::new())
                 .await
                 .unwrap();
         }
@@ -1343,6 +1362,7 @@ pub(crate) mod tests {
                 &transport,
                 None,
                 false,
+                &BTreeSet::new(),
             )
             .await;
             if accepted {
@@ -1364,14 +1384,21 @@ pub(crate) mod tests {
         for now in [0, u64::MAX] {
             let mut claims = claims_at(now);
             claims["nbf"] = json!(now);
-            validate_at(&key.sign(claims), &cache, &transport, now)
+            validate_at(&key.sign(claims), &cache, &transport, now, &BTreeSet::new())
                 .await
                 .unwrap();
         }
         let mut claims = claims_at(0);
         claims["exp"] = json!(0);
         assert!(matches!(
-            validate_at(&key.sign(claims), &cache, &transport, u64::MAX).await,
+            validate_at(
+                &key.sign(claims),
+                &cache,
+                &transport,
+                u64::MAX,
+                &BTreeSet::new()
+            )
+            .await,
             Err(AuthError::InvalidIdToken("ID Token has expired"))
         ));
     }
@@ -1392,6 +1419,7 @@ pub(crate) mod tests {
                 &transport,
                 Some("expected-nonce"),
                 true,
+                &BTreeSet::new(),
             )
             .await
             .unwrap();
@@ -1416,7 +1444,15 @@ pub(crate) mod tests {
         for token in [none_token, hmac_token] {
             let transport = TestTransport::new([]);
             assert!(matches!(
-                validate(&token, &JwksCache::default(), &transport, None, false).await,
+                validate(
+                    &token,
+                    &JwksCache::default(),
+                    &transport,
+                    None,
+                    false,
+                    &BTreeSet::new()
+                )
+                .await,
                 Err(AuthError::InvalidIdToken(_))
             ));
             assert_eq!(transport.request_count(), 0);
@@ -1434,7 +1470,15 @@ pub(crate) mod tests {
         let transport = TestTransport::new([jwks(&[&key])]);
 
         assert!(matches!(
-            validate(&token, &JwksCache::default(), &transport, None, false).await,
+            validate(
+                &token,
+                &JwksCache::default(),
+                &transport,
+                None,
+                false,
+                &BTreeSet::new()
+            )
+            .await,
             Err(AuthError::InvalidJwks(
                 "RSA signing key is shorter than 2048 bits"
             ))
@@ -1469,7 +1513,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("different-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken(
@@ -1488,7 +1533,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken(
@@ -1507,7 +1553,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken(
@@ -1526,7 +1573,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken(
@@ -1551,7 +1599,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken("ID Token has expired"))
@@ -1574,7 +1623,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken("issued-at time is in the future"))
@@ -1590,7 +1640,8 @@ pub(crate) mod tests {
                 &jwks_cache,
                 &transport,
                 Some("expected-nonce"),
-                true
+                true,
+                &BTreeSet::new()
             )
             .await,
             Err(AuthError::InvalidIdToken(
@@ -1611,9 +1662,16 @@ pub(crate) mod tests {
             json!("native-client"),
             None,
         ));
-        validate(&old_token, &cache, &transport, None, false)
-            .await
-            .unwrap();
+        validate(
+            &old_token,
+            &cache,
+            &transport,
+            None,
+            false,
+            &BTreeSet::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(transport.request_count(), 1);
 
         let new_token = new_key.sign(claims(
@@ -1621,41 +1679,112 @@ pub(crate) mod tests {
             json!("native-client"),
             None,
         ));
-        validate(&new_token, &cache, &transport, None, false)
-            .await
-            .unwrap();
+        validate(
+            &new_token,
+            &cache,
+            &transport,
+            None,
+            false,
+            &BTreeSet::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(transport.request_count(), 2);
 
-        validate(&new_token, &cache, &transport, None, false)
-            .await
-            .unwrap();
+        validate(
+            &new_token,
+            &cache,
+            &transport,
+            None,
+            false,
+            &BTreeSet::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(transport.request_count(), 2);
     }
 
     #[tokio::test]
-    async fn requires_authorized_party_for_multiple_audiences() {
+    async fn applies_audience_trust_and_authorized_party_policy() {
         let key = TestKey::es256("test-key");
         let transport = TestTransport::new([jwks(&[&key])]);
         let cache = JwksCache::default();
-        let mut token_claims = claims(
-            "https://issuer.example/",
-            json!(["native-client", "another-client"]),
-            None,
-        );
+        let additional = "https://additional.example";
+        let trusted = BTreeSet::from([additional.to_owned()]);
+        let default = BTreeSet::new();
 
-        let missing_authorized_party = key.sign(token_claims.clone());
-        assert!(matches!(
-            validate(&missing_authorized_party, &cache, &transport, None, false).await,
-            Err(AuthError::InvalidIdToken(
-                "authorized party is missing or does not match the client"
-            ))
-        ));
+        let sign = |aud: Value, azp: Option<&str>| {
+            let mut c = claims("https://issuer.example/", aud, None);
+            if let Some(azp) = azp {
+                c["azp"] = json!(azp);
+            }
+            key.sign(c)
+        };
 
-        token_claims["azp"] = json!("native-client");
-        let correct_authorized_party = key.sign(token_claims);
-        validate(&correct_authorized_party, &cache, &transport, None, false)
+        // A token whose only audience is the client ID is accepted under the
+        // default (empty) trust list, as before.
+        let single = sign(json!("native-client"), None);
+        validate(&single, &cache, &transport, None, false, &default)
             .await
             .unwrap();
+
+        // Additional audiences listed in the trust list are accepted whether
+        // or not the token carries azp: the trust list, not the authorized
+        // party, governs them (Core 3.1.3.7 items 3-5).
+        let multiple = json!(["native-client", additional]);
+        validate(
+            &sign(multiple.clone(), None),
+            &cache,
+            &transport,
+            None,
+            false,
+            &trusted,
+        )
+        .await
+        .unwrap();
+        validate(
+            &sign(multiple.clone(), Some("native-client")),
+            &cache,
+            &transport,
+            None,
+            false,
+            &trusted,
+        )
+        .await
+        .unwrap();
+
+        // The same token is rejected under the default trust list whether or
+        // not azp names the client (the issue's reproduction), and the trust
+        // check reports before the azp check.
+        for token in [
+            sign(multiple.clone(), None),
+            sign(multiple.clone(), Some("native-client")),
+            sign(multiple.clone(), Some("another-client")),
+        ] {
+            assert!(matches!(
+                validate(&token, &cache, &transport, None, false, &default).await,
+                Err(AuthError::InvalidIdToken(
+                    "ID Token contains an untrusted audience"
+                ))
+            ));
+        }
+
+        // A present azp that is not the client ID is still rejected, even when
+        // every audience is trusted.
+        assert!(matches!(
+            validate(
+                &sign(multiple, Some("another-client")),
+                &cache,
+                &transport,
+                None,
+                false,
+                &trusted
+            )
+            .await,
+            Err(AuthError::InvalidIdToken(
+                "authorized party does not match the client"
+            ))
+        ));
     }
 
     #[tokio::test]
@@ -1681,16 +1810,16 @@ pub(crate) mod tests {
                 false,
             );
             assert!(matches!(
-                validate_at(&new_token, &cache, &transport, 1_000_000).await,
+                validate_at(&new_token, &cache, &transport, 1_000_000, &BTreeSet::new()).await,
                 Err(AuthError::Transport | AuthError::HttpStatus(_) | AuthError::InvalidJwks(_))
             ));
             // The failed refresh neither validates the unknown key nor discards
             // an unexpired trusted key. No stale fallback for the new token.
-            validate_at(&old_token, &cache, &transport, 1_000_000)
+            validate_at(&old_token, &cache, &transport, 1_000_000, &BTreeSet::new())
                 .await
                 .unwrap();
             assert_eq!(transport.requests.load(Ordering::SeqCst), 1);
-            validate_at(&new_token, &cache, &transport, 1_000_000)
+            validate_at(&new_token, &cache, &transport, 1_000_000, &BTreeSet::new())
                 .await
                 .unwrap();
             assert_eq!(transport.requests.load(Ordering::SeqCst), 2);
@@ -1716,10 +1845,10 @@ pub(crate) mod tests {
         );
         let token = key.sign(claims_at(1_000_000));
         assert!(matches!(
-            validate_at(&token, &cache, &transport, 1_000_000).await,
+            validate_at(&token, &cache, &transport, 1_000_000, &BTreeSet::new()).await,
             Err(AuthError::Transport)
         ));
-        validate_at(&token, &cache, &transport, 1_000_000)
+        validate_at(&token, &cache, &transport, 1_000_000, &BTreeSet::new())
             .await
             .unwrap();
         assert_eq!(transport.requests.load(Ordering::SeqCst), 2);
@@ -1730,6 +1859,7 @@ pub(crate) mod tests {
         let old = TestKey::es256("old");
         let new = TestKey::es256("new");
         let token = new.sign(claims_at(1_000_000));
+        let default = BTreeSet::new();
         // Also cover a refreshed set that still lacks the requested kid: queued
         // validators must not each issue another refresh for the same snapshot.
         for seeded in [false, true] {
@@ -1746,13 +1876,13 @@ pub(crate) mod tests {
                     ))],
                     true,
                 );
-                let first = validate_at(&token, &cache, &transport, 1_000_000);
+                let first = validate_at(&token, &cache, &transport, 1_000_000, &default);
                 tokio::pin!(first);
                 tokio::select! {
                     _ = transport.started.notified() => {},
                     result = &mut first => panic!("fetch should block: {result:?}"),
                 }
-                let second = validate_at(&token, &cloned_cache, &transport, 1_000_000);
+                let second = validate_at(&token, &cloned_cache, &transport, 1_000_000, &default);
                 tokio::pin!(second);
                 assert_pending(second.as_mut()).await;
                 assert_eq!(transport.requests.load(Ordering::SeqCst), 1);
@@ -1897,7 +2027,7 @@ pub(crate) mod tests {
                 false,
             );
             for _ in 0..2 {
-                validate_at(&token, &cache, &transport, 1_000_000)
+                validate_at(&token, &cache, &transport, 1_000_000, &BTreeSet::new())
                     .await
                     .unwrap();
                 assert!(cache.get().unwrap().is_none());

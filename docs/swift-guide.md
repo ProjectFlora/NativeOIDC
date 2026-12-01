@@ -117,6 +117,14 @@ let configuration = try FfiServiceConfiguration(
 )
 ```
 
+Configure the additional audiences your app trusts in ID Tokens with
+`withTrustedAudiences(audiences:)`, which returns the configuration to
+continue building from. An ID Token whose `aud` contains any value other
+than the client ID and the trusted audiences is rejected on code exchange
+and refresh; the list is empty by default, which rejects every additional
+audience, and the client ID itself is always trusted. See the
+[user guide](user-guide.md#configure-a-native-public-client).
+
 Optional endpoints are added the same way; each must be supported by the
 provider before the operation that uses it:
 

@@ -14,6 +14,10 @@ pub(super) struct WindowsAuthorizationRequest {
     pub(super) token_endpoint: Option<String>,
     #[serde(default)]
     pub(super) jwks_uri: Option<String>,
+    /// Additional ID Token audiences the host trusts; every other audience
+    /// in a validated ID Token is rejected. Older DLLs ignore this key.
+    #[serde(default)]
+    pub(super) trusted_audiences: Vec<String>,
     pub(super) client_id: String,
     pub(super) redirect_uri: String,
     pub(super) scopes: Vec<String>,
@@ -53,6 +57,10 @@ pub(super) struct WindowsRefreshRequest {
     pub(super) state: AuthenticationState,
     #[serde(default)]
     pub(super) additional_parameters: Vec<WindowsParameter>,
+    /// Additional ID Token audiences the host trusts; every other audience
+    /// in a validated ID Token is rejected. Older DLLs ignore this key.
+    #[serde(default)]
+    pub(super) trusted_audiences: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -136,6 +144,9 @@ pub(super) struct EndpointSelection<'a> {
     pub(super) jwks_uri: Option<&'a str>,
     /// Revocation or end-session endpoint; only used by those operations.
     pub(super) named_endpoint: Option<&'a str>,
+    /// Trusted additional ID Token audiences; only used by `Oidc` operations.
+    /// Empty when the request does not supply any.
+    pub(super) trusted_audiences: &'a [String],
 }
 
 pub(super) fn ensure_unique_parameter_names(
@@ -181,6 +192,37 @@ mod tests {
     }
 
     #[test]
+    fn request_json_reads_trusted_audiences_with_an_empty_default() {
+        let with: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"],
+                "trusted_audiences":["https://trusted.example","client"]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            with.trusted_audiences,
+            vec!["https://trusted.example".to_owned(), "client".to_owned()]
+        );
+
+        // Request JSON from an older caller, without the key, keeps working:
+        // nothing is trusted, so every additional audience is rejected.
+        let without: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"]
+            }"#,
+        )
+        .unwrap();
+        assert!(without.trusted_audiences.is_empty());
+    }
+
+    #[test]
     fn refresh_request_json_round_trips_serialized_state() {
         let state = AuthenticationState::new(TokenResponse {
             access_token: "access".to_owned(),
@@ -200,8 +242,13 @@ mod tests {
             "token_endpoint": "https://issuer.example/token",
             "client_id": "client",
             "state": state_value,
+            "trusted_audiences": ["https://trusted.example"],
         }))
         .unwrap();
+        assert_eq!(
+            request.trusted_audiences,
+            vec!["https://trusted.example".to_owned()]
+        );
         assert_eq!(request.state.token_response().access_token, "access");
         assert_eq!(
             request.state.token_response().refresh_token.as_deref(),
