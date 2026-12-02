@@ -11,7 +11,11 @@
 #endif
 
 #if defined(_MSC_VER)
+#ifdef __cplusplus
 #define NATIVE_OIDC_WINDOWS_DEPRECATED(message) __declspec(deprecated(message))
+#else
+#define NATIVE_OIDC_WINDOWS_DEPRECATED(message) __declspec(deprecated)
+#endif
 #elif defined(__clang__) || defined(__GNUC__)
 #define NATIVE_OIDC_WINDOWS_DEPRECATED(message) __attribute__((deprecated(message)))
 #else
@@ -132,19 +136,19 @@ typedef enum NativeOidcWindowsStatus NativeOidcWindowsAuthorizationStatus;
 #define NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR NATIVE_OIDC_WINDOWS_STATUS_ERROR
 #define NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED NATIVE_OIDC_WINDOWS_STATUS_CANCELLED
 
-NATIVE_OIDC_WINDOWS_API int32_t NATIVE_OIDC_WINDOWS_DEPRECATED(
+NATIVE_OIDC_WINDOWS_API NATIVE_OIDC_WINDOWS_DEPRECATED(
     "use native_oidc_windows_result_status instead")
-native_oidc_windows_authorization_result_status(
+int32_t native_oidc_windows_authorization_result_status(
     const NativeOidcWindowsResult *result);
 
-NATIVE_OIDC_WINDOWS_API const char *NATIVE_OIDC_WINDOWS_DEPRECATED(
+NATIVE_OIDC_WINDOWS_API NATIVE_OIDC_WINDOWS_DEPRECATED(
     "use native_oidc_windows_result_value instead")
-native_oidc_windows_authorization_result_value(
+const char *native_oidc_windows_authorization_result_value(
     const NativeOidcWindowsResult *result);
 
-NATIVE_OIDC_WINDOWS_API void NATIVE_OIDC_WINDOWS_DEPRECATED(
+NATIVE_OIDC_WINDOWS_API NATIVE_OIDC_WINDOWS_DEPRECATED(
     "use native_oidc_windows_result_free instead")
-native_oidc_windows_authorization_result_free(
+void native_oidc_windows_authorization_result_free(
     NativeOidcWindowsResult *result);
 
 #ifdef __cplusplus
