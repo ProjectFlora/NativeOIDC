@@ -1,6 +1,6 @@
 import unittest
 
-from select_ios_simulator import select_device
+from select_ios_simulator import generation, select_device
 
 
 def device(name, udid, state="Shutdown", available=True):
@@ -50,6 +50,34 @@ class SimulatorSelectionTests(unittest.TestCase):
                 device("iPhone 18", "unavailable", available=False)],
         }
         self.assertEqual(select_device(devices, "latest")[0], "latest")
+
+
+    def test_newest_generation_preferred_among_unbooted_devices(self):
+        devices = {
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-5": [
+                device("iPhone 15", "fifteen"), device("iPhone 16", "sixteen")],
+        }
+        self.assertEqual(select_device(devices, "18")[0], "sixteen")
+
+    def test_booted_device_still_wins_over_a_newer_generation(self):
+        devices = {
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-5": [
+                device("iPhone 15", "booted-fifteen", "Booted"),
+                device("iPhone 16", "sixteen")],
+        }
+        self.assertEqual(select_device(devices, "18")[0], "booted-fifteen")
+
+    def test_name_without_digit_keeps_lowest_preference(self):
+        devices = {
+            "com.apple.CoreSimulator.SimRuntime.iOS-18-5": [
+                device("iPhone SE (3rd generation)", "se"),
+                device("iPhone 15", "fifteen")],
+        }
+        self.assertEqual(select_device(devices, "18")[0], "fifteen")
+
+    def test_generation_parsing(self):
+        self.assertEqual(generation("iPhone 16 Pro Max"), 16)
+        self.assertEqual(generation("iPhone SE (3rd generation)"), 0)
 
     def test_invalid_major_is_rejected(self):
         for major in ("0", "18.0", "-1", "newest"):
