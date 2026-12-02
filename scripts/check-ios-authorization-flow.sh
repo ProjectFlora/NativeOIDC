@@ -6,6 +6,11 @@ cd "$repo_root"
 # shellcheck source=scripts/apple-phase-timing.sh
 source "$repo_root/scripts/apple-phase-timing.sh"
 
+# Measurement marker (#256): this branch is the baseline variant of the
+# iOS simulator performance campaign. Its only diff is this comment, so
+# its measured CI runs behave exactly like main. The branch is temporary
+# and is not merged.
+
 bundle_id=net.project-flora.nativeoidc.ios-flow-smoke
 app_bundle="$repo_root/target/apple/ios-authorization-flow-smoke.app"
 executable=NativeOIDCIOSFlowSmoke
