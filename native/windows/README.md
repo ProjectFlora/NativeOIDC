@@ -56,16 +56,16 @@ const char *requestJsonUtf8 = R"({
   "scopes": ["openid", "profile"]
 })";
 auto *cancellation = native_oidc_windows_cancellation_new();
-int resultStatus = NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR;
+int resultStatus = NATIVE_OIDC_WINDOWS_STATUS_ERROR;
 std::string resultValue;
 std::thread worker([&] {
     auto *result = native_oidc_windows_authorize(requestJsonUtf8, cancellation);
-    resultStatus = native_oidc_windows_authorization_result_status(result);
-    const auto *value = native_oidc_windows_authorization_result_value(result);
+    resultStatus = native_oidc_windows_result_status(result);
+    const auto *value = native_oidc_windows_result_value(result);
     if (value != nullptr) {
         resultValue = value;
     }
-    native_oidc_windows_authorization_result_free(result);
+    native_oidc_windows_result_free(result);
 });
 // Call cancellation_cancel from another thread to cancel the operation.
 worker.join();
@@ -148,7 +148,7 @@ authentication state from a previous successful result:
 The state must contain a non-empty refresh token. `additional_parameters` is
 an optional array of `{ "name", "value" }` objects added to the token request;
 names must be unique. The returned status and value use
-`native_oidc_windows_authorization_result_*`, and a successful result value is the
+`native_oidc_windows_result_*`, and a successful result value is the
 updated serialized authentication state, which must be persisted so later
 refreshes present the current refresh token. A failed or cancelled refresh
 leaves the previous state valid. The .NET wrapper exposes the same operation as
@@ -186,7 +186,7 @@ callback; the successful result value is a JSON object with the validated
 }
 ```
 
-The returned status and value use `native_oidc_windows_authorization_result_*`.
+The returned status and value use `native_oidc_windows_result_*`.
 End-session does not delete local authentication state: delete local state
 separately after logout. The .NET wrapper exposes the same operation as
 `NativeOidcWindows.EndSessionAsync`.
@@ -213,7 +213,7 @@ host such as a local test provider; a discovered one must use HTTPS:
 
 `token_type_hint` may be `access_token` or `refresh_token`; omit it when the
 provider does not require a hint. The returned status and value use
-`native_oidc_windows_authorization_result_*`, and a successful result has an empty
+`native_oidc_windows_result_*`, and a successful result has an empty
 value. Revocation does not delete local authentication state: delete local
 state even when the network request fails or is cancelled. The .NET wrapper
 exposes the same operation as `NativeOidcWindows.RevokeAsync`.

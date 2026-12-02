@@ -60,17 +60,17 @@ bool refresh_and_revoke(const std::string& base_url) {
         std::fprintf(stderr, "refresh returned no result\n");
         succeeded = false;
     } else {
-        const char* value = native_oidc_windows_authorization_result_value(refresh);
+        const char* value = native_oidc_windows_result_value(refresh);
         const bool refreshed =
-            native_oidc_windows_authorization_result_status(refresh) ==
-                NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS &&
+            native_oidc_windows_result_status(refresh) ==
+                NATIVE_OIDC_WINDOWS_STATUS_SUCCESS &&
             value != nullptr && is_expected_refreshed_state(value);
         if (!refreshed) {
             std::fprintf(stderr, "unexpected refresh result: %s\n",
                          value == nullptr ? "(null)" : value);
             succeeded = false;
         }
-        native_oidc_windows_authorization_result_free(refresh);
+        native_oidc_windows_result_free(refresh);
     }
 
     NativeOidcWindowsRevocationResult* revoke =
@@ -79,17 +79,17 @@ bool refresh_and_revoke(const std::string& base_url) {
         std::fprintf(stderr, "revoke returned no result\n");
         succeeded = false;
     } else {
-        const char* value = native_oidc_windows_authorization_result_value(revoke);
+        const char* value = native_oidc_windows_result_value(revoke);
         const bool revoked =
-            native_oidc_windows_authorization_result_status(revoke) ==
-                NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS &&
+            native_oidc_windows_result_status(revoke) ==
+                NATIVE_OIDC_WINDOWS_STATUS_SUCCESS &&
             value != nullptr && value[0] == '\0';
         if (!revoked) {
             std::fprintf(stderr, "unexpected revoke result: %s\n",
                          value == nullptr ? "(null)" : value);
             succeeded = false;
         }
-        native_oidc_windows_authorization_result_free(revoke);
+        native_oidc_windows_result_free(revoke);
     }
 
     native_oidc_windows_cancellation_free(cancellation);
@@ -111,10 +111,10 @@ bool reads_id_token_claims() {
         std::fprintf(stderr, "ID Token claims returned no result\n");
         return false;
     }
-    const char* value = native_oidc_windows_authorization_result_value(claims);
+    const char* value = native_oidc_windows_result_value(claims);
     bool read = false;
-    if (native_oidc_windows_authorization_result_status(claims) ==
-            NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS &&
+    if (native_oidc_windows_result_status(claims) ==
+            NATIVE_OIDC_WINDOWS_STATUS_SUCCESS &&
         value != nullptr) {
         try {
             JsonObject object{nullptr};
@@ -129,7 +129,7 @@ bool reads_id_token_claims() {
         std::fprintf(stderr, "unexpected ID Token claims result: %s\n",
                      value == nullptr ? "(null)" : value);
     }
-    native_oidc_windows_authorization_result_free(claims);
+    native_oidc_windows_result_free(claims);
     return read;
 }
 
@@ -162,20 +162,20 @@ int main(int argc, char** argv) {
     NativeOidcWindowsRefreshResult* refresh =
         native_oidc_windows_refresh(invalid_request, cancellation);
     if (refresh == nullptr ||
-        native_oidc_windows_authorization_result_status(refresh) !=
-            NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR) {
+        native_oidc_windows_result_status(refresh) !=
+            NATIVE_OIDC_WINDOWS_STATUS_ERROR) {
         return 1;
     }
-    native_oidc_windows_authorization_result_free(refresh);
+    native_oidc_windows_result_free(refresh);
 
     NativeOidcWindowsEndSessionResult* end_session =
         native_oidc_windows_end_session(invalid_request, cancellation);
     if (end_session == nullptr ||
-        native_oidc_windows_authorization_result_status(end_session) !=
-            NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR) {
+        native_oidc_windows_result_status(end_session) !=
+            NATIVE_OIDC_WINDOWS_STATUS_ERROR) {
         return 1;
     }
-    native_oidc_windows_authorization_result_free(end_session);
+    native_oidc_windows_result_free(end_session);
 
     native_oidc_windows_cancellation_free(cancellation);
     return 0;

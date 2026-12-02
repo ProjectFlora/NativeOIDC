@@ -27,21 +27,28 @@ architecture is `x86_64-pc-windows-msvc`.
 | `native_oidc_windows_end_session` | Opens browser; with redirect waits for validated loopback callback and returns response JSON; otherwise returns an empty success value |
 | `native_oidc_windows_revoke` | Revokes the supplied token; returns an empty success value |
 | `native_oidc_windows_id_token_claims` | Takes state JSON, not a request, and makes no network request; returns the validated ID Token claims as a JSON object, or `null` when the state has no ID Token |
-| `native_oidc_windows_authorization_result_status` | Reads status from any operation result |
-| `native_oidc_windows_authorization_result_value` | Borrows a UTF-8 string owned by the result; copy it before freeing the result |
-| `native_oidc_windows_authorization_result_free` | Releases any operation result; do not use its pointers afterward |
+| `native_oidc_windows_result_status` | Reads status from any operation result |
+| `native_oidc_windows_result_value` | Borrows a UTF-8 string owned by the result; copy it before freeing the result |
+| `native_oidc_windows_result_free` | Releases any operation result; do not use its pointers afterward |
 
-`NativeOidcWindowsCancellationHandle` and `NativeOidcWindowsAuthorizationResult`
-are opaque. `NativeOidcWindowsRefreshResult`, `NativeOidcWindowsEndSessionResult`,
+`NativeOidcWindowsCancellationHandle` and `NativeOidcWindowsResult` are
+opaque. `NativeOidcWindowsRefreshResult`, `NativeOidcWindowsEndSessionResult`,
 `NativeOidcWindowsRevocationResult`, and `NativeOidcWindowsIdTokenClaimsResult`
-alias the authorization result type; the same result accessors and free
-function apply to all five functions that return a result.
+alias the result type; the same result accessors and free function apply to
+all five functions that return a result.
 
 | Status constant | Value | Result value |
 | --- | --- | --- |
-| `NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS` | 0 | Operation-specific value above |
-| `NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR` | 1 | Diagnostic error text |
-| `NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED` | 2 | Cancellation message |
+| `NATIVE_OIDC_WINDOWS_STATUS_SUCCESS` | 0 | Operation-specific value above |
+| `NATIVE_OIDC_WINDOWS_STATUS_ERROR` | 1 | Diagnostic error text |
+| `NATIVE_OIDC_WINDOWS_STATUS_CANCELLED` | 2 | Cancellation message |
+
+The result names were authorization-specific before v0.10.0. The v0.10.0
+package keeps the old names (`NativeOidcWindowsAuthorizationResult`,
+`NativeOidcWindowsAuthorizationStatus`, `NATIVE_OIDC_WINDOWS_AUTHORIZATION_*`,
+`native_oidc_windows_authorization_result_*`) as deprecated aliases for one
+release so existing sources and binaries keep working; v1.0.0 removes them.
+Use the names above.
 
 Errors flatten configuration, validation, provider, HTTP, transport and
 platform failures into text. There is no structured error-code/status API
