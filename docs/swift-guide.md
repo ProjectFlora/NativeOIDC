@@ -619,7 +619,7 @@ Direct UniFFI operations throw the `FfiError` cases:
 | Provider rejection | `AuthorizationServer(code, description)` |
 | Registration rejected | `ClientRegistrationServer(code, description)` |
 | Unexpected HTTP status | `HttpStatus(status)` |
-| Transport failure | `Transport`, `TransportFailure` |
+| Transport failure | `TransportFailure` |
 | Cancellation | `Cancelled` |
 | Clock / randomness | `Clock`, `Randomness` |
 | Internal | `Internal` |
