@@ -371,7 +371,6 @@ func guideCategorizeError(_ error: FfiError) -> String {
   case .AuthorizationServer(let code, _): return "provider rejection (\(code))"
   case .ClientRegistrationServer(let code, _): return "registration rejected (\(code))"
   case .HttpStatus(let status): return "unexpected HTTP status (\(status))"
-  case .Transport: return "transport failure"
   case .TransportFailure: return "transport failure"
   case .Cancelled: return "cancelled"
   case .Clock, .Randomness: return "system failure"

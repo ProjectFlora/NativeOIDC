@@ -62,6 +62,29 @@ Outcomes of the public renames:
   not published ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64)),
   and Swift and Kotlin could not get aliases without a second UniFFI variant,
   so the surfaces would differ for a release
+- **P2** ([#292](https://github.com/ProjectFlora/NativeOIDC/issues/292)):
+  removed `FfiError::Transport` (Swift `FfiError.Transport`, Kotlin
+  `FfiException.Transport`), the variant Swift and Kotlin could never
+  receive: the generated callback boundary was its only producer (a host
+  transport error that is not a `FfiError` becomes `FfiError::Transport`
+  there), and the `NativeTransport` wrapper in src/ffi.rs rewrapped every
+  non-cancel error, so an app always saw `TransportFailure`. The boundary
+  now maps such errors to `TransportFailure` with the fixed text
+  `"HTTP transport failed"`, the form the app observed before and the one
+  D7 pins, so nothing an app matched changed; a host transport that threw
+  `FfiError.Transport` must throw `FfiError.TransportFailure(message)`
+  instead. A deliberate `TransportFailure(message)` now round-trips with its
+  own message rather than the display rewrap, so match the variant, not the
+  message. Rejected: keeping the variant and making it observable, which
+  would have changed the variant an app receives for unexpected transport
+  errors, a silent change for apps that match `TransportFailure`, and kept
+  two near-identical variants on the public enum. The removed variant is not
+  kept as a deprecated alias: the crate is not published
+  ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64)), and Swift
+  and Kotlin could not get one without a second UniFFI variant, so the
+  surfaces would differ for a release. The core `AuthError` keeps both
+  variants, and the Windows C ABI and .NET surface, the `Display` text, are
+  unchanged
 - **P4** ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)):
   renamed `with_id_token_validation(issuer, jwks_uri)` (Swift and Kotlin
   `withIdTokenValidation`). It names what the method configures and does not

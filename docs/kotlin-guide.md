@@ -639,7 +639,7 @@ Other cancellation rules:
 | `FfiException.AuthorizationServer` | OAuth error from the provider (`code`, optional `description`) |
 | `FfiException.ClientRegistrationServer` | Registration error from the provider |
 | `FfiException.HttpStatus` | Unexpected HTTP status (`status`) |
-| `FfiException.TransportFailure` / `Transport` | Network or transport failure |
+| `FfiException.TransportFailure` | Network or transport failure |
 | `FfiException.Cancelled` | Cancelled by an `FfiCancellationHandle` or `adapter.cancel()`; coroutine cancellation stays a `CancellationException` |
 | `FfiException.Clock`, `Randomness`, `Internal` | Platform or internal failure |
 | `AndroidAuthorizationAdapterException.CallbackActivityNotRegistered` | The selected URI does not resolve to the callback activity |

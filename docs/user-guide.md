@@ -245,7 +245,7 @@ guide: `registerPublicClient` with `FfiRegistrationOptions`, and `revoke`
 with the chosen token, type hint, transport, and a fresh
 `FfiCancellationHandle`. Failures surface as `FfiException` subclasses
 (`AuthorizationServer`, `ClientRegistrationServer`, `HttpStatus`,
-`Transport`, `TransportFailure`, `Cancelled`, `InvalidInput`,
+`TransportFailure`, `Cancelled`, `InvalidInput`,
 `InvalidResponse`, `Clock`, `Randomness`); the adapter adds its own
 `AndroidAuthorizationAdapterException` types for browser and callback setup
 failures.
@@ -476,7 +476,7 @@ handle. Follow each language guide for lifecycle integration.
 | Caller input | `InvalidInput` | Error status / `InvalidOperationException` |
 | Invalid protocol response or ID Token | Specific validation errors / `InvalidResponse` | Error status / `InvalidOperationException` |
 | Provider rejection | `AuthorizationServer`, `ClientRegistrationServer` with code and optional description | Error message; no structured OAuth fields |
-| HTTP or network | `HttpStatus`, `Transport`, `TransportFailure` | Error message; no structured HTTP fields |
+| HTTP or network | `HttpStatus`, `TransportFailure` | Error message; no structured HTTP fields |
 | Cancellation | `Cancelled` | Cancelled status / `OperationCanceledException` |
 | Platform/browser/listener | Adapter-specific errors | Error status / `InvalidOperationException` |
 

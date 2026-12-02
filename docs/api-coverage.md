@@ -118,16 +118,14 @@ Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discov
 | `.HttpStatus` | D2, R6, G4 | non-OAuth HTTP statuses (404, 503, 500) that must not be parsed as OAuth error bodies |
 | `.AuthorizationServer` | R5 | OAuth error body on a 400 from the revocation endpoint |
 | `.ClientRegistrationServer` | G2 | registration error body on a 400, asserted distinct from `.AuthorizationServer` |
-| `.TransportFailure` | D6, D7, R7, G7 | a transport that throws: D6 converts a `FfiError` thrown by the transport, D7 converts an unexpected Swift error (`URLError`) to the `Transport` display text, and R7 and G7 carry the transport's own message |
+| `.TransportFailure` | D6, D7, R7, G7 | a transport that throws: D6 converts a `FfiError` thrown by the transport, D7 converts an unexpected Swift error (`URLError`) to the fixed text `"HTTP transport failed"`, and R7 and G7 carry the transport's own message |
 | `.Cancelled` | C1, C2, C3, C4, C5 | C1–C4 cancel a request in flight (each waits for transport entry before cancelling; C4 also asserts the token state is unchanged). C5 uses a transport that never answers after the handle fires, so the result can only come from the Rust core racing the handle rather than waiting on the transport |
-| `.Transport` | — | not observable from these fixtures; see below |
 | `.Clock` | — | not triggerable from these fixtures; see below |
 | `.Randomness` | — | not triggerable from these fixtures; see below |
 | `.Internal` | — | not triggerable from these fixtures; see below |
 
 ### Variants these fixtures cannot produce
 
-- **`.Transport`** — the UniFFI callback boundary is lossy by design: a Swift transport error that is not a `FfiError` becomes `FfiError::Transport` in the generated vtable (`CALL_UNEXPECTED_ERROR`), but the `NativeTransport` wrapper in [src/ffi.rs](../src/ffi.rs) rewraps every non-`.Cancelled` transport error into `.TransportFailure` carrying the display text. D7 pins that observable form (`"HTTP transport failed"`), so the bare variant can never be distinguished on the Swift side; the wrapper mapping itself is covered by the Rust unit tests in [src/ffi.rs](../src/ffi.rs).
 - **`.Clock`** — produced only when `SystemTime::now()` predates the Unix epoch, during state construction in [src/authorization/state.rs](../src/authorization/state.rs) and ID Token validation in [src/id_token.rs](../src/id_token.rs). No scripted fixture can make the host clock misbehave, and the C4–C5 refreshes are cancelled before they reach state construction. Rust unit tests cover the mapping.
 - **`.Randomness`** — produced only when the platform secure random generator fails (the `random_token` used for the E1 end-session state and the authorization path in [src/pkce.rs](../src/pkce.rs)). The fixtures cannot make the OS CSPRNG fail, so the variant is unreachable through the generated bindings without fault injection. Rust unit tests cover the mapping.
 - **`.Internal`** — produced only if `FfiAuthenticationState.toJson` fails to serialize the state (serde, in [src/ffi.rs](../src/ffi.rs)). The state shape contains only strings, integers, and options, which serde always serializes, so the S1 round trip cannot fail this way and no fixture can force it.
@@ -164,16 +162,14 @@ Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discov
 | `FfiException.HttpStatus` | D2, R6, G4 | non-OAuth HTTP statuses (404, 503, 500) that must not be parsed as OAuth error bodies |
 | `FfiException.AuthorizationServer` | R5 | OAuth error body on a 400 from the revocation endpoint |
 | `FfiException.ClientRegistrationServer` | G2 | registration error body on a 400, asserted distinct from `FfiException.AuthorizationServer` |
-| `FfiException.TransportFailure` | D6, D7, R7, G7 | a transport that throws: D6 converts a `FfiException` thrown by the transport, D7 converts an unexpected Kotlin error (`IllegalStateException`) to the `Transport` display text, and R7 and G7 carry the transport's own message |
+| `FfiException.TransportFailure` | D6, D7, R7, G7 | a transport that throws: D6 converts a `FfiException` thrown by the transport, D7 converts an unexpected Kotlin error (`IllegalStateException`) to the fixed text `"HTTP transport failed"`, and R7 and G7 carry the transport's own message |
 | `FfiException.Cancelled` | C1, C2, C3, C4, C5 | C1–C4 cancel a request in flight (each waits for transport entry before cancelling; C4 also asserts the token state is unchanged). C5 uses a transport that never answers after the handle fires, so the result can only come from the Rust core racing the handle rather than waiting on the transport |
-| `FfiException.Transport` | — | not observable from these fixtures; see below |
 | `FfiException.Clock` | — | not triggerable from these fixtures; see below |
 | `FfiException.Randomness` | — | not triggerable from these fixtures; see below |
 | `FfiException.Internal` | — | not triggerable from these fixtures; see below |
 
 ### Variants these fixtures cannot produce
 
-- **`FfiException.Transport`** — the UniFFI callback boundary is lossy by design: a Kotlin transport error that is not a `FfiException` becomes `FfiError::Transport` in the generated vtable (`CALL_UNEXPECTED_ERROR`), but the `NativeTransport` wrapper in [src/ffi.rs](../src/ffi.rs) rewraps every non-`Cancelled` transport error into `TransportFailure` carrying the display text. D7 pins that observable form (`"HTTP transport failed"`), so the bare variant can never be distinguished on the Kotlin side; the wrapper mapping itself is covered by the Rust unit tests in [src/ffi.rs](../src/ffi.rs).
 - **`FfiException.Clock`** — produced only when `SystemTime::now()` predates the Unix epoch, during state construction in [src/authorization/state.rs](../src/authorization/state.rs) and ID Token validation in [src/id_token.rs](../src/id_token.rs). No scripted fixture can make the host clock misbehave, and the C4–C5 refreshes are cancelled before they reach state construction. Rust unit tests cover the mapping.
 - **`FfiException.Randomness`** — produced only when the platform secure random generator fails (the `random_token` used for the E1 end-session state and the authorization path in [src/pkce.rs](../src/pkce.rs)). The fixtures cannot make the OS CSPRNG fail, so the variant is unreachable through the generated bindings without fault injection. Rust unit tests cover the mapping.
 - **`FfiException.Internal`** — produced only if `FfiAuthenticationState.toJson` fails to serialize the state (serde, in [src/ffi.rs](../src/ffi.rs)). The state shape contains only strings, integers, and options, which serde always serializes, so the S1 round trip cannot fail this way and no fixture can force it.

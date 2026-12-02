@@ -3221,11 +3221,9 @@ enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
          */status: UInt16
     )
     /**
-     * The HTTP transport failed without additional detail.
-     */
-    case Transport
-    /**
-     * The HTTP transport failed and provided a diagnostic message.
+     * The HTTP transport failed and provided a diagnostic message. A
+     * transport error without detail of its own carries the fixed text
+     * "HTTP transport failed".
      */
     case TransportFailure(String
     )
@@ -3292,14 +3290,13 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
         case 5: return .HttpStatus(
             status: try FfiConverterUInt16.read(from: &buf)
             )
-        case 6: return .Transport
-        case 7: return .TransportFailure(
+        case 6: return .TransportFailure(
             try FfiConverterString.read(from: &buf)
             )
-        case 8: return .Cancelled
-        case 9: return .Clock
-        case 10: return .Randomness
-        case 11: return .Internal(
+        case 7: return .Cancelled
+        case 8: return .Clock
+        case 9: return .Randomness
+        case 10: return .Internal(
             try FfiConverterString.read(from: &buf)
             )
 
@@ -3341,29 +3338,25 @@ public struct FfiConverterTypeFfiError: FfiConverterRustBuffer {
             FfiConverterUInt16.write(status, into: &buf)
             
         
-        case .Transport:
-            writeInt(&buf, Int32(6))
-        
-        
         case let .TransportFailure(v1):
-            writeInt(&buf, Int32(7))
+            writeInt(&buf, Int32(6))
             FfiConverterString.write(v1, into: &buf)
             
         
         case .Cancelled:
-            writeInt(&buf, Int32(8))
+            writeInt(&buf, Int32(7))
         
         
         case .Clock:
-            writeInt(&buf, Int32(9))
+            writeInt(&buf, Int32(8))
         
         
         case .Randomness:
-            writeInt(&buf, Int32(10))
+            writeInt(&buf, Int32(9))
         
         
         case let .Internal(v1):
-            writeInt(&buf, Int32(11))
+            writeInt(&buf, Int32(10))
             FfiConverterString.write(v1, into: &buf)
             
         }
