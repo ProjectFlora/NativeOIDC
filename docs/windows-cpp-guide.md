@@ -372,9 +372,9 @@ cancellation handle and returns a result that the host owns:
   cancelled, so do not reuse one for the next operation. The handle may be
   cancelled from any thread. Free it only after the call that uses it has
   returned. A null handle makes the call return an error result.
-- `native_oidc_windows_authorization_result_value` returns a pointer owned by
+- `native_oidc_windows_result_value` returns a pointer owned by
   the result. Copy the value, then free the result with
-  `native_oidc_windows_authorization_result_free`. The same accessors and free
+  `native_oidc_windows_result_free`. The same accessors and free
   function apply to the refresh, end-session, and revocation results.
 
 These wrappers make the ownership automatic:
@@ -388,11 +388,11 @@ struct CancellationDeleter {
 using CancellationPtr = std::unique_ptr<NativeOidcWindowsCancellationHandle, CancellationDeleter>;
 
 struct ResultDeleter {
-    void operator()(NativeOidcWindowsAuthorizationResult* result) const noexcept {
-        native_oidc_windows_authorization_result_free(result);
+    void operator()(NativeOidcWindowsResult* result) const noexcept {
+        native_oidc_windows_result_free(result);
     }
 };
-using ResultPtr = std::unique_ptr<NativeOidcWindowsAuthorizationResult, ResultDeleter>;
+using ResultPtr = std::unique_ptr<NativeOidcWindowsResult, ResultDeleter>;
 
 enum class OperationStatus { Success, Error, Cancelled };
 
@@ -404,17 +404,17 @@ struct OperationResult {
 };
 
 // Copies the status and value, then frees the result.
-OperationResult take_result(NativeOidcWindowsAuthorizationResult* raw) {
+OperationResult take_result(NativeOidcWindowsResult* raw) {
     const ResultPtr result(raw);
     if (!result) {
         return {OperationStatus::Error, "the operation returned no result"};
     }
-    const char* value = native_oidc_windows_authorization_result_value(result.get());
+    const char* value = native_oidc_windows_result_value(result.get());
     std::string copy = value != nullptr ? value : "";
-    switch (native_oidc_windows_authorization_result_status(result.get())) {
-    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS:
+    switch (native_oidc_windows_result_status(result.get())) {
+    case NATIVE_OIDC_WINDOWS_STATUS_SUCCESS:
         return {OperationStatus::Success, std::move(copy)};
-    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED:
+    case NATIVE_OIDC_WINDOWS_STATUS_CANCELLED:
         return {OperationStatus::Cancelled, std::move(copy)};
     default:
         return {OperationStatus::Error, std::move(copy)};
@@ -432,7 +432,7 @@ it to return before it frees the handle. It also connects an optional
 requested at any time, even before the operation began, cancels it:
 
 ```cpp
-using NativeOperation = NativeOidcWindowsAuthorizationResult* (*)(
+using NativeOperation = NativeOidcWindowsResult* (*)(
     const char* request_json_utf8, const NativeOidcWindowsCancellationHandle* cancellation);
 
 struct CancelOnStop {

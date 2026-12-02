@@ -13,12 +13,22 @@ mod ops;
 
 #[cfg(windows)]
 pub use abi::{
-    native_oidc_windows_authorization_result_free, native_oidc_windows_authorization_result_status,
-    native_oidc_windows_authorization_result_value, native_oidc_windows_authorize,
-    native_oidc_windows_cancellation_cancel, native_oidc_windows_cancellation_free,
-    native_oidc_windows_cancellation_new, native_oidc_windows_end_session,
-    native_oidc_windows_id_token_claims, native_oidc_windows_refresh, native_oidc_windows_revoke,
-    NativeOidcWindowsAuthorizationResult, NativeOidcWindowsCancellationHandle,
+    native_oidc_windows_authorize, native_oidc_windows_cancellation_cancel,
+    native_oidc_windows_cancellation_free, native_oidc_windows_cancellation_new,
+    native_oidc_windows_end_session, native_oidc_windows_id_token_claims,
+    native_oidc_windows_refresh, native_oidc_windows_result_free,
+    native_oidc_windows_result_status, native_oidc_windows_result_value,
+    native_oidc_windows_revoke, NativeOidcWindowsCancellationHandle,
     NativeOidcWindowsEndSessionResult, NativeOidcWindowsIdTokenClaimsResult,
-    NativeOidcWindowsRefreshResult, NativeOidcWindowsRevocationResult,
+    NativeOidcWindowsRefreshResult, NativeOidcWindowsResult, NativeOidcWindowsRevocationResult,
+};
+
+// The v0.9.0 names of the result accessors. Kept exported for one release so
+// binaries built against the v0.9.0 header keep loading, then removed in
+// v1.0.0; see the deprecated declarations in `abi`.
+#[cfg(windows)]
+#[allow(deprecated)]
+pub use abi::{
+    native_oidc_windows_authorization_result_free, native_oidc_windows_authorization_result_status,
+    native_oidc_windows_authorization_result_value,
 };

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(native_oidc_release_consumer LANGUAGES CXX)
+project(native_oidc_release_consumer LANGUAGES C CXX)
 
 if(NOT DEFINED NATIVE_OIDC_PACKAGE)
     message(FATAL_ERROR "NATIVE_OIDC_PACKAGE must point to the extracted Windows release package")
@@ -14,6 +14,17 @@ set_target_properties(native_oidc PROPERTIES
     IMPORTED_IMPLIB "${NATIVE_OIDC_PACKAGE}/native_oidc.dll.lib"
     IMPORTED_LOCATION "${NATIVE_OIDC_PACKAGE}/native_oidc.dll"
     INTERFACE_INCLUDE_DIRECTORIES "${NATIVE_OIDC_PACKAGE}/include")
+
+# A v0.9.0-style C consumer: the deprecated type aliases (bare and tagged
+# spellings) must compile, and the three legacy accessors must link against
+# the packaged import library and run, so a dropped legacy export fails the
+# package check.
+add_executable(native_oidc_compat_consumer compatibility.c)
+target_link_libraries(native_oidc_compat_consumer PRIVATE native_oidc)
+add_custom_command(TARGET native_oidc_compat_consumer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:native_oidc>"
+        "$<TARGET_FILE_DIR:native_oidc_compat_consumer>")
 
 add_executable(native_oidc_release_consumer main.cpp)
 # C++20: C++/WinRT uses standard coroutines; under C++17 it falls back to

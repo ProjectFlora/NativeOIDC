@@ -85,6 +85,24 @@ Outcomes of the public renames:
   surfaces would differ for a release. The core `AuthError` keeps both
   variants, and the Windows C ABI and .NET surface, the `Display` text, are
   unchanged
+- **P3** ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)):
+  renamed the result handle, status values, and accessors to operation-neutral
+  names: `NativeOidcWindowsResult` (was `NativeOidcWindowsAuthorizationResult`),
+  `NativeOidcWindowsStatus` (was `NativeOidcWindowsAuthorizationStatus`),
+  `NATIVE_OIDC_WINDOWS_STATUS_*` (was `NATIVE_OIDC_WINDOWS_AUTHORIZATION_*`),
+  and `native_oidc_windows_result_{status,value,free}` (was
+  `native_oidc_windows_authorization_result_{status,value,free}`). The
+  per-operation types keep their names as aliases of the renamed type, and
+  the operation functions, the cancellation handle, the .NET public API, and
+  the operation JSON are unchanged. The old C names are kept as deprecated
+  aliases for one release and removed in v1.0.0: the header retains the old
+  type names and the old constants as define aliases (tag spellings keep
+  naming the new types), the old function declarations marked deprecated,
+  and the DLL keeps exporting the old function names, so sources and
+  binaries built against the v0.9.0 header keep working.
+  Unlike P1, P2, and P4, the Rust type itself is renamed in place without a
+  deprecated alias: the crate is not published
+  ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64))
 - **P4** ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)):
   renamed `with_id_token_validation(issuer, jwks_uri)` (Swift and Kotlin
   `withIdTokenValidation`). It names what the method configures and does not
