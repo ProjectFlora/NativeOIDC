@@ -107,6 +107,10 @@ try {
     Invoke-ConsumerWithMockProvider -Name "C++ guide examples" -MockProvider $mockProvider `
         -Consumer (Join-Path $cppBuild "Release/native_oidc_guide_examples.exe") `
         -ProviderArguments @("guide")
+    # The v0.9.0-style C consumer uses a null result, so it needs no provider.
+    # It links the three legacy accessors, so a dropped legacy export fails.
+    & (Join-Path $cppBuild "Release/native_oidc_compat_consumer.exe")
+    if ($LASTEXITCODE -ne 0) { throw "C compatibility consumer failed: $LASTEXITCODE" }
 
     $dotnetBuild = Join-Path $workDir "dotnet-build"
     dotnet build (Join-Path $fixture "dotnet/NativeOidcReleaseConsumer.csproj") `

@@ -48,7 +48,8 @@ package keeps the old names (`NativeOidcWindowsAuthorizationResult`,
 `NativeOidcWindowsAuthorizationStatus`, `NATIVE_OIDC_WINDOWS_AUTHORIZATION_*`,
 `native_oidc_windows_authorization_result_*`) as deprecated aliases for one
 release so existing sources and binaries keep working; v1.0.0 removes them.
-Use the names above.
+The old type names are `#define` aliases, so `struct` and `enum` tag
+spellings from v0.9.0 sources still name the new types. Use the names above.
 
 Errors flatten configuration, validation, provider, HTTP, transport and
 platform failures into text. There is no structured error-code/status API

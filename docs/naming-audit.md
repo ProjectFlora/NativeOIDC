@@ -96,9 +96,10 @@ Outcomes of the public renames:
   the operation functions, the cancellation handle, the .NET public API, and
   the operation JSON are unchanged. The old C names are kept as deprecated
   aliases for one release and removed in v1.0.0: the header retains the old
-  type names, the old constants as define aliases, and the old function
-  declarations marked deprecated, and the DLL keeps exporting the old function
-  names, so sources and binaries built against the v0.9.0 header keep working.
+  type names and the old constants as define aliases (tag spellings keep
+  naming the new types), the old function declarations marked deprecated,
+  and the DLL keeps exporting the old function names, so sources and
+  binaries built against the v0.9.0 header keep working.
   Unlike P1, P2, and P4, the Rust type itself is renamed in place without a
   deprecated alias: the crate is not published
   ([#64](https://github.com/ProjectFlora/NativeOIDC/issues/64))

@@ -75,12 +75,14 @@ interoperability testing and support policies are still evolving. Each release r
   `NATIVE_OIDC_WINDOWS_STATUS_*`, and
   `native_oidc_windows_authorization_result_{status,value,free}` is
   `native_oidc_windows_result_{status,value,free}`. The v0.10.0 package keeps
-  the old names as deprecated aliases for one release: the header retains the
-  old type names, constants, and function declarations, and the DLL keeps
-  exporting the old function names, so sources and binaries built against
-  v0.9.0 keep working; v1.0.0 removes them. The per-operation types, the
-  operation functions, the cancellation handle, the .NET public API, and the
-  operation JSON are unchanged. Use the new names in new code
+  the old names as deprecated aliases for one release: the header keeps the
+  old type names as `#define` aliases (so `struct` and `enum` tag spellings
+  from v0.9.0 sources still name the new types), the old constants as
+  `#define` aliases, the old function declarations marked deprecated, and the
+  DLL keeps exporting the old function names, so sources and binaries built
+  against v0.9.0 keep working; v1.0.0 removes them. The per-operation
+  types, the operation functions, the cancellation handle, the .NET public
+  API, and the operation JSON are unchanged. Use the new names in new code
   ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)).
 - Compatibility: the UniFFI error type no longer exposes the `Transport`
   variant: Swift `FfiError` and Kotlin `FfiException` have a single

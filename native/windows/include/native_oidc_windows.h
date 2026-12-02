@@ -128,10 +128,12 @@ native_oidc_windows_result_free(
  * result, so use NativeOidcWindowsResult, NativeOidcWindowsStatus,
  * NATIVE_OIDC_WINDOWS_STATUS_*, and native_oidc_windows_result_* instead.
  * The old names stay for one release so existing sources and binaries keep
- * working.
+ * working. The old type names are define aliases, so v0.9.0 spellings such as
+ * `struct NativeOidcWindowsAuthorizationResult` and
+ * `enum NativeOidcWindowsAuthorizationStatus` still name the new types.
  */
-typedef NativeOidcWindowsResult NativeOidcWindowsAuthorizationResult;
-typedef enum NativeOidcWindowsStatus NativeOidcWindowsAuthorizationStatus;
+#define NativeOidcWindowsAuthorizationResult NativeOidcWindowsResult
+#define NativeOidcWindowsAuthorizationStatus NativeOidcWindowsStatus
 #define NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS NATIVE_OIDC_WINDOWS_STATUS_SUCCESS
 #define NATIVE_OIDC_WINDOWS_AUTHORIZATION_ERROR NATIVE_OIDC_WINDOWS_STATUS_ERROR
 #define NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED NATIVE_OIDC_WINDOWS_STATUS_CANCELLED
