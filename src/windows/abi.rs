@@ -26,24 +26,24 @@ pub struct NativeOidcWindowsCancellationHandle {
 /// Opaque result returned by [`native_oidc_windows_authorize`] and, through
 /// the type aliases below, by every other blocking operation and
 /// [`native_oidc_windows_id_token_claims`].
-pub struct NativeOidcWindowsAuthorizationResult {
+pub struct NativeOidcWindowsResult {
     status: i32,
     value: CString,
 }
 
 /// Opaque result returned by [`native_oidc_windows_refresh`].
-pub type NativeOidcWindowsRefreshResult = NativeOidcWindowsAuthorizationResult;
+pub type NativeOidcWindowsRefreshResult = NativeOidcWindowsResult;
 
 /// Opaque result returned by [`native_oidc_windows_end_session`].
-pub type NativeOidcWindowsEndSessionResult = NativeOidcWindowsAuthorizationResult;
+pub type NativeOidcWindowsEndSessionResult = NativeOidcWindowsResult;
 
 /// Opaque result returned by [`native_oidc_windows_revoke`].
-pub type NativeOidcWindowsRevocationResult = NativeOidcWindowsAuthorizationResult;
+pub type NativeOidcWindowsRevocationResult = NativeOidcWindowsResult;
 
 /// Opaque result returned by [`native_oidc_windows_id_token_claims`].
-pub type NativeOidcWindowsIdTokenClaimsResult = NativeOidcWindowsAuthorizationResult;
+pub type NativeOidcWindowsIdTokenClaimsResult = NativeOidcWindowsResult;
 
-impl NativeOidcWindowsAuthorizationResult {
+impl NativeOidcWindowsResult {
     fn new(status: i32, value: impl Into<String>) -> *mut Self {
         let value = value.into().replace('\0', "\\u0000");
         let value = CString::new(value).expect("NUL characters were escaped");
@@ -124,14 +124,14 @@ fn revoke(
         .block_on(revoke_with_windows_request(request, cancellation))
 }
 
-fn result(status: i32, value: impl Into<String>) -> *mut NativeOidcWindowsAuthorizationResult {
-    NativeOidcWindowsAuthorizationResult::new(status, value)
+fn result(status: i32, value: impl Into<String>) -> *mut NativeOidcWindowsResult {
+    NativeOidcWindowsResult::new(status, value)
 }
 
 fn run_authorize(
     request_json: &str,
     cancellation: CancellationHandle,
-) -> *mut NativeOidcWindowsAuthorizationResult {
+) -> *mut NativeOidcWindowsResult {
     let request = match serde_json::from_str::<WindowsAuthorizationRequest>(request_json) {
         Ok(request) => request,
         Err(error) => return result(STATUS_ERROR, error.to_string()),
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn native_oidc_windows_cancellation_free(
 pub unsafe extern "C" fn native_oidc_windows_authorize(
     request_json_utf8: *const c_char,
     cancellation: *const NativeOidcWindowsCancellationHandle,
-) -> *mut NativeOidcWindowsAuthorizationResult {
+) -> *mut NativeOidcWindowsResult {
     if cancellation.is_null() {
         return result(STATUS_ERROR, "cancellation handle must not be null");
     }
@@ -455,16 +455,14 @@ pub unsafe extern "C" fn native_oidc_windows_revoke(
 ///
 /// # Safety
 ///
-/// `authorization_result` must be null or a live result handle returned by
+/// `result` must be null or a live result handle returned by
 /// any `native_oidc_windows_*` operation or
 /// [`native_oidc_windows_id_token_claims`].
 #[no_mangle]
-pub unsafe extern "C" fn native_oidc_windows_authorization_result_status(
-    authorization_result: *const NativeOidcWindowsAuthorizationResult,
+pub unsafe extern "C" fn native_oidc_windows_result_status(
+    result: *const NativeOidcWindowsResult,
 ) -> i32 {
-    authorization_result
-        .as_ref()
-        .map_or(STATUS_ERROR, |result| result.status)
+    result.as_ref().map_or(STATUS_ERROR, |result| result.status)
 }
 
 /// Returns the UTF-8 JSON state or error message from a result.
@@ -474,14 +472,14 @@ pub unsafe extern "C" fn native_oidc_windows_authorization_result_status(
 ///
 /// # Safety
 ///
-/// `authorization_result` must be null or a live result handle returned by
+/// `result` must be null or a live result handle returned by
 /// any `native_oidc_windows_*` operation or
 /// [`native_oidc_windows_id_token_claims`].
 #[no_mangle]
-pub unsafe extern "C" fn native_oidc_windows_authorization_result_value(
-    authorization_result: *const NativeOidcWindowsAuthorizationResult,
+pub unsafe extern "C" fn native_oidc_windows_result_value(
+    result: *const NativeOidcWindowsResult,
 ) -> *const c_char {
-    authorization_result
+    result
         .as_ref()
         .map_or(ptr::null(), |result| result.value.as_ptr())
 }
@@ -490,16 +488,71 @@ pub unsafe extern "C" fn native_oidc_windows_authorization_result_value(
 ///
 /// # Safety
 ///
-/// `authorization_result` must be null or a live result handle returned by
+/// `result` must be null or a live result handle returned by
 /// any `native_oidc_windows_*` operation or
 /// [`native_oidc_windows_id_token_claims`].
 #[no_mangle]
-pub unsafe extern "C" fn native_oidc_windows_authorization_result_free(
-    authorization_result: *mut NativeOidcWindowsAuthorizationResult,
-) {
-    if !authorization_result.is_null() {
-        drop(Box::from_raw(authorization_result));
+pub unsafe extern "C" fn native_oidc_windows_result_free(result: *mut NativeOidcWindowsResult) {
+    if !result.is_null() {
+        drop(Box::from_raw(result));
     }
+}
+
+/// The previous name of [`native_oidc_windows_result_status`].
+///
+/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// the Windows package is a shipped binary, and a host compiled against the
+/// v0.9.0 header or the earlier .NET wrapper imports the old export name.
+///
+/// # Safety
+///
+/// As [`native_oidc_windows_result_status`].
+#[no_mangle]
+#[deprecated(
+    since = "0.10.0",
+    note = "use native_oidc_windows_result_status instead"
+)]
+pub unsafe extern "C" fn native_oidc_windows_authorization_result_status(
+    result: *const NativeOidcWindowsResult,
+) -> i32 {
+    native_oidc_windows_result_status(result)
+}
+
+/// The previous name of [`native_oidc_windows_result_value`].
+///
+/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// the Windows package is a shipped binary, and a host compiled against the
+/// v0.9.0 header or the earlier .NET wrapper imports the old export name.
+///
+/// # Safety
+///
+/// As [`native_oidc_windows_result_value`].
+#[no_mangle]
+#[deprecated(
+    since = "0.10.0",
+    note = "use native_oidc_windows_result_value instead"
+)]
+pub unsafe extern "C" fn native_oidc_windows_authorization_result_value(
+    result: *const NativeOidcWindowsResult,
+) -> *const c_char {
+    native_oidc_windows_result_value(result)
+}
+
+/// The previous name of [`native_oidc_windows_result_free`].
+///
+/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// the Windows package is a shipped binary, and a host compiled against the
+/// v0.9.0 header or the earlier .NET wrapper imports the old export name.
+///
+/// # Safety
+///
+/// As [`native_oidc_windows_result_free`].
+#[no_mangle]
+#[deprecated(since = "0.10.0", note = "use native_oidc_windows_result_free instead")]
+pub unsafe extern "C" fn native_oidc_windows_authorization_result_free(
+    result: *mut NativeOidcWindowsResult,
+) {
+    native_oidc_windows_result_free(result)
 }
 
 #[cfg(test)]
@@ -520,19 +573,19 @@ mod tests {
         .unwrap();
         let result = unsafe { native_oidc_windows_authorize(request.as_ptr(), cancellation) };
         assert_eq!(
-            unsafe { native_oidc_windows_authorization_result_status(result) },
+            unsafe { native_oidc_windows_result_status(result) },
             STATUS_ERROR
         );
         assert_eq!(
             unsafe {
-                CStr::from_ptr(native_oidc_windows_authorization_result_value(result))
+                CStr::from_ptr(native_oidc_windows_result_value(result))
                     .to_str()
                     .unwrap()
             },
             "issuer URL is invalid"
         );
         unsafe {
-            native_oidc_windows_authorization_result_free(result);
+            native_oidc_windows_result_free(result);
             native_oidc_windows_cancellation_free(cancellation);
         }
     }
@@ -553,19 +606,19 @@ mod tests {
         .unwrap();
         let result = unsafe { native_oidc_windows_refresh(request.as_ptr(), cancellation) };
         assert_eq!(
-            unsafe { native_oidc_windows_authorization_result_status(result) },
+            unsafe { native_oidc_windows_result_status(result) },
             STATUS_ERROR
         );
         assert_eq!(
             unsafe {
-                CStr::from_ptr(native_oidc_windows_authorization_result_value(result))
+                CStr::from_ptr(native_oidc_windows_result_value(result))
                     .to_str()
                     .unwrap()
             },
             "issuer URL is invalid"
         );
         unsafe {
-            native_oidc_windows_authorization_result_free(result);
+            native_oidc_windows_result_free(result);
             native_oidc_windows_cancellation_free(cancellation);
         }
     }
@@ -574,12 +627,12 @@ mod tests {
     fn c_abi_reads_id_token_claims_from_state() {
         let read = |state_json: &CString| unsafe {
             let result = native_oidc_windows_id_token_claims(state_json.as_ptr());
-            let status = native_oidc_windows_authorization_result_status(result);
-            let value = CStr::from_ptr(native_oidc_windows_authorization_result_value(result))
+            let status = native_oidc_windows_result_status(result);
+            let value = CStr::from_ptr(native_oidc_windows_result_value(result))
                 .to_str()
                 .unwrap()
                 .to_owned();
-            native_oidc_windows_authorization_result_free(result);
+            native_oidc_windows_result_free(result);
             (status, value)
         };
 
@@ -594,10 +647,10 @@ mod tests {
 
         let result = unsafe { native_oidc_windows_id_token_claims(ptr::null()) };
         assert_eq!(
-            unsafe { native_oidc_windows_authorization_result_status(result) },
+            unsafe { native_oidc_windows_result_status(result) },
             STATUS_ERROR
         );
-        unsafe { native_oidc_windows_authorization_result_free(result) };
+        unsafe { native_oidc_windows_result_free(result) };
     }
 
     #[test]
@@ -614,19 +667,19 @@ mod tests {
         .unwrap();
         let result = unsafe { native_oidc_windows_end_session(request.as_ptr(), cancellation) };
         assert_eq!(
-            unsafe { native_oidc_windows_authorization_result_status(result) },
+            unsafe { native_oidc_windows_result_status(result) },
             STATUS_ERROR
         );
         assert_eq!(
             unsafe {
-                CStr::from_ptr(native_oidc_windows_authorization_result_value(result))
+                CStr::from_ptr(native_oidc_windows_result_value(result))
                     .to_str()
                     .unwrap()
             },
             "invalid input: end-session endpoint must use HTTPS without user info or fragments"
         );
         unsafe {
-            native_oidc_windows_authorization_result_free(result);
+            native_oidc_windows_result_free(result);
             native_oidc_windows_cancellation_free(cancellation);
         }
     }
