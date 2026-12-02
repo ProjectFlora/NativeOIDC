@@ -81,9 +81,7 @@ impl From<AuthError> for FfiError {
             AuthError::ClientRegistrationServer { code, description } => {
                 Self::ClientRegistrationServer { code, description }
             }
-            AuthError::Transport => {
-                Self::TransportFailure("HTTP transport failed".to_owned())
-            }
+            AuthError::Transport => Self::TransportFailure("HTTP transport failed".to_owned()),
             AuthError::TransportFailure(message) => Self::TransportFailure(message),
             AuthError::HttpStatus(status) => Self::HttpStatus {
                 status: status.as_u16(),
@@ -914,7 +912,9 @@ mod tests {
                     body: response.body.clone(),
                 }),
                 Err(FfiError::Cancelled) => Err(FfiError::Cancelled),
-                Err(_) => Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+                Err(_) => Err(FfiError::TransportFailure(
+                    "HTTP transport failed".to_owned(),
+                )),
             }
         }
     }
@@ -938,7 +938,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         for (token, names) in [
             (
@@ -1020,7 +1022,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         let session =
             begin_authorization(configuration, authorization_options(), transport.clone()).unwrap();
@@ -1059,7 +1063,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         let session =
             begin_authorization(configuration, authorization_options(), transport.clone()).unwrap();
@@ -1255,7 +1261,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         assert!(matches!(
             revoke(
@@ -1425,7 +1433,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         let state = refresh_state();
         let before = state.to_json().await.unwrap();
@@ -1531,7 +1541,9 @@ mod tests {
         .unwrap();
         let transport = Arc::new(RecordingTransport {
             request: Mutex::new(None),
-            response: Err(FfiError::TransportFailure("HTTP transport failed".to_owned())),
+            response: Err(FfiError::TransportFailure(
+                "HTTP transport failed".to_owned(),
+            )),
         });
         let state = refresh_state();
         let before = state.to_json().await.unwrap();
