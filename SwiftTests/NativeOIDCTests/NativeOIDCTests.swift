@@ -464,6 +464,10 @@ final class NativeOIDCTests: XCTestCase {
     }
 
     func testR7() async throws {
+        // A deliberately thrown TransportFailure reaches the app with its
+        // own message: the FFI boundary passes it through as-is, so the
+        // message must be exactly the transport's, not the prefixed
+        // display text.
         let transport = ScriptedTransport()
         transport.responseToReturn = .failure(FfiError.TransportFailure("down"))
 
@@ -475,9 +479,9 @@ final class NativeOIDCTests: XCTestCase {
             XCTFail("Expected error")
         } catch let error as FfiError {
             if case .TransportFailure(let message) = error {
-                XCTAssertTrue(message.contains("down"))
+                XCTAssertEqual(message, "down")
             } else {
-                XCTFail("Expected .TransportFailure containing 'down', got \(error)")
+                XCTFail("Expected .TransportFailure(\"down\"), got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")
@@ -651,7 +655,9 @@ final class NativeOIDCTests: XCTestCase {
 
     func testG7() async throws {
         // A transport failure while the registration request is in flight
-        // is surfaced as TransportFailure carrying the transport's message.
+        // is surfaced as TransportFailure with the transport's own message,
+        // passed through as-is rather than prefixed with "HTTP transport
+        // failed: ".
         let transport = ScriptedTransport()
         transport.responseToReturn = .failure(FfiError.TransportFailure("down"))
 
@@ -665,9 +671,9 @@ final class NativeOIDCTests: XCTestCase {
             XCTFail("Expected error")
         } catch let error as FfiError {
             if case .TransportFailure(let message) = error {
-                XCTAssertTrue(message.contains("down"))
+                XCTAssertEqual(message, "down")
             } else {
-                XCTFail("Expected .TransportFailure containing 'down', got \(error)")
+                XCTFail("Expected .TransportFailure(\"down\"), got \(error)")
             }
         } catch {
             XCTFail("Expected FfiError, got \(error)")

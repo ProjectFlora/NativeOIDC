@@ -511,6 +511,9 @@ class UniFfiOperationCoverageTest {
 
     @Test
     fun testR7() = runBlocking {
+        // A deliberately thrown TransportFailure reaches the app with its own
+        // message: the FFI boundary passes it through as-is, so the message
+        // must be exactly the transport's, not the prefixed display text.
         val transport = ScriptedTransport()
         transport.response = Result.failure(FfiException.TransportFailure("down"))
 
@@ -530,13 +533,14 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             if (error is FfiException.TransportFailure) {
-                assertTrue(
-                    "R7: expected the message to contain 'down', got ${error.v1}",
-                    error.v1.contains("down"),
+                assertEquals(
+                    "R7: expected the transport's own message, got ${error.v1}",
+                    "down",
+                    error.v1,
                 )
             } else {
                 throw AssertionError(
-                    "R7: expected FfiException.TransportFailure containing 'down', got $error"
+                    "R7: expected FfiException.TransportFailure(\"down\"), got $error"
                 )
             }
         } finally {
@@ -797,7 +801,9 @@ class UniFfiOperationCoverageTest {
     @Test
     fun testG7() = runBlocking {
         // A transport failure while the registration request is in flight is
-        // surfaced as TransportFailure carrying the transport's message.
+        // surfaced as TransportFailure with the transport's own message,
+        // passed through as-is rather than prefixed with "HTTP transport
+        // failed: ".
         val transport = ScriptedTransport()
         transport.response = Result.failure(FfiException.TransportFailure("down"))
 
@@ -820,13 +826,14 @@ class UniFfiOperationCoverageTest {
                     )
                 }
             if (error is FfiException.TransportFailure) {
-                assertTrue(
-                    "G7: expected the message to contain 'down', got ${error.v1}",
-                    error.v1.contains("down"),
+                assertEquals(
+                    "G7: expected the transport's own message, got ${error.v1}",
+                    "down",
+                    error.v1,
                 )
             } else {
                 throw AssertionError(
-                    "G7: expected FfiException.TransportFailure containing 'down', got $error"
+                    "G7: expected FfiException.TransportFailure(\"down\"), got $error"
                 )
             }
             assertEquals(1, transport.recordedRequests.size)

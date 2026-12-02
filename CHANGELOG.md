@@ -75,8 +75,10 @@ interoperability testing and support policies are still evolving. Each release r
   text `"HTTP transport failed"` both before and after: the generated
   callback boundary maps it there directly instead of through the removed
   variant, so the form an app observes is unchanged and `TransportFailure`
-  is the variant to match. Replace `Transport` in a `switch`/`when` with
-  `TransportFailure`, and throw `TransportFailure(message)` from a transport
+  is the variant to match. In a `switch`/`when`, remove the `Transport`
+  arm, or consolidate its handling into the existing `TransportFailure`
+  arm; a literal replacement duplicates the `TransportFailure` case when
+  both arms are present. Throw `TransportFailure(message)` from a transport
   implementation instead of the removed variant. A `TransportFailure(message)`
   a host transport throws deliberately now reaches the app with its own
   message instead of the display text prefixed with
