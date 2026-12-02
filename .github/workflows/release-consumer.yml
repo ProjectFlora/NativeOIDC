@@ -6,7 +6,7 @@ on:
       version:
         description: Published release version to validate
         required: true
-        default: 0.9.0
+        default: 0.10.0
         type: string
 
 permissions:
@@ -170,11 +170,11 @@ jobs:
                       authorizationEndpoint: "https://idp.example/authorize",
                       tokenEndpoint: "https://idp.example/token"
                   )
-                  let withValidation = try configuration.withOidcValidationEndpoints(
+                  let withValidation = try configuration.withIdTokenValidation(
                       issuer: "https://idp.example",
                       jwksUri: "https://idp.example/.well-known/jwks.json"
                   )
-                  guard withValidation.issuer() == "https://idp.example/",
+                  guard withValidation.issuer() == "https://idp.example",
                         withValidation.jwksUri() == "https://idp.example/.well-known/jwks.json"
                   else {
                       throw ConsumerError.configurationMismatch
