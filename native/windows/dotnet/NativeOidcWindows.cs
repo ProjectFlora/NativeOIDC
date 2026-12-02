@@ -266,15 +266,15 @@ public static class NativeOidcWindows
             [MarshalAs(UnmanagedType.LPUTF8Str)] string stateJson);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true,
-            EntryPoint = "native_oidc_windows_authorization_result_status")]
+            EntryPoint = "native_oidc_windows_result_status")]
         internal static extern int ResultStatus(ResultHandle result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true,
-            EntryPoint = "native_oidc_windows_authorization_result_value")]
+            EntryPoint = "native_oidc_windows_result_value")]
         internal static extern IntPtr ResultValue(ResultHandle result);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true,
-            EntryPoint = "native_oidc_windows_authorization_result_free")]
+            EntryPoint = "native_oidc_windows_result_free")]
         private static extern void FreeResult(IntPtr result);
 
         internal sealed class CancellationHandle : SafeHandleZeroOrMinusOneIsInvalid
