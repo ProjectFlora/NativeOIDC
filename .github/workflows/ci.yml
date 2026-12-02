@@ -134,11 +134,14 @@ jobs:
           # When GitHub moves `macos-latest` to a 27-series host image, the
           # explicit 26 selection below fails: re-select the runner that
           # supplies the 26 series.
+          # Measurement variant (#256, temporary, not merged): the same images
+          # on the larger arm64 XLarge runners (M2 Pro, 5 cores, 14 GB), to
+          # measure the Apple lanes with more CPU.
           - xcode: '26'
-            runner: macos-latest
+            runner: macos-latest-xlarge
             ios_simulator: '18'
           - xcode: '26'
-            runner: macos-latest
+            runner: macos-latest-xlarge
             ios_simulator: latest
           # The 27-series lane (#284): the GA xcode-27 image (macOS 27)
           # ships the 27.x Xcodes and iOS 27.x runtimes only. Xcode 27's
@@ -149,7 +152,7 @@ jobs:
           # minimum (iOS 18) is validated by the 26-series lane, whose CLI
           # installs 18.6.
           - xcode: '27'
-            runner: xcode-27
+            runner: xcode-27-xlarge
             ios_simulator: latest
     env:
       IOS_SIMULATOR_MAJOR_VERSION: ${{ matrix.ios_simulator }}
