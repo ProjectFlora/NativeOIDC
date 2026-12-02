@@ -67,6 +67,24 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Changed
 
+- Compatibility: the UniFFI error type no longer exposes the `Transport`
+  variant: Swift `FfiError` and Kotlin `FfiException` have a single
+  transport variant, `TransportFailure`. A host transport error that is not
+  a `FfiError`/`FfiException` (for example a Swift `URLError` or a Kotlin
+  `IllegalStateException`) surfaced as `TransportFailure` with the fixed
+  text `"HTTP transport failed"` both before and after: the generated
+  callback boundary maps it there directly instead of through the removed
+  variant, so the form an app observes is unchanged and `TransportFailure`
+  is the variant to match. Replace `Transport` in a `switch`/`when` with
+  `TransportFailure`, and throw `TransportFailure(message)` from a transport
+  implementation instead of the removed variant. A `TransportFailure(message)`
+  a host transport throws deliberately now reaches the app with its own
+  message instead of the display text prefixed with
+  `"HTTP transport failed: "`; match the variant, not the message. The Rust
+  core `AuthError` keeps both `Transport` and `TransportFailure`
+  (`ReqwestTransport` produces the bare variant), and the Windows C ABI and
+  .NET surface the `Display` text, which is unchanged
+  ([#292](https://github.com/ProjectFlora/NativeOIDC/issues/292)).
 - Compatibility: the caller-input error is renamed to `InvalidInput` on every
   surface: Rust `AuthError::InvalidInput` (was `InvalidConfiguration`) and
   Swift and Kotlin `FfiError` / `FfiException.InvalidInput` (was
