@@ -42,11 +42,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: $/github/actions/setup-rust-toolchain
       # The same pinned cargo-deny as the license check in Rust CI, so a new
       # release of the tool cannot change the result. The advisory database
       # itself is fetched fresh on every run.
-      - uses: taiki-e/install-action@v2
+      - uses: $/github/actions/setup-cargo-tools
         with:
-          tool: cargo-deny@0.20.2
+          tools: cargo-deny
       - run: cargo deny check advisories
