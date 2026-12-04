@@ -31,6 +31,12 @@ interoperability testing and support policies are still evolving. Each release r
   without checking that the client trusts them, as OpenID Connect Core 1.0
   §3.1.3.7 item 3 requires. This applies to Rust, UniFFI, and the Windows
   ABI ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
+- Upgrade `curve25519-dalek` from 5.0.0 to 5.1.0, so the release libraries
+  no longer ship a version affected by RUSTSEC-2026-0620, a scalar
+  multiplication bug in the AVX-512 backend. No NativeOIDC build enables
+  that backend, and the advisory's worst case is a valid EdDSA signature
+  being rejected, not a forged one being accepted
+  ([#317](https://github.com/ProjectFlora/NativeOIDC/issues/317)).
 
 ### Added
 
