@@ -61,10 +61,12 @@ in-window cohort.
 All four attempts of the XLarge draft failed at **runner allocation**, not
 in the tests: of the twelve Apple jobs, **none ever got a runner** — every
 job records `runner_id 0` with no steps and no logs (the logs endpoint
-returns nothing for them). Observed per attempt: seven jobs failed within
-3 s–2 m 41 s of starting; five were cancelled while queued, three of them
-only after 16–20 minutes. Attempts 1–3 ended in failure and the final
-attempt was cancelled, so no further runs are spent on the avenue.
+returns nothing for them). Observed per attempt: six jobs failed within
+3 s–2 m 41 s of starting; six were cancelled while queued, three of them
+only after 16–20 minutes (attempts 1–3 each had two failures and one
+cancellation; the final attempt had three). Attempts 1–3 ended in failure
+and the final attempt was cancelled, so no further runs are spent on the
+avenue.
 
 Larger hosted runners require the owning organization to be on the GitHub
 **Team** or **Enterprise Cloud** plan with a valid credit card on file and
@@ -169,10 +171,11 @@ The repository is public, so the standard lanes cost $0.00/min; the
 XLarge would cost $0.102/min from the first minute. Billable time is the
 whole job — checkout, setup, the iOS 18 runtime install, packaging, and
 the post-package checks — not just the packaging step. At the measured
-median full-job times on the standard runners, the three Apple jobs of a
-run total ≈ 40 min (16m34s + 11m13s + 12m36s, median by lane) ≈
-**$4.12 per run** at the same wall-clock time. CI fires once per push, so
-a PR with 2–10 runs costs ≈ $8–41. XLarge would have to be ≥39% faster
+median full-job times on the standard runners (16m34s + 11m13s + 12m36s,
+median by lane), the three Apple jobs of a run bill 17 + 12 + 13 = 42
+minutes (GitHub Actions bills whole minutes, rounded up per job) ≈
+**$4.28 per run** at the same wall-clock time. CI fires once per push, so
+a PR with 2–10 runs costs ≈ $8.57–$42.84. XLarge would have to be ≥39% faster
 (≤ 61% of the standard time) just to cost no more than a *private*
 standard run ($0.062/min) — against $0 here, every minute is net spend.
 Adoption is the owner's cost decision; if it is approved, draft #313 is
