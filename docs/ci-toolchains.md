@@ -47,7 +47,7 @@ change; it does not affect which channel any job installs.
 `setup-rust-toolchain` always installs the cargo cache. An empty `cache-key`
 input is ignored by `rust-cache`, which then uses its automatic key (the
 Rust environment and lockfile hashes, plus the job id) — exactly what a
-plain `Swatinem/rust-cache@v2` step does — so call sites that pass no
+plain `Swatinem/rust-cache` step does — so call sites that pass no
 `cache-key` are unchanged. The Android jobs pass
 `android-ndk-<NDK version>-api-<API level>` (read from the `setup-android`
 action's exports), because `rust-cache` does not hash the NDK version or the
@@ -155,3 +155,41 @@ running repository at the commit being executed, so it works in the
 `spm` and `legacy_spm` jobs of `release-consumer.yml`, which deliberately
 check nothing out (the consumer must be a foreign package, like a real
 SPM consumer).
+
+## Action pinning
+
+Every action that `ci.yml`, `release.yml`, `release-consumer.yml`, and the
+shared composite actions run is pinned to a full commit SHA, with the
+release it corresponds to in a trailing comment:
+
+```yaml
+uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+A tag such as `@v7` can be moved upstream, so a tag pin runs whatever code
+the tag points to on the day of the run. A commit SHA is the only reference
+GitHub treats as immutable. The release jobs make this matter most:
+`publish_maven` and `dry_run_maven` hold the GPG signing key, the Maven
+Central credentials, and a `contents: write` token, and an action run in an
+earlier step of the same job can change the runner (install Gradle init
+scripts, replace a tool binary, register a post-job hook) before the step
+that receives the secrets. GitHub-owned `actions/*` follow the same rule, so
+there is one rule to check rather than a list of exceptions (#320).
+
+`dtolnay/rust-toolchain` is also pinned to a commit but carries no version
+comment, since its versioned refs are toolchain names (see "Rust toolchain"
+above).
+
+The self-repo actions (`$/.github/actions/<name>`) are not pinned: they
+resolve at the commit being executed.
+
+**Updating:** Dependabot (`.github/dependabot.yml`) checks the workflows and
+the composite actions weekly and opens one grouped pull request that moves
+each SHA and its comment together; it ignores `dtolnay/rust-toolchain`. To
+update a pin by hand, resolve the release tag to its commit, for example
+`gh api repos/actions/checkout/commits/v7.0.1 --jq .sha`, and change the SHA
+and the comment together at every call site
+(`grep -rn "actions/checkout@" .github`).
+
+`.github/workflows/dependency-audit.yml` still uses tag pins until its setup
+steps move to the shared actions (#249).

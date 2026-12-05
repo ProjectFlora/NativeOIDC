@@ -37,6 +37,12 @@ interoperability testing and support policies are still evolving. Each release r
   that backend, and the advisory's worst case is a valid EdDSA signature
   being rejected, not a forged one being accepted
   ([#317](https://github.com/ProjectFlora/NativeOIDC/issues/317)).
+- The CI and release workflows run every GitHub Action pinned to a full
+  commit SHA instead of a major-version tag, and Dependabot proposes the
+  updates. Before, a moved or compromised upstream tag could run new code in
+  the release jobs that hold the signing key and the Maven Central
+  credentials, or change the published binaries
+  ([#320](https://github.com/ProjectFlora/NativeOIDC/issues/320)).
 
 ### Added
 
