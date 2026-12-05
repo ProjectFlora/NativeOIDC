@@ -1,0 +1,21 @@
+# Dependabot proposes updates for the GitHub Actions that the workflows and
+# the shared composite actions use. Every action is pinned to a full commit
+# SHA with its release in a trailing comment (docs/ci-toolchains.md, "Action
+# pinning"); Dependabot updates both together.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    ignore:
+      # Pinned to one commit on purpose: its versioned refs are toolchain
+      # names, and the `toolchain` input chooses the channel
+      # (docs/ci-toolchains.md, "Rust toolchain").
+      - dependency-name: dtolnay/rust-toolchain
