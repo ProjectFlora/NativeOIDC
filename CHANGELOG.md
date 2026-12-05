@@ -31,7 +31,7 @@ interoperability testing and support policies are still evolving. Each release r
   with `invalid authorization response:`. This applies to Rust, UniFFI,
   and the Windows ABI. A validated `iss` is consumed and no longer appears
   in Rust `AuthorizationResponse::additional_parameters` or UniFFI
-  `FfiAuthorizationResponse.additionalParameters()`; code that read it
+  `FfiAuthorizationResponse.additionalParameters`; code that read it
   there should use the configured issuer, which the check guarantees it
   equals. Configurations without an issuer are unchanged: `iss` is not
   checked and stays in `additional_parameters`
