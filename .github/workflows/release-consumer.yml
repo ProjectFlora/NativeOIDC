@@ -17,7 +17,7 @@ jobs:
     name: Validate published Apple consumer
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-xcode
       - name: Record toolchain versions
         run: |
@@ -317,7 +317,7 @@ jobs:
     name: Validate published Android consumer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Java, the SDK platform and build-tools, and Gradle from the shared
       # setup-android action (no NDK: this job validates the published AAR,
       # it does not build Rust for Android).
@@ -341,7 +341,7 @@ jobs:
       - name: Run Android release consumer on an emulator
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
@@ -354,7 +354,7 @@ jobs:
     name: Validate published Android consumer (Maven Central)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fail fast if the version was never published to Maven Central
         # Releases made before publish_maven existed (#132, 2026-11-16) --
         # v0.5.0 and earlier -- were GitHub Releases only: their artifact can
@@ -379,7 +379,7 @@ jobs:
       - name: Run Android release consumer (Maven Central) on an emulator
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
@@ -397,7 +397,7 @@ jobs:
       # released with. Newer fixtures may exercise behavior an older release
       # does not have, such as the loopback HTTP revocation endpoint the
       # success-path fixtures use (Issue #165).
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ inputs.version }}
       - name: Download and verify Windows release archive
@@ -431,7 +431,7 @@ jobs:
       # Package.swift on top of the commit the release was built from
       # (release.yml publish). The documentation set records that build
       # commit, so the checks run against the tag's first parent.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ inputs.version }}
           fetch-depth: 0

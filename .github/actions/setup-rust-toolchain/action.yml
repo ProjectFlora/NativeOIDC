@@ -26,7 +26,7 @@ inputs:
     description: |-
       Additional rust-cache key, appended to the action's automatic key.
       Empty (the default) keeps the automatic key alone, exactly as a plain
-      `Swatinem/rust-cache@v2` step. The Android jobs pass the NDK version
+      `Swatinem/rust-cache` step. The Android jobs pass the NDK version
       and API level, which rust-cache does not hash on its own, so changing
       either starts a fresh cache.
     default: ''
@@ -47,6 +47,6 @@ runs:
     # key (rust environment and lockfile hashes, plus the job id); an
     # Android call passes its NDK-derived key instead.
     - name: Cache the cargo registry and build artifacts
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-key }}

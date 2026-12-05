@@ -47,7 +47,7 @@ jobs:
       version: ${{ steps.version.outputs.value }}
       previous_tag: ${{ steps.previous_release.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: $/.github/actions/setup-rust-toolchain
@@ -140,7 +140,7 @@ jobs:
       KEYSERVER_ATTEMPTS: "3"
       KEYSERVER_RETRY_DELAY: "30"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check signing key resolves at keys.openpgp.org
         run: scripts/check-gpg-keyserver.sh
 
@@ -151,7 +151,7 @@ jobs:
     env:
       IOS_SIMULATOR_MAJOR_VERSION: '18'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The archive's bytes are shaped by the toolchain (the rustc version is
       # part of rustc's -C metadata hash; the Xcode version shapes the
       # xcframework), and the manifest's checksum is computed from them. Pin
@@ -185,7 +185,7 @@ jobs:
       - name: Remove cached XCFramework package output
         run: rm -rf target/apple/release-package
       - run: scripts/package-apple-xcframework.sh "${{ needs.validate_version.outputs.version }}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-apple
           path: target/apple/release-package/NativeOIDC-Apple-${{ needs.validate_version.outputs.version }}.zip
@@ -196,7 +196,7 @@ jobs:
     needs: [validate_version, keyserver]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Java, the SDK platform and build-tools, the NDK, and Gradle come from
       # the shared setup-android action. The NDK version is written once, as
       # the action's input; the action exports ANDROID_NDK_HOME,
@@ -226,7 +226,7 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
       # On the minSdk, the setup-android action's exported ANDROID_API_LEVEL.
       - name: Run Android callback tests on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
@@ -248,7 +248,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
         run: scripts/check-android-maven-bundle.sh "$RELEASE_VERSION"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
           path: dist/native-oidc-android-${{ needs.validate_version.outputs.version }}.aar
@@ -263,7 +263,7 @@ jobs:
     needs: [validate_version, keyserver]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Pinned like the package jobs, so a rebuild of the same commit
       # uses the same rustdoc.
       - uses: $/.github/actions/setup-rust-toolchain
@@ -279,7 +279,7 @@ jobs:
           python3 scripts/build-release-docs.py "$RELEASE_VERSION" "$GITHUB_SHA" --rustc-version "$(rustc -V)"
           python3 scripts/check-release-docs.py "dist/NativeOIDC-Docs-$RELEASE_VERSION.zip" \
             --version "$RELEASE_VERSION" --commit-sha "$GITHUB_SHA" --repo-root .
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-docs
           path: dist/NativeOIDC-Docs-${{ needs.validate_version.outputs.version }}.zip
@@ -290,7 +290,7 @@ jobs:
     needs: [validate_version, keyserver]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The same Rust as the Apple job, so every package links the same
       # standard library and ships the same notices for it.
       - uses: $/.github/actions/setup-rust-toolchain
@@ -309,7 +309,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
         run: scripts/package-windows.ps1 -Package "dist/native-oidc-windows-$env:RELEASE_VERSION"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows
           path: dist/native-oidc-windows-${{ needs.validate_version.outputs.version }}.zip
@@ -320,7 +320,7 @@ jobs:
     needs: [validate_version, apple]
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-xcode
       - name: Record toolchain versions
         run: |
@@ -330,7 +330,7 @@ jobs:
             echo
             swift --version
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-apple
           path: dist
@@ -341,21 +341,21 @@ jobs:
     needs: [validate_version, android]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Java, the SDK platform and build-tools, and Gradle from the shared
       # setup-android action (no NDK: this job validates the published AAR,
       # it does not build Rust for Android).
       - uses: $/.github/actions/setup-android
       - name: Enable Android emulator hardware acceleration
         run: sudo chmod a+rw /dev/kvm
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-android
           path: dist
       # On the minSdk: the level the setup-android action exports, so a
       # documented minSdk bump also updates this consumer test.
       - name: Run Android release consumer on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
@@ -369,8 +369,8 @@ jobs:
     needs: [validate_version, windows]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows
           path: dist
@@ -384,7 +384,7 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-xcode
       - name: Record toolchain versions
         run: |
@@ -394,7 +394,7 @@ jobs:
             echo
             swift --version
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-apple
           path: dist
@@ -414,7 +414,7 @@ jobs:
       # url/checksum is swapped for the local path; the repository tree is
       # left untouched.
       - run: scripts/check-spm-package.sh "dist/NativeOIDC-Apple-$RELEASE_VERSION.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-package-swift
           path: Package.swift
@@ -428,26 +428,26 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-apple
           path: dist
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-android
           path: dist
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-docs
           path: dist
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows
           path: dist
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-package-swift
           path: release-manifest
@@ -509,7 +509,7 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The release commit differs from the dispatched commit only in
           # Package.swift; generate the POM and the sources and javadoc jars
@@ -576,8 +576,8 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.validate_version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-android
           path: ${{ runner.temp }}/candidate-aar
