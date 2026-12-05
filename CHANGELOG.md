@@ -15,6 +15,27 @@ interoperability testing and support policies are still evolving. Each release r
   `auth_time`, are still accepted. This applies to Rust, UniFFI, and the
   Windows ABI
   ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)).
+- Authorization callbacks are checked against the RFC 9207 `iss`
+  parameter. With a configured issuer, a callback whose `iss` is not
+  exactly the issuer is rejected as an invalid authorization response,
+  error callbacks included: an `error` callback with a foreign `iss` now
+  fails as an invalid response instead of reporting the provider error as
+  `AuthorizationServer`. A callback without `iss` is rejected when the
+  discovery document reports
+  `authorization_response_iss_parameter_supported: true`. Before, both
+  were accepted, so a response from another authorization server could be
+  processed as if it came from the configured one (a mix-up attack). The
+  error is Rust `AuthError::InvalidAuthorizationResponse`, Swift
+  `FfiError.InvalidResponse` and Kotlin `FfiException.InvalidResponse`,
+  and on the Windows C ABI and .NET an error result whose message starts
+  with `invalid authorization response:`. This applies to Rust, UniFFI,
+  and the Windows ABI. A validated `iss` is consumed and no longer appears
+  in Rust `AuthorizationResponse::additional_parameters` or UniFFI
+  `FfiAuthorizationResponse.additionalParameters`; code that read it
+  there should use the configured issuer, which the check guarantees it
+  equals. Configurations without an issuer are unchanged: `iss` is not
+  checked and stays in `additional_parameters`
+  ([#264](https://github.com/ProjectFlora/NativeOIDC/issues/264)).
 - Authorization callback and client registration errors are validated
   against the same printable-ASCII character set as token and revocation
   errors. A callback whose `error`, `error_description`, or `error_uri`
