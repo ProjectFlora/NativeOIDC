@@ -37,7 +37,7 @@ jobs:
     steps:
       # Full history: a push is compared with the commit it replaced, which
       # may be several commits back.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: select
@@ -49,7 +49,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.msrv != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The MSRV channel; the setup-rust-toolchain action (toolchain input) is
       # the one place it is named.
       - uses: $/.github/actions/setup-rust-toolchain
@@ -63,7 +63,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.test != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-rust-toolchain
       - name: Test Python scripts
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -79,7 +79,7 @@ jobs:
           python3 scripts/build-release-docs.py 0.0.0-ci "$COMMIT_SHA" --rustc-version "$(rustc -V)"
           python3 scripts/check-release-docs.py dist/NativeOIDC-Docs-0.0.0-ci.zip \
             --version 0.0.0-ci --commit-sha "$COMMIT_SHA" --repo-root .
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-docs-ci
           path: dist/NativeOIDC-Docs-0.0.0-ci.zip
@@ -101,7 +101,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.licenses != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-rust-toolchain
       # cargo-deny and cargo-about at the versions the setup-cargo-tools map
       # pins, so a new release of either cannot change the result (deny.toml,
@@ -111,7 +111,7 @@ jobs:
           tools: cargo-deny,cargo-about
       - run: cargo deny check licenses
       - run: scripts/generate-third-party-licenses.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: third-party-licenses
           path: target/licenses/
@@ -154,7 +154,7 @@ jobs:
     env:
       IOS_SIMULATOR_MAJOR_VERSION: ${{ matrix.ios_simulator }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Every lane explicitly selects its stable Xcode major (a bare major:
       # the newest installed stable of that series, #284). The selection
       # fails when the major is absent from the runner image instead of
@@ -225,7 +225,7 @@ jobs:
         run: scripts/check-apple-release-consumer.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       - name: Validate Swift package (host build, tests, iOS simulator)
         run: scripts/check-spm-package.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-xcframework-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
           path: target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
@@ -242,7 +242,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Require all matrix configurations to pass, or an intended skip
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -255,7 +255,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.spm_manifest != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/check-spm-manifest.sh
 
   windows_core:
@@ -264,7 +264,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows != 'false') }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-rust-toolchain
       - run: cargo build --locked --lib --target x86_64-pc-windows-msvc
       - run: cargo test --locked --lib --target x86_64-pc-windows-msvc
@@ -310,7 +310,7 @@ jobs:
           Assert-AuthenticodeRejection -What "unsigned DLL $unsigned" { scripts/check-authenticode-signature.ps1 -Path $unsigned }
           Assert-AuthenticodeRejection -What "packaged DLL" { scripts/check-windows-release-consumer.ps1 -Package target/windows-package.zip -RequireAuthenticodeSignature }
           scripts/check-authenticode-signature.ps1 -Path (Join-Path $PSHOME "pwsh.exe") -ExpectedSigner "Microsoft Corporation"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-package
           path: target/windows-package.zip
@@ -323,8 +323,8 @@ jobs:
     if: ${{ !cancelled() && needs.windows_core.result == 'success' }}
     runs-on: windows-11-arm
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-package
           path: dist
@@ -348,7 +348,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.android != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Java, the SDK platform and build-tools, the NDK, and Gradle come from
       # the shared setup-android action. The NDK version is written once, as
       # the action's input; the action exports ANDROID_NDK_HOME,
@@ -383,7 +383,7 @@ jobs:
       # levels are the setup-android action's exports (ANDROID_API_LEVEL,
       # ANDROID_COMPILE_SDK).
       - name: Run Android callback and release consumer tests on an emulator (API 28)
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_API_LEVEL }}
           arch: x86_64
@@ -397,7 +397,7 @@ jobs:
       # result. It still needs the release AAR and KVM from the steps above.
       - name: Run Android callback and release consumer tests on an emulator (API 35)
         if: ${{ !cancelled() && steps.android_release_aar.outcome == 'success' && steps.android_emulator_kvm.outcome == 'success' }}
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ env.ANDROID_COMPILE_SDK }}
           arch: x86_64
@@ -452,7 +452,7 @@ jobs:
             unzip -Z1 "${{ runner.temp }}/central-bundle.zip"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-aar
           path: native/android/build/outputs/aar/native-oidc-android-release.aar
@@ -465,7 +465,7 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.lint != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-rust-toolchain
         with:
           components: clippy, rustfmt
@@ -481,7 +481,7 @@ jobs:
       function_coverage: ${{ steps.coverage_summary.outputs.function_coverage }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-rust-toolchain
         with:
           components: llvm-tools-preview
@@ -526,7 +526,7 @@ jobs:
           test -n "$function_coverage"
           echo "line_coverage=$line_coverage" >> "$GITHUB_OUTPUT"
           echo "function_coverage=$function_coverage" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lcov-coverage
           path: lcov.info
@@ -542,7 +542,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Require every selected job to pass
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -557,7 +557,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: actions/github-script@v9
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SELECTION_REPORT: ${{ needs.changes.outputs.report }}
         with:
