@@ -13,8 +13,8 @@
 //   --help                        Show this help
 //
 // It is a developer tool, not a reference for a production app: it does not
-// persist tokens or authentication state, and it prints the token response to
-// the console. See the Windows C++ user guide
+// persist tokens or authentication state, and it never prints the token
+// values themselves. See the Windows C++ user guide
 // (../../../docs/windows-cpp-guide.md) for state persistence, refresh, and
 // end-session.
 
@@ -251,15 +251,36 @@ BOOL WINAPI console_handler(DWORD event) {
     }
 }
 
-std::optional<std::string> optional_string(const JsonObject& object, std::wstring_view name) {
+// The field's text for any JSON type, or nothing when absent. Windows.Data.Json
+// stores numbers as double, so an integer is printed without a trailing ".0".
+std::optional<std::string> optional_field_text(const JsonObject& object,
+                                               std::wstring_view name) {
     if (!object.HasKey(name)) {
         return std::nullopt;
     }
     const auto value = object.GetNamedValue(name);
-    if (value.ValueType() != JsonValueType::String) {
-        return std::nullopt;  // null when absent
+    switch (value.ValueType()) {
+    case JsonValueType::String:
+        return winrt::to_string(value.GetString());
+    case JsonValueType::Number: {
+        const double number = value.GetNumber();
+        const long long integer = static_cast<long long>(number);
+        if (static_cast<double>(integer) == number) {
+            return std::to_string(integer);
+        }
+        return std::to_string(number);
     }
-    return winrt::to_string(value.GetString());
+    case JsonValueType::Boolean:
+        return value.GetBoolean() ? std::string("true") : std::string("false");
+    case JsonValueType::Null:
+        return std::nullopt;  // null when absent
+    case JsonValueType::Object:
+        return std::string("<object>");
+    case JsonValueType::Array:
+        return std::string("<array>");
+    default:
+        return std::nullopt;
+    }
 }
 
 // Prints the authentication-state JSON's shape: the token response's field
@@ -274,12 +295,13 @@ void print_state(std::string_view state_json) {
     if (state.HasKey(L"token_response")) {
         const JsonObject token = state.GetNamedObject(L"token_response");
         for (const wchar_t* name : {L"token_type", L"expires_in", L"scope"}) {
-            const std::optional<std::string> value = optional_string(token, name);
+            const std::optional<std::string> value = optional_field_text(token, name);
             std::printf("  %ls: %s\n", name, value.has_value() ? value->c_str() : "(none)");
         }
         for (const wchar_t* name : {L"access_token", L"refresh_token", L"id_token"}) {
-            const std::optional<std::string> value = optional_string(token, name);
-            std::printf("  %ls: %s\n", name, value.has_value() ? "(present, not shown)" : "(none)");
+            const bool present = token.HasKey(name) &&
+                                 token.GetNamedValue(name).ValueType() != JsonValueType::Null;
+            std::printf("  %ls: %s\n", name, present ? "(present, not shown)" : "(none)");
         }
     }
     if (state.HasKey(L"expires_at") &&
@@ -327,7 +349,7 @@ int main(int argc, char** argv) {
             } else {
                 // The timeout elapsed: cancel and still wait for the call to
                 // return, so the handle is never freed while the DLL uses it.
-                native_oidc_windows_cancellation_cancel(cancellation);
+                native_oidc_windows_cancellation_cancel(cancellation.get());
                 result = future.get();
             }
         } else {
