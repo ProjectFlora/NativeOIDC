@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -85,15 +86,22 @@ class MockOidcProvider : Closeable {
                     if (stopped.get()) return
                     continue
                 }
-            connectionExecutor.execute {
-                try {
-                    socket.use { handle(it) }
-                } catch (_: SocketTimeoutException) {
-                    // Browsers open speculative connections before sending a
-                    // request; nothing to serve on those.
-                } catch (_: Exception) {
-                    // A dropped connection is not interesting to the sample.
+            try {
+                connectionExecutor.execute {
+                    try {
+                        socket.use { handle(it) }
+                    } catch (_: SocketTimeoutException) {
+                        // Browsers open speculative connections before sending a
+                        // request; nothing to serve on those.
+                    } catch (_: Exception) {
+                        // A dropped connection is not interesting to the sample.
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                // close() shut the executor down between accept() and this
+                // submission: close the accepted socket and end the loop.
+                socket.close()
+                return
             }
         }
     }
