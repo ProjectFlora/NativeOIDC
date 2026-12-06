@@ -21,10 +21,7 @@ class SampleSettings(context: Context) {
     ) {
         /** The redirect's scheme, for example `net.projectflora.nativeoidc.sample`. */
         val redirectScheme: String
-            get() = redirectUri.substringBefore(':', missingDelimiterValue = "").substringBefore(
-                "/",
-                missingDelimiterValue = "",
-            )
+            get() = redirectUri.substringBefore(':').substringBefore('/')
     }
 
     fun load(): Values =

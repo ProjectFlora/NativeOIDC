@@ -202,14 +202,15 @@ class MockOidcProvider : Closeable {
             return
         }
 
-        val response =
-            "{" +
-                "\"access_token\":\"mock-access-token\"," +
-                "\"token_type\":\"Bearer\"," +
-                "\"expires_in\":3600," +
-                "\"refresh_token\":\"mock-refresh-token\"," +
-                (authorization.scope?.let { "\"scope\":\"${jsonEscape(it)}\"," } ?: "") +
-                "}"
+        val members =
+            mutableListOf(
+                "\"access_token\":\"mock-access-token\"",
+                "\"token_type\":\"Bearer\"",
+                "\"expires_in\":3600",
+                "\"refresh_token\":\"mock-refresh-token\"",
+            )
+        authorization.scope?.let { members += "\"scope\":\"${jsonEscape(it)}\"" }
+        val response = "{" + members.joinToString(",") + "}"
         respond(
             output,
             200,
