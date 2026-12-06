@@ -11,11 +11,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.security.KeyPair
-import java.security.KeyPairGenerator
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,27 +20,35 @@ import java.util.concurrent.atomic.AtomicBoolean
  * A minimal OIDC provider that runs inside this sample app.
  *
  * It binds 127.0.0.1 on an OS-chosen port, so only this app and a browser on
- * the same device can reach it; it never serves real credentials. It mimics
- * one authorization code + PKCE flow with `openid profile` end to end:
- * discovery, an auto-redirecting authorization page, a JWKS endpoint, and a
- * token endpoint that returns a signed ID Token.
+ * the same device can reach it; it never serves real credentials. It serves
+ * two endpoints:
  *
- * It is adapted from the in-process `MockAuthorizationServer` that the
- * library's own emulator tests use. Unlike a real provider, authorization
- * codes are reusable, so the sign-in button works on every tap.
+ * - `GET /authorize` validates the authorization code + PKCE request and
+ *   redirects the browser straight to the requested redirect URI with a code
+ *   and the request's state, so the Custom Tab flow runs without any typing
+ *   in the browser.
+ * - `POST /token` validates the code, client ID, redirect URI, and PKCE
+ *   verifier, and returns an access token, refresh token, and the requested
+ *   scope.
+ *
+ * The SDK accepts HTTP endpoints only on loopback hosts, so a host-machine
+ * provider is unreachable from an emulator; running the provider in the app
+ * is what makes the sample turnkey. It is adapted from the in-process
+ * `MockAuthorizationServer` that the library's own emulator tests use.
+ *
+ * The flow uses the `profile` scope: it returns no ID Token, and the sample
+ * therefore builds the provider configuration from explicit endpoints rather
+ * than discovery (discovery requires an HTTPS issuer). Unlike a real
+ * provider, authorization codes are reusable, so the sign-in button works on
+ * every tap.
  */
 class MockOidcProvider : Closeable {
     private val serverSocket =
         ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
 
-    private val keyPair: KeyPair =
-        KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
-            .generateKeyPair()
-
     private val stopped = AtomicBoolean(false)
     private val lock = Any()
     private var pending: PendingAuthorization? = null
-    private var flowCounter = 0
 
     private val connectionExecutor =
         Executors.newCachedThreadPool { runnable ->
@@ -61,7 +65,6 @@ class MockOidcProvider : Closeable {
         val clientId: String,
         val redirectUri: String,
         val state: String,
-        val nonce: String?,
         val challenge: String,
         val scope: String?,
     )
@@ -119,56 +122,10 @@ class MockOidcProvider : Closeable {
 
         when (uri.path) {
             "/health" -> respond(output, 200, "text/plain", "ok".toByteArray())
-            "/.well-known/openid-configuration" -> respond(
-                output,
-                200,
-                "application/json",
-                discoveryDocument().toByteArray(StandardCharsets.UTF_8),
-            )
-            "/jwks" -> respond(
-                output,
-                200,
-                "application/json",
-                jwksDocument().toByteArray(StandardCharsets.UTF_8),
-            )
             "/authorize" -> handleAuthorize(output, parseForm(uri.encodedQuery.orEmpty()))
-            "/token" -> handleToken(
-                output,
-                parseForm(String(body, StandardCharsets.UTF_8)),
-            )
+            "/token" -> handleToken(output, parseForm(String(body, StandardCharsets.UTF_8)))
             else -> respond(output, 404, "text/plain", byteArrayOf())
         }
-    }
-
-    private fun discoveryDocument(): String =
-        """
-        {
-          "issuer": "$baseUrl",
-          "authorization_endpoint": "$baseUrl/authorize",
-          "token_endpoint": "$baseUrl/token",
-          "jwks_uri": "$baseUrl/jwks",
-          "response_types": ["code"],
-          "grant_types": ["authorization_code"],
-          "subject_types": ["public"],
-          "id_token_signing_alg_values_supported": ["RS256"],
-          "code_challenge_methods": ["S256"]
-        }
-        """.trimIndent()
-
-    private fun jwksDocument(): String {
-        val public = keyPair.public as RSAPublicKey
-        return (
-            "{" +
-                "\"keys\":[{" +
-                "\"kty\":\"RSA\"," +
-                "\"use\":\"sig\"," +
-                "\"key_ops\":[\"verify\"]," +
-                "\"kid\":\"$KID\"," +
-                "\"n\":\"${base64Url(public.modulus)}\"," +
-                "\"e\":\"${base64Url(public.publicExponent)}\"" +
-                "}]" +
-                "}"
-            )
     }
 
     private fun handleAuthorize(
@@ -194,25 +151,23 @@ class MockOidcProvider : Closeable {
         synchronized(lock) {
             // The mock keeps the latest request, so the sample's sign-in
             // button works on every tap, even after a cancelled flow.
-            pending = PendingAuthorization(
-                clientId = clientId,
-                redirectUri = redirectUri,
-                state = state,
-                nonce = parameters["nonce"],
-                challenge = challenge,
-                scope = parameters["scope"],
-            )
-            flowCounter += 1
+            pending =
+                PendingAuthorization(
+                    clientId = clientId,
+                    redirectUri = redirectUri,
+                    state = state,
+                    challenge = challenge,
+                    scope = parameters["scope"],
+                )
         }
 
-        val callback = Uri.parse(redirectUri)
-            .buildUpon()
-            .appendQueryParameter("code", "mock-code")
-            .appendQueryParameter("state", state)
-            .build()
-            .toString()
-        // A real provider shows a sign-in page; the mock redirects straight
-        // away so the whole flow runs without any typing in the browser.
+        val callback =
+            Uri.parse(redirectUri)
+                .buildUpon()
+                .appendQueryParameter("code", "mock-code")
+                .appendQueryParameter("state", state)
+                .build()
+                .toString()
         val html =
             "<!doctype html><meta charset=\"utf-8\"><title>Mock provider</title>" +
                 "<p>Mock provider: redirecting to the app.</p>" +
@@ -228,52 +183,32 @@ class MockOidcProvider : Closeable {
     ) {
         val authorization = synchronized(lock) { pending }
         val verifier = parameters["code_verifier"].orEmpty()
-        val expectedChallenge = authorization?.challenge
         if (
             authorization == null ||
             parameters["grant_type"] != "authorization_code" ||
             parameters["code"] != "mock-code" ||
             parameters["client_id"] != authorization.clientId ||
             parameters["redirect_uri"] != authorization.redirectUri ||
-            expectedChallenge == null ||
-            s256(verifier) != expectedChallenge
+            s256(verifier) != authorization.challenge
         ) {
             respond(
                 output,
                 400,
                 "application/json",
-                """{"error":"invalid_grant","error_description":"The token request does not match the authorization request"}"""
-                    .toByteArray(StandardCharsets.UTF_8),
+                (
+                    """{"error":"invalid_grant","error_description":"The token request does not match the authorization request"}"""
+                ).toByteArray(StandardCharsets.UTF_8),
             )
             return
         }
 
-        val now = (System.currentTimeMillis() / 1000)
-        val idToken =
-            signIdToken(
-                (
-                    "{" +
-                        "\"iss\":\"${jsonEscape(baseUrl)}\"," +
-                        "\"sub\":\"mock-user\"," +
-                        "\"aud\":\"${jsonEscape(authorization.clientId)}\"," +
-                        "\"exp\":${now + 3600}," +
-                        "\"iat\":$now" +
-                        (authorization.nonce?.let { ",\"nonce\":${jsonEscape(it)}" } ?: "") +
-                        "}"
-                    ),
-            )
         val response =
             "{" +
                 "\"access_token\":\"mock-access-token\"," +
                 "\"token_type\":\"Bearer\"," +
                 "\"expires_in\":3600," +
                 "\"refresh_token\":\"mock-refresh-token\"," +
-                (
-                    authorization.scope
-                        ?.let { "\"scope\":\"${jsonEscape(it)}\"," }
-                        ?: ""
-                ) +
-                "\"id_token\":\"$idToken\"" +
+                (authorization.scope?.let { "\"scope\":\"${jsonEscape(it)}\"," } ?: "") +
                 "}"
         respond(
             output,
@@ -281,19 +216,6 @@ class MockOidcProvider : Closeable {
             "application/json",
             response.toByteArray(StandardCharsets.UTF_8),
         )
-    }
-
-    private fun signIdToken(claimsJson: String): String {
-        val header = "{\"alg\":\"RS256\",\"typ\":\"JWT\",\"kid\":\"$KID\"}"
-        val signingInput =
-            base64Url(header.toByteArray(StandardCharsets.US_ASCII)) + "." +
-                base64Url(claimsJson.toByteArray(StandardCharsets.UTF_8))
-        val signature =
-            Signature.getInstance("SHA256withRSA").apply {
-                initSign(keyPair.private)
-                update(signingInput.toByteArray(StandardCharsets.US_ASCII))
-            }.sign()
-        return "$signingInput." + base64Url(signature)
     }
 
     private fun respond(
@@ -354,12 +276,6 @@ class MockOidcProvider : Closeable {
             .replace("\r", "\\r")
             .replace("\t", "\\t")
 
-    private fun base64Url(bytes: ByteArray): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-
-    private fun base64Url(value: java.math.BigInteger): String =
-        base64Url(value.toByteArray())
-
     private fun s256(verifier: String): String? {
         val digest =
             try {
@@ -368,10 +284,6 @@ class MockOidcProvider : Closeable {
             } catch (_: Exception) {
                 return null
             }
-        return base64Url(digest)
-    }
-
-    private companion object {
-        const val KID = "mock-key-1"
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 }

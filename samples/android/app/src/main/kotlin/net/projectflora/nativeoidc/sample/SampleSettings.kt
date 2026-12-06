@@ -57,6 +57,10 @@ class SampleSettings(context: Context) {
         const val DEFAULT_ISSUER = "https://issuer.example.com/"
         const val DEFAULT_CLIENT_ID = "sample-public-client"
         const val DEFAULT_SCOPES = "openid profile"
+        // The local mock provider serves no ID Token, so the sample pins the
+        // mock flow to a non-OIDC scope (the SDK requires an HTTPS issuer to
+        // validate ID Tokens, which a loopback provider cannot be).
+        const val MOCK_SCOPES = "profile"
 
         private const val PREFS_NAME = "native-oidc-sample"
         private const val KEY_USE_MOCK = "use_mock_provider"

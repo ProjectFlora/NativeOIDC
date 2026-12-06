@@ -2,12 +2,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- usesCleartextTraffic is needed only for the built-in local mock
+         provider (http on 127.0.0.1). Real providers must use HTTPS either
+         way; remove the attribute if you never use the mock provider. -->
     <application
         android:allowBackup="false"
         android:label="NativeOIDC sample"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        <!-- Needed only for the built-in local mock provider (http on
-             127.0.0.1). Real providers must use HTTPS either way. -->
         android:usesCleartextTraffic="true">
 
         <activity
