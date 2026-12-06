@@ -117,8 +117,13 @@ RULES = (
      "release documentation set scripts (run by the test job)"),
     # Documentation. The documentation index and the files it links make up
     # the release documentation set, which the `test` job builds and checks.
+    # Agent workflow notes and the sample sources: no CI job builds or runs
+    # them. The sample READMEs are linked from the platform guides, so the
+    # release documentation set ships them and the `test` job checks them.
     (("docs/agent-workflows/**",), frozenset(), "agent workflow documentation (not in the release documentation set)"),
     (("scripts/agent-precheck.sh",), frozenset(), "agent workflow precheck (run only by Orca automations)"),
+    (("samples/**/README.md",), {"test"}, "sample README, linked from a platform guide (release documentation set)"),
+    (("samples/**",), frozenset(), "sample app sources (no CI job builds them)"),
     (("README.md", "ROADMAP.md", "FEATURE_MATRIX.md", "docs/**"), {"test"}, "release documentation set"),
     # Documentation that no build, package or check reads.
     (("CHANGELOG.md", ".gitignore"), frozenset(), "documentation"),
