@@ -1,0 +1,40 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:label="NativeOIDC sample"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        <!-- Needed only for the built-in local mock provider (http on
+             127.0.0.1). Real providers must use HTTPS either way. -->
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            The library callback activity, registered for this sample's
+            custom scheme. The scheme must stay unique to this app, and the
+            "Redirect URI" setting must use it; change both together when you
+            rename the applicationId.
+        -->
+        <activity
+            android:name="net.projectflora.nativeoidc.AndroidAuthorizationCallbackActivity"
+            android:exported="true"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="net.projectflora.nativeoidc.sample" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
