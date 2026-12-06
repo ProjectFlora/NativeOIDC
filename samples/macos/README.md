@@ -83,6 +83,16 @@ replace the URL dependency with a path dependency:
 .package(path: "../..")
 ```
 
+A plain path dependency on a repository checkout is **not** a working setup by
+itself: the checkout's root manifest pins the Swift binary target to the
+v0.7.0 release archive, so the checkout's newer generated Swift bindings do not
+match that older binary and the build fails. The path dependency works only
+when the checkout also carries a matching XCFramework — for example, a local
+release build of the same version as the checkout's sources, wired into the
+checkout's manifest. Until such a setup is reproducible, build the sample
+against the published package (the default); the path dependency above is
+documented for SDK developers who maintain that setup themselves.
+
 ## Try the flow
 
 ### Built-in local mock provider (turnkey)

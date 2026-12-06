@@ -7,7 +7,10 @@ import PackageDescription
 // callback. The dependency pins the released 0.9.x line; see the Swift guide's
 // installation section (docs/swift-guide.md) for the version policy. For SDK
 // development, replace the URL dependency with `.package(path: "../..")` to
-// build against a local checkout.
+// build against a local checkout — but only when that checkout also carries a
+// matching XCFramework: a plain checkout's root manifest pins the v0.7.0
+// binary, so its newer generated bindings do not match it and the build fails
+// (see samples/macos/README.md, "Build and launch").
 let package = Package(
     name: "NativeOidcSample",
     platforms: [

@@ -150,7 +150,11 @@ final class SampleModel: ObservableObject {
         guard seconds > 0 else { return }
         timeoutTask = Task { [weak self] in
             do {
-                try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+                // The duration-based sleep takes the seconds without converting
+                // to nanoseconds by hand: a huge field value would overflow
+                // UInt64 in the multiplication and trap before the sleep even
+                // starts (the catch below cannot recover from that trap).
+                try await Task.sleep(for: .seconds(seconds))
             } catch {
                 return  // The task was cancelled: the operation ended first.
             }
