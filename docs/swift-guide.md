@@ -63,6 +63,19 @@ and add its `NativeOIDC.xcframework` and `Swift/` sources to the app target,
 both from the same release. See
 [Swift XCFramework installation](swift-xcframework.md).
 
+### Sample app
+
+A runnable sample lives in [`samples/macos/`](../samples/macos/README.md):
+a standalone SPM executable that integrates the published package, authorizes
+with the default browser through `MacOSAuthorizationAdapter`, and receives the
+callback on an IPv4 loopback listener. It runs turnkey against the repository's
+local mock provider
+([`scripts/real_browser_mock_provider.py`](../scripts/real_browser_mock_provider.py)),
+or against your own provider configured in its UI. Open
+`samples/macos/Package.swift` in Xcode, or build it with `swift build` as
+described in its README; the SDK version it consumes is the published package
+(`0.9.x` by default). The iOS/iPadOS sample is tracked separately.
+
 The examples below work with either installation method, except the
 `import NativeOIDC` lines: the module exists only in the Swift Package
 Manager installation. If you integrated the archive's Swift sources directly

@@ -30,6 +30,13 @@ class RepresentativeChangeTests(unittest.TestCase):
                                   "samples/windows/dotnet/Program.cs",
                                   "samples/windows/dotnet/.gitignore"), set())
         self.assertEqual(selected("samples/windows/README.md"), {"test"})
+        self.assertEqual(selected("samples/macos/Package.swift",
+                                  "samples/macos/Sources/NativeOidcSample/NativeOidcSampleApp.swift",
+                                  "samples/macos/Sources/NativeOidcSample/ContentView.swift",
+                                  "samples/macos/Sources/NativeOidcSample/SampleModel.swift",
+                                  "samples/macos/Sources/NativeOidcSample/SampleSettings.swift",
+                                  "samples/macos/.gitignore"), set())
+        self.assertEqual(selected("samples/macos/README.md"), {"test"})
 
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.
