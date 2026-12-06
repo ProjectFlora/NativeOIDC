@@ -103,6 +103,21 @@ host that uses another JSON library can compile the header as C++17 or C.
 Without CMake, add `include/` to the include path, link
 `native_oidc.dll.lib`, and copy `native_oidc.dll` beside the executable.
 
+### Sample app
+
+A runnable sample lives in [`samples/windows/`](../samples/windows/README.md):
+a minimal C++ console app (`samples/windows/cpp`) that integrates the
+published package's header, import library, and DLL, and runs the
+authorization code + PKCE flow with the system browser. It runs turnkey
+against the repository's local mock provider
+([`scripts/real_browser_mock_provider.py`](../scripts/real_browser_mock_provider.py)),
+or against your own provider configured with command-line arguments. Build
+and run it as described in its README; the SDK version it consumes is the
+published Windows ZIP (`0.9.0` by default), overridable with
+`-DNATIVE_OIDC_PACKAGE`. The sample also ships a .NET app
+(`samples/windows/dotnet`) that demonstrates the same flow through the .NET
+wrapper.
+
 ### Includes
 
 The examples in this guide use these headers:

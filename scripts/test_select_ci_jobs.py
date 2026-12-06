@@ -24,6 +24,12 @@ class RepresentativeChangeTests(unittest.TestCase):
                                   "samples/android/app/src/main/AndroidManifest.xml",
                                   "samples/android/app/src/main/kotlin/net/projectflora/nativeoidc/sample/MainActivity.kt"), set())
         self.assertEqual(selected("samples/android/README.md"), {"test"})
+        self.assertEqual(selected("samples/windows/cpp/CMakeLists.txt",
+                                  "samples/windows/cpp/main.cpp",
+                                  "samples/windows/dotnet/NativeOidcSample.csproj",
+                                  "samples/windows/dotnet/Program.cs",
+                                  "samples/windows/dotnet/.gitignore"), set())
+        self.assertEqual(selected("samples/windows/README.md"), {"test"})
 
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.

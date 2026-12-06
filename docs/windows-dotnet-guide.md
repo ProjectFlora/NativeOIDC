@@ -107,6 +107,20 @@ Arm64 or x86 process, and loading `native_oidc.dll` then fails with
 `BadImageFormatException`. A missing DLL fails with `DllNotFoundException`
 on the first call. Both come from P/Invoke, not from NativeOIDC.
 
+### Sample app
+
+A runnable sample lives in [`samples/windows/`](../samples/windows/README.md):
+a minimal C# console app (`samples/windows/dotnet`) that compiles the
+published package's wrapper source into the app and runs the authorization
+code + PKCE flow with the system browser. It runs turnkey against the
+repository's local mock provider
+([`scripts/real_browser_mock_provider.py`](../scripts/real_browser_mock_provider.py)),
+or against your own provider configured with command-line arguments. Build
+and run it as described in its README; the SDK version it consumes is the
+published Windows ZIP (`0.9.0` by default), overridable with
+`-p:NativeOidcPackage`. The sample also ships a C++ app
+(`samples/windows/cpp`) that demonstrates the same flow through the C ABI.
+
 ### Wrapper and usings
 
 The wrapper is one static class, `NativeOidcWindows`, with one method per
