@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    NativeOIDC Windows sample (C#): the authorization code + PKCE flow with
+    the system browser and a loopback callback, against the published
+    native-oidc-windows package.
+
+    The package directory defaults to third_party\native-oidc-windows-0.9.0
+    next to this file; pass -p:NativeOidcPackage=<directory> to build against
+    another extracted ZIP. See ../README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- native_oidc.dll is x64 only: without PlatformTarget and
+         RuntimeIdentifier the project can run as an Arm64 or x86 process,
+         and loading the DLL then fails with BadImageFormatException. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <NativeOidcPackage>$(MSBuildProjectDirectory)\third_party\native-oidc-windows-0.9.0</NativeOidcPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Keep the package's own files out of the default **/*.cs glob. -->
+    <Compile Remove="third_party\**" />
+    <Compile Include="$(NativeOidcPackage)\dotnet\NativeOidcWindows.cs" Link="NativeOidc\NativeOidcWindows.cs" />
+    <None Include="$(NativeOidcPackage)\native_oidc.dll" Link="native_oidc.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
