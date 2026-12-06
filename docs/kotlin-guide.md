@@ -69,6 +69,18 @@ dependencies {
 }
 ```
 
+### Sample app
+
+A runnable sample lives in [`samples/android/`](../samples/android/README.md):
+a standalone Gradle project that integrates the published AAR, authorizes
+with a Custom Tab, and returns through the custom scheme and the library
+callback activity. It runs turnkey against a built-in local mock provider, or
+against your own provider configured in its UI. Open the `samples/android`
+directory in Android Studio and build it as described in its README; the SDK
+version it consumes is the Maven Central dependency (`0.9.0` by default),
+overridable with `-PnativeOidcVersion` or a local AAR with
+`-PnativeOidcAar`.
+
 ### Imports
 
 The Android adapter lives in `net.projectflora.nativeoidc`; the generated

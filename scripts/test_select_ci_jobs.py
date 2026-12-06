@@ -17,6 +17,14 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("CHANGELOG.md", "docs/agent-workflows/issue-to-pr.md", ".gitignore"), set())
         self.assertEqual(selected("scripts/agent-precheck.sh"), set())
 
+    def test_sample_sources_run_nothing_but_the_readme_runs_tests(self):
+        # No CI job builds the sample apps; their READMEs are linked from the
+        # platform guides, so the release documentation set ships them.
+        self.assertEqual(selected("samples/android/app/build.gradle.kts",
+                                  "samples/android/app/src/main/AndroidManifest.xml",
+                                  "samples/android/app/src/main/kotlin/net/projectflora/nativeoidc/sample/MainActivity.kt"), set())
+        self.assertEqual(selected("samples/android/README.md"), {"test"})
+
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.
         self.assertEqual(selected("README.md", "docs/user-guide.md", "ROADMAP.md", "FEATURE_MATRIX.md"), {"test"})
