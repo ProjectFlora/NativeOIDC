@@ -94,9 +94,15 @@ for (var index = 0; index < args.Length; index++)
                 .Split(new[] { ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             break;
         case "--timeout-seconds":
-            if (!int.TryParse(Value("--timeout-seconds", ref index), out var seconds) || seconds < 0)
+            // CancellationTokenSource.CancelAfter accepts a delay of up to
+            // uint.MaxValue milliseconds (4294967 seconds); beyond that it
+            // throws ArgumentOutOfRangeException before authorization starts.
+            // Reject the overflow here, with the other usage errors.
+            if (!int.TryParse(Value("--timeout-seconds", ref index), out var seconds) ||
+                seconds < 0 ||
+                seconds > uint.MaxValue / 1000)
             {
-                Console.Error.WriteLine("--timeout-seconds needs a non-negative number");
+                Console.Error.WriteLine($"--timeout-seconds needs a number from 0 to {uint.MaxValue / 1000}");
                 Usage(2);
             }
             timeoutSeconds = seconds;

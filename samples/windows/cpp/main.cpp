@@ -30,6 +30,7 @@
 #include <exception>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -190,19 +191,39 @@ std::string authorization_request(const Config& config) {
     return winrt::to_string(request.Stringify());
 }
 
+// The cancellation handle of the running sign-in, so the console handler can
+// cancel it. g_cancellation_mutex guards the pointer: the handler only reads
+// it and calls into the DLL while holding the lock, and the handle's deleter
+// only frees it after unpublishing under the same lock, so a Ctrl+C that
+// races with shutdown can never reach a freed handle. Set before the handler
+// is installed; the handler only runs while the process is alive.
+std::mutex g_cancellation_mutex;
+NativeOidcWindowsCancellationHandle* g_cancellation = nullptr;
+
 struct CancellationDeleter {
     void operator()(NativeOidcWindowsCancellationHandle* handle) const noexcept {
+        {
+            std::lock_guard<std::mutex> lock(g_cancellation_mutex);
+            g_cancellation = nullptr;
+        }
         native_oidc_windows_cancellation_free(handle);
     }
 };
 using CancellationPtr = std::unique_ptr<NativeOidcWindowsCancellationHandle, CancellationDeleter>;
 
+// The sample uses the result API names of the published v0.9.0 package
+// (NativeOidcWindowsAuthorizationResult,
+// native_oidc_windows_authorization_result_*, NATIVE_OIDC_WINDOWS_AUTHORIZATION_*),
+// because that is the documented default package. v0.10.0 renamed them
+// (NativeOidcWindowsResult, native_oidc_windows_result_*,
+// NATIVE_OIDC_WINDOWS_STATUS_*) and keeps the v0.9.0 names as deprecated
+// aliases, so the same source builds against both.
 struct ResultDeleter {
-    void operator()(NativeOidcWindowsResult* result) const noexcept {
-        native_oidc_windows_result_free(result);
+    void operator()(NativeOidcWindowsAuthorizationResult* result) const noexcept {
+        native_oidc_windows_authorization_result_free(result);
     }
 };
-using ResultPtr = std::unique_ptr<NativeOidcWindowsResult, ResultDeleter>;
+using ResultPtr = std::unique_ptr<NativeOidcWindowsAuthorizationResult, ResultDeleter>;
 
 enum class OperationStatus { Success, Error, Cancelled };
 
@@ -214,38 +235,51 @@ struct OperationResult {
 };
 
 // Copies the status and value, then frees the result.
-OperationResult take_result(NativeOidcWindowsResult* raw) {
+OperationResult take_result(NativeOidcWindowsAuthorizationResult* raw) {
     const ResultPtr result(raw);
     if (!result) {
         return {OperationStatus::Error, "the operation returned no result"};
     }
-    const char* value = native_oidc_windows_result_value(result.get());
+    const char* value = native_oidc_windows_authorization_result_value(result.get());
     std::string copy = value != nullptr ? value : "";
-    switch (native_oidc_windows_result_status(result.get())) {
-    case NATIVE_OIDC_WINDOWS_STATUS_SUCCESS:
+    switch (native_oidc_windows_authorization_result_status(result.get())) {
+    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS:
         return {OperationStatus::Success, std::move(copy)};
-    case NATIVE_OIDC_WINDOWS_STATUS_CANCELLED:
+    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED:
         return {OperationStatus::Cancelled, std::move(copy)};
     default:
         return {OperationStatus::Error, std::move(copy)};
     }
 }
 
-// The cancellation handle of the running sign-in, so the console handler can
-// cancel it. Set before the handler is installed; the handler only runs while
-// the process is alive.
-NativeOidcWindowsCancellationHandle* g_cancellation = nullptr;
+// Joins the worker thread on every exit path from the block that uses it:
+// future.get() rethrows the exception the worker stored, and destroying a
+// joinable std::thread calls std::terminate before the outer error handler
+// can run.
+struct WorkerJoiner {
+    std::thread& worker;
+
+    ~WorkerJoiner() {
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+};
 
 BOOL WINAPI console_handler(DWORD event) {
     switch (event) {
     case CTRL_C_EVENT:
-    case CTRL_BREAK_EVENT:
+    case CTRL_BREAK_EVENT: {
         // Stop the wait for the browser callback. The browser window stays
-        // open; cancellation cannot close it.
+        // open; cancellation cannot close it. The lock keeps the handle alive
+        // for the duration of the call: the deleter unpublishes the pointer
+        // under this same lock before freeing the handle.
+        std::lock_guard<std::mutex> lock(g_cancellation_mutex);
         if (g_cancellation != nullptr) {
             native_oidc_windows_cancellation_cancel(g_cancellation);
         }
         return TRUE;
+    }
     default:
         return FALSE;
     }
@@ -326,7 +360,10 @@ int main(int argc, char** argv) {
         if (!cancellation) {
             throw std::runtime_error("could not create a cancellation handle");
         }
-        g_cancellation = cancellation.get();
+        {
+            std::lock_guard<std::mutex> lock(g_cancellation_mutex);
+            g_cancellation = cancellation.get();
+        }
         if (!SetConsoleCtrlHandler(console_handler, TRUE)) {
             throw std::runtime_error("SetConsoleCtrlHandler failed");
         }
@@ -341,6 +378,10 @@ int main(int argc, char** argv) {
                 promise.set_exception(std::current_exception());
             }
         });
+        // Declared after the worker: its destructor joins the worker before
+        // the promise, the request, and the cancellation handle are destroyed,
+        // on every exit path (including the rethrow from future.get()).
+        const WorkerJoiner join_worker{worker};
 
         OperationResult result;
         if (config.timeout.count() > 0) {
@@ -355,8 +396,6 @@ int main(int argc, char** argv) {
         } else {
             result = future.get();
         }
-        worker.join();
-        g_cancellation = nullptr;
 
         switch (result.status) {
         case OperationStatus::Success:
