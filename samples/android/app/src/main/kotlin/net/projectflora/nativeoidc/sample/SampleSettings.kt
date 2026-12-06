@@ -45,6 +45,28 @@ class SampleSettings(context: Context) {
             .apply()
     }
 
+    /**
+     * The own-provider issuer and scopes, stored separately from the mock
+     * display values so switching provider modes never overwrites them: the
+     * mock mode shows the loopback URL and the pinned `profile` scope in the
+     * shared fields, but the user's own-provider values stay here and are
+     * restored when switching back.
+     */
+    fun loadOwnProvider(): OwnProviderValues =
+        OwnProviderValues(
+            issuer = preferences.getString(KEY_OWN_ISSUER, DEFAULT_ISSUER) ?: DEFAULT_ISSUER,
+            scopes = preferences.getString(KEY_OWN_SCOPES, DEFAULT_SCOPES) ?: DEFAULT_SCOPES,
+        )
+
+    fun saveOwnProvider(values: OwnProviderValues) {
+        preferences.edit()
+            .putString(KEY_OWN_ISSUER, values.issuer)
+            .putString(KEY_OWN_SCOPES, values.scopes)
+            .apply()
+    }
+
+    data class OwnProviderValues(val issuer: String, val scopes: String)
+
     companion object {
         // The manifest registers the library callback activity for this
         // scheme; keep the two in step when the applicationId changes.
@@ -65,5 +87,7 @@ class SampleSettings(context: Context) {
         private const val KEY_CLIENT_ID = "client_id"
         private const val KEY_REDIRECT_URI = "redirect_uri"
         private const val KEY_SCOPES = "scopes"
+        private const val KEY_OWN_ISSUER = "own_issuer"
+        private const val KEY_OWN_SCOPES = "own_scopes"
     }
 }

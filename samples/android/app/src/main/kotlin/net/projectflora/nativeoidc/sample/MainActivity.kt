@@ -46,6 +46,11 @@ class MainActivity : Activity() {
     private lateinit var resultView: TextView
 
     private var waiting = false
+    private var discoveryCancellation: FfiCancellationHandle? = null
+    // The provider mode of the previous onProviderModeChanged call, to detect
+    // the own -> mock switch, where the fields still hold the user's own
+    // values before they are overwritten with the mock display values.
+    private var lastUseMock: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,7 +82,11 @@ class MainActivity : Activity() {
 
         providerMode.setOnCheckedChangeListener { _, _ -> onProviderModeChanged() }
         signInButton.setOnClickListener { signIn() }
-        cancelButton.setOnClickListener { adapter.cancel() }
+        cancelButton.setOnClickListener {
+            adapter.cancel()
+            discoveryCancellation?.cancel()
+            discoveryCancellation = null
+        }
 
         setWaiting(false)
         statusView.text =
@@ -93,10 +102,22 @@ class MainActivity : Activity() {
 
     private fun onProviderModeChanged(values: SampleSettings.Values? = null) {
         val useMock = providerMode.checkedRadioButtonId == R.id.mockProvider
+        val previousUseMock = lastUseMock
+        lastUseMock = useMock
+        if (previousUseMock == false && useMock) {
+            // The own -> mock switch: the fields still hold the user's own
+            // values; persist them before the mock display values overwrite
+            // them, so switching back restores them.
+            settings.saveOwnProvider(
+                SampleSettings.OwnProviderValues(
+                    issuer = issuerView.text.toString(),
+                    scopes = scopesView.text.toString(),
+                ),
+            )
+        }
+        val own = settings.loadOwnProvider()
         issuerView.isEnabled = !useMock
-        issuerView.setText(
-            (values ?: settings.load()).let { if (useMock) provider.baseUrl else it.issuer },
-        )
+        issuerView.setText(if (useMock) provider.baseUrl else own.issuer)
         if (useMock) {
             scopesView.setText(SampleSettings.MOCK_SCOPES)
             scopesView.isEnabled = false
@@ -105,6 +126,7 @@ class MainActivity : Activity() {
                     " requires an HTTPS issuer to validate one."
             scopesHint.visibility = View.VISIBLE
         } else {
+            scopesView.setText(own.scopes)
             scopesView.isEnabled = true
             scopesHint.visibility = View.GONE
         }
@@ -122,7 +144,16 @@ class MainActivity : Activity() {
         )
 
     private fun saveCurrent() {
-        settings.save(currentValues())
+        val values = currentValues()
+        settings.save(values)
+        // Keep the own-provider issuer and scopes separately so switching to
+        // the mock mode (which shows the loopback URL and the pinned scope in
+        // the shared fields) never overwrites them.
+        if (!values.useMockProvider) {
+            settings.saveOwnProvider(
+                SampleSettings.OwnProviderValues(issuer = values.issuer, scopes = values.scopes),
+            )
+        }
     }
 
     private fun setWaiting(active: Boolean) {
@@ -169,12 +200,17 @@ class MainActivity : Activity() {
                     } else {
                         statusView.text =
                             "Discovering the provider at ${values.issuer} ..."
+                        discoveryCancellation = cancellation
                         FfiServiceConfiguration.discover(
                             issuer = values.issuer,
                             transport = transport,
                             cancellation = cancellation,
                         )
                     }
+                // A Cancel tap during discovery cancels the handle; do not hand
+                // a completed discovery to authorize() after the user cancelled.
+                if (cancellation.isCancelled()) throw FfiException.Cancelled()
+                discoveryCancellation = null
                 statusView.text =
                     "Configuration ready (authorize endpoint" +
                         " ${configuration.authorizationEndpoint()})." +
@@ -218,6 +254,7 @@ class MainActivity : Activity() {
             } catch (error: Exception) {
                 showError(error)
             } finally {
+                discoveryCancellation = null
                 setWaiting(false)
             }
         }
