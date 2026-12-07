@@ -112,6 +112,7 @@ class SharedInputTests(unittest.TestCase):
         self.assertEqual(selected("scripts/generate-bindings.sh"), {"test", "apple", "android"})
         self.assertEqual(selected("scripts/apple-phase-timing.sh"), {"test", "apple"})
         self.assertEqual(selected("scripts/check-apple-static-link-smoke.sh"), {"test", "apple"})
+        self.assertEqual(selected("scripts/rewrite_spm_binary_target.py"), {"test", "apple"})
         self.assertEqual(selected("scripts/test_apple_phase_timing.py"), {"test"})
 
     def test_unknown_paths_run_everything(self):
