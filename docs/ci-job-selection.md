@@ -6,6 +6,10 @@ Windows and Android validation, while a change to the shared Rust core still
 runs every platform. The release workflows (`release.yml`,
 `release-consumer.yml`) are not affected: they always run their full
 validation.
+The CodeQL workflow (`.github/workflows/codeql.yml`) reuses the `apple`
+group to decide whether a pull request runs its Swift analysis; every other
+CodeQL language, and every push to `main` and weekly run, ignores the
+selection (see `docs/ci-toolchains.md`, "CodeQL").
 
 The rules are in [`scripts/select_ci_jobs.py`](../scripts/select_ci_jobs.py)
 (`RULES`), and their unit tests in

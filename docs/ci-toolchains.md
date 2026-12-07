@@ -231,17 +231,42 @@ flow check stay outside the CodeQL tracer.
 Every job keeps the category of the default setup analysis it replaces
 (`/language:<language>`), and uses the default query suite.
 
-**Triggers:** every pull request, pushes to `main`, and weekly (Monday
-04:23 UTC), for every language. The repository is public, so the runner time
-is free, and code is public as soon as it merges: a finding is worth catching
-before the merge, next to the Copilot and Orca Bot reviews. The workflow uses
-`pull_request` only, never `pull_request_target`: the Swift and Kotlin builds
-run the pull request's own scripts, so a fork pull request runs with a
-read-only token and no secrets. Only the analysis jobs get
+**Triggers:** pushes to `main` and weekly (Monday 04:23 UTC) for every
+language, and every pull request for every language except Swift, which runs
+on the pull requests that can affect it (below). The repository is public, so
+the runner time is free, and code is public as soon as it merges: a finding is
+worth catching before the merge, next to the Copilot and Orca Bot reviews. The
+workflow uses `pull_request` only, never `pull_request_target`: the Swift and
+Kotlin builds run the pull request's own scripts, so a fork pull request runs
+with a read-only token and no secrets. Only the analysis jobs get
 `security-events: write`.
 
-**Swift job time on pull requests:** `analyze_swift` shares the macOS runner
-concurrency with the three `apple_adapters` lanes. If its queue time becomes
-a problem, narrow its pull request trigger to the paths that affect Swift
-(in line with `docs/ci-job-selection.md`), keeping pushes to `main` and the
-weekly run, and record the change here.
+**Swift on pull requests:** `analyze_swift` runs on a pull request only when
+the CI job selection (`scripts/select_ci_jobs.py`, see
+`docs/ci-job-selection.md`) selects the `apple` group: the Swift sources and
+tests, `native/apple`, `Package.swift`, the shared Rust core and the binding
+generator, the Apple scripts, and any `.github/**` change. The `changes` job
+of `codeql.yml` runs the same selection; if it fails or is cancelled, the
+Swift job runs. Pushes to `main` and the weekly run always analyze Swift, so a
+pull request the selection skips is still analyzed once it merges.
+
+Measured on PR #341 (2026-12-07), which introduced the workflow:
+
+| | Time |
+|---|---|
+| Queue (job created to started), successful attempt | 5 min 4 s |
+| Run (started to completed) | 39 min 53 s |
+| of which: XCFramework packaging (untraced) | 13 min 42 s |
+| of which: traced macOS build with tests | 13 min 45 s |
+| of which: traced iOS simulator build | 7 min 11 s |
+| of which: static-link smoke, analysis and upload | 3 min 34 s |
+
+The first two attempts on that PR were cancelled after 20 and 15 minutes in
+the queue without a runner ("The job was not acquired by Runner of type
+hosted even after multiple attempts"; GitHub noted capacity constraints on
+macOS arm64 runners), while the three `apple_adapters` lanes of the same
+change ran. At about 40 minutes of a shared macOS runner per run, the Swift
+pull request trigger was narrowed as above (the
+[successful job](https://github.com/ProjectFlora/NativeOIDC/actions/runs/47909843866/job/146969008720)).
+If the selection proves too narrow (a Swift finding first seen on `main`),
+widen it in `scripts/select_ci_jobs.py`, which `ci.yml` shares.

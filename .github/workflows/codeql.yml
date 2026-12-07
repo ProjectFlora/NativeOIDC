@@ -26,6 +26,22 @@ permissions:
   contents: read
 
 jobs:
+  # The CI job selection (scripts/select_ci_jobs.py, docs/ci-job-selection.md)
+  # decides whether a pull request can affect Swift: the `apple` group. Only
+  # the Swift job reads it, and only on pull requests.
+  changes:
+    name: Select CodeQL jobs
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    outputs:
+      apple: ${{ steps.select.outputs.apple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: select
+        run: python3 scripts/select_ci_jobs.py select
+
   # The languages default setup analyzed before, on the same build mode
   # (`none`) and query suite (default).
   analyze_source:
@@ -88,8 +104,16 @@ jobs:
   # XCFramework packaged from this checkout, in place: CodeQL analyzes only
   # files under the checkout, so the temporary package copy that
   # check-spm-package.sh builds would not count.
+  #
+  # The job takes about 40 minutes of a macOS runner, shared with the
+  # apple_adapters lanes, so a pull request runs it only when the CI job
+  # selection selects `apple` (docs/ci-toolchains.md, "CodeQL"). Pushes to
+  # main and the weekly run always analyze Swift. As in ci.yml, a failed or
+  # cancelled selection runs the job.
   analyze_swift:
     name: Analyze (swift)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 60
     permissions:
