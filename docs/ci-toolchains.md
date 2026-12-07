@@ -7,12 +7,12 @@ these versions; the workflow files only name what a job needs.
 
 The jobs that call the actions:
 
-| Action | `ci.yml` | `release.yml` | `release-consumer.yml` |
-|---|---|---|---|
-| `setup-rust-toolchain` | `msrv`, `test`, `licenses`, `apple_adapters`, `spm_bindings`, `windows_core`, `android_adapters`, `lint`, `coverage` | `validate_version`, `apple`, `android`, `release_docs`, `windows`, `publish_maven`, `dry_run_maven` | — |
-| `setup-android` | `android_adapters` | `android`, `android_consumer`, `publish_maven`, `dry_run_maven` | `android`, `android_maven` |
-| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` |
-| `setup-cargo-tools` | `licenses`, `apple_adapters`, `windows_core`, `android_adapters`, `coverage` | `validate_version`, `apple`, `android`, `windows` | — |
+| Action | `ci.yml` | `release.yml` | `release-consumer.yml` | `codeql.yml` |
+|---|---|---|---|---|
+| `setup-rust-toolchain` | `msrv`, `test`, `licenses`, `apple_adapters`, `spm_bindings`, `windows_core`, `android_adapters`, `lint`, `coverage` | `validate_version`, `apple`, `android`, `release_docs`, `windows`, `publish_maven`, `dry_run_maven` | — | `analyze_kotlin`, `analyze_swift` |
+| `setup-android` | `android_adapters` | `android`, `android_consumer`, `publish_maven`, `dry_run_maven` | `android`, `android_maven` | `analyze_kotlin` |
+| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` | `analyze_swift` |
+| `setup-cargo-tools` | `licenses`, `apple_adapters`, `windows_core`, `android_adapters`, `coverage` | `validate_version`, `apple`, `android`, `windows` | — | `analyze_swift` |
 
 The actions request no secrets and no permissions; they only install tools
 and (for `setup-android`) export the Android environment for the steps that
@@ -76,7 +76,7 @@ never change a `rust-cache` key.
 | Version | Where it lives | Intent |
 |---|---|---|
 | `26.6` (the action's `version` default) | every Apple job of `release.yml` and `release-consumer.yml` calls the action without a `version` input | App Store Connect requires apps built with Xcode 26 or later (Issue #135), so the archive is built and validated with a stable Xcode 26.x — the one the `macos-26` image ships as its default, so no extra download |
-| `26` | the 26-series lane of `ci.yml` `apple_adapters` (on `macos-latest`) | the stable 26-series Xcode (26.6 today). A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image — the tripwire that re-selects the lane's runner when, e.g., `macos-latest` moves to a 27-series host image (Issue #284) |
+| `26` | the 26-series lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on `macos-latest`) | the stable 26-series Xcode (26.6 today). A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image — the tripwire that re-selects the lane's runner when, e.g., `macos-latest` moves to a 27-series host image (Issue #284) |
 | `27` | the 27-series lane of `ci.yml` `apple_adapters` (on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the image is generally available (2026-10-15) and the lane validates the latest generation in CI, because Xcode 27's `-downloadPlatform` CLI finds no runtime older than iOS 26 (a known issue; the GUI installs them, but CI runs headless), so the iOS 18 minimum is validated by the 26-series lane instead (Issue #284) |
 
 The `version` input is a semver version or range (maxim-lobanov
@@ -158,7 +158,7 @@ SPM consumer).
 
 ## Action pinning
 
-Every action that `ci.yml`, `release.yml`, `release-consumer.yml`, and the
+Every action that `ci.yml`, `release.yml`, `release-consumer.yml`, `codeql.yml`, and the
 shared composite actions run is pinned to a full commit SHA, with the
 release it corresponds to in a trailing comment:
 
@@ -193,3 +193,55 @@ and the comment together at every call site
 
 `.github/workflows/dependency-audit.yml` still uses tag pins until its setup
 steps move to the shared actions (#249).
+
+## CodeQL (`codeql.yml`)
+
+Code scanning uses CodeQL **advanced setup**: the workflow
+`.github/workflows/codeql.yml`, not the repository's default setup. Default
+setup cannot analyze the two adapter languages the distributed packages ship
+(#340):
+
+- **Kotlin** (`java-kotlin`): `build-mode: none` supports Java only, and
+  autobuild finds no build file at the repository root (the Gradle projects
+  are under `native/android`, `samples/android`, and
+  `native/consumer-smoke/android`). The library's `preBuild` also needs the
+  UniFFI bindings, which cargo and `uniffi-bindgen` generate, so the build
+  needs the Rust toolchain.
+- **Swift**: autobuild picked `samples/macos/Package.swift`, which resolves
+  the published package from GitHub, so it compiled a released version
+  instead of this checkout. The root `Package.swift` on `main` points at an
+  older release binary (see `docs/releasing.md`), so it cannot be built as-is
+  either.
+
+Default setup must stay **disabled** (Settings > Code security > CodeQL
+analysis): GitHub rejects the uploads of an advanced-setup workflow while
+default setup is enabled.
+
+| Job | Languages | Build mode | Runner | Build |
+|---|---|---|---|---|
+| `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used) |
+| `analyze_kotlin` | `java-kotlin` | `manual` | `ubuntu-latest` | `setup-android` (no NDK) and `setup-rust-toolchain`; the bindings are generated before CodeQL starts tracing, then `gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache` compiles `native/android/src/main`. `--no-build-cache` keeps the Gradle cache that `setup-gradle` restores from skipping the compile CodeQL must observe |
+| `analyze_swift` | `swift` | `manual` | `macos-latest` (Xcode 26) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
+
+The Swift build runs in the checkout, not in the temporary package copy that
+`scripts/check-spm-package.sh` uses, because CodeQL analyzes only files under
+the checkout. The packaging runs untraced, so cargo and the iOS simulator
+flow check stay outside the CodeQL tracer.
+
+Every job keeps the category of the default setup analysis it replaces
+(`/language:<language>`), and uses the default query suite.
+
+**Triggers:** every pull request, pushes to `main`, and weekly (Monday
+04:23 UTC), for every language. The repository is public, so the runner time
+is free, and code is public as soon as it merges: a finding is worth catching
+before the merge, next to the Copilot and Orca Bot reviews. The workflow uses
+`pull_request` only, never `pull_request_target`: the Swift and Kotlin builds
+run the pull request's own scripts, so a fork pull request runs with a
+read-only token and no secrets. Only the analysis jobs get
+`security-events: write`.
+
+**Swift job time on pull requests:** `analyze_swift` shares the macOS runner
+concurrency with the three `apple_adapters` lanes. If its queue time becomes
+a problem, narrow its pull request trigger to the paths that affect Swift
+(in line with `docs/ci-job-selection.md`), keeping pushes to `main` and the
+weekly run, and record the change here.
