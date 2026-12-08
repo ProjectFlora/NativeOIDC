@@ -1,0 +1,166 @@
+name: CodeQL
+
+# CodeQL advanced setup (docs/ci-toolchains.md, "CodeQL"). Default setup
+# cannot analyze Swift or Kotlin here: Kotlin needs a manual Gradle build
+# with the Rust toolchain (the bindings come from cargo), and Swift autobuild
+# picks a sample that compiles the published package instead of this
+# checkout (#340). Default setup must stay disabled while this workflow
+# exists: GitHub rejects advanced-setup uploads when it is enabled.
+#
+# `pull_request` only, never `pull_request_target`: the Swift and Kotlin
+# builds run the pull request's own scripts, so a fork pull request must run
+# with a read-only token and no secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 04:23 UTC.
+    - cron: '23 4 * * 1'
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The CI job selection (scripts/select_ci_jobs.py, docs/ci-job-selection.md)
+  # decides whether a pull request can affect Swift: the `apple` group. Only
+  # the Swift job reads it, and only on pull requests.
+  changes:
+    name: Select CodeQL jobs
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    outputs:
+      apple: ${{ steps.select.outputs.apple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: select
+        run: python3 scripts/select_ci_jobs.py select
+
+  # The languages default setup analyzed before, on the same build mode
+  # (`none`) and query suite (default).
+  analyze_source:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, c-cpp, csharp, python, rust]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+
+  # Kotlin: `build-mode: none` covers Java only, so CodeQL must observe a
+  # real compilation of the library's Kotlin sources (native/android/src/main).
+  analyze_kotlin:
+    name: Analyze (java-kotlin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Java, the SDK platform and Gradle. No NDK: the debug Kotlin compile
+      # needs the generated bindings, not the Android Rust libraries.
+      - uses: $/.github/actions/setup-android
+      - uses: $/.github/actions/setup-rust-toolchain
+      # `preBuild` depends on the UniFFI bindings (cargo and uniffi-bindgen).
+      # Generate them before CodeQL starts tracing, so the traced build is
+      # the Kotlin compile alone.
+      - name: Generate the UniFFI bindings
+        run: ./native/android/gradlew -p native/android generateUniFfiBindings --no-daemon
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      # --no-build-cache: setup-gradle restores a Gradle cache, and a cached
+      # compile task would be skipped instead of observed by CodeQL.
+      - name: Compile the library's Kotlin
+        run: ./native/android/gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:java-kotlin
+
+  # Swift: the root Package.swift on main points at an older release binary
+  # (docs/releasing.md), so the current sources are built against an
+  # XCFramework packaged from this checkout, in place: CodeQL analyzes only
+  # files under the checkout, so the temporary package copy that
+  # check-spm-package.sh builds would not count.
+  #
+  # The job takes about 40 minutes of a macOS runner, shared with the
+  # apple_adapters lanes, so a pull request runs it only when the CI job
+  # selection selects `apple` (docs/ci-toolchains.md, "CodeQL"). Pushes to
+  # main and the weekly run always analyze Swift. As in ci.yml, a failed or
+  # cancelled selection runs the job.
+  analyze_swift:
+    name: Analyze (swift)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The stable 26-series Xcode, as the 26-series lane of ci.yml
+      # apple_adapters selects on the same runner.
+      - uses: $/.github/actions/setup-xcode
+        with:
+          version: '26'
+      - uses: $/.github/actions/setup-rust-toolchain
+      # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
+      - uses: $/.github/actions/setup-cargo-tools
+        with:
+          tools: cargo-about
+      # Package before CodeQL starts tracing, so that the cargo builds and
+      # the simulator flow check run untraced.
+      - name: Package the Apple XCFramework from this checkout
+        run: |
+          rm -rf target/apple/release-package
+          scripts/package-apple-xcframework.sh 0.0.0-ci
+      - name: Point Package.swift at the packaged archive
+        run: |
+          cp target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip .
+          python3 scripts/rewrite_spm_binary_target.py NativeOIDC-Apple-0.0.0-ci.zip Package.swift
+          swift package dump-package | grep -qF NativeOIDC-Apple-0.0.0-ci.zip
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: swift
+          build-mode: manual
+      # The macOS host build covers Sources/NativeOIDC and SwiftTests; the
+      # iOS simulator build covers the `#if os(iOS)` adapter; the static-link
+      # smoke compiles native/apple/MacOSAuthorizationFlowSmoke.swift.
+      - name: Build the Swift package for the macOS host, with tests
+        run: swift build --build-tests
+      - name: Build the Swift package for the iOS simulator
+        run: |
+          xcodebuild \
+              -scheme NativeOIDC \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath .derived \
+              build
+      - name: Build the macOS static-link smoke
+        run: scripts/check-apple-static-link-smoke.sh
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:swift

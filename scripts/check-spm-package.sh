@@ -51,29 +51,8 @@ cd "$work"
 
 # Swap the binary target's release URL and checksum for the local archive.
 # The archive was copied to the package root, so its path is its basename.
-python3 - "$(basename -- "$archive")" Package.swift <<'PY'
-import pathlib
-import re
-import sys
-
-archive, manifest = sys.argv[1], sys.argv[2]
-text = pathlib.Path(manifest).read_text()
-needle = 'name: "NativeOIDCBinary",'
-if needle not in text:
-    sys.exit(f"refusing to rewrite unrecognized manifest: {manifest}")
-binary_block = text.split(needle, 1)[1].split(")", 1)[0]
-if "url:" not in binary_block or "path:" in binary_block:
-    sys.exit(f"refusing to rewrite unrecognized manifest: {manifest}")
-# Strip the url/checksum lines only inside this binary target block, so any
-# other remote binary target in the manifest is left untouched.
-block = re.sub(r'\n[ \t]+url: "[^"]+",', "", binary_block)
-block = re.sub(r'\n[ \t]+checksum: "[^"]+"', "", block)
-text = text.replace(
-    needle + binary_block,
-    f'{needle}\n            path: "{archive}"' + block,
-    1)
-pathlib.Path(manifest).write_text(text)
-PY
+# The rewrite is shared with the Swift job of .github/workflows/codeql.yml.
+python3 "$repo_root/scripts/rewrite_spm_binary_target.py" "$(basename -- "$archive")" Package.swift
 
 # Prove the rewrite produced a well-formed path-based binary target.
 swift package dump-package | grep -qF "$(basename -- "$archive")"
