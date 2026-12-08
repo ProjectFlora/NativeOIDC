@@ -74,7 +74,18 @@ local mock provider
 or against your own provider configured in its UI. Open
 `samples/macos/Package.swift` in Xcode, or build it with `swift build` as
 described in its README; the SDK version it consumes is the published package
-(`0.9.x` by default). The iOS/iPadOS sample is tracked separately.
+(`0.9.x` by default).
+
+An iOS/iPadOS sample lives in [`samples/ios/`](../samples/ios/README.md): an
+Xcode app project for iPhone and iPad that integrates the published package,
+authorizes in an `ASWebAuthenticationSession` sheet through
+`IOSAuthorizationAdapter`, and receives the callback through a custom URL
+scheme. In the iOS simulator it runs turnkey against the repository's iOS mock
+provider
+([`scripts/ios-mock-oauth-provider.py`](../scripts/ios-mock-oauth-provider.py));
+on a simulator or a device it also runs against your own provider configured
+in its UI. Open `samples/ios/NativeOidcSample.xcodeproj` in Xcode as described
+in its README; it consumes the published package (`0.9.x` by default).
 
 The examples below work with either installation method, except the
 `import NativeOIDC` lines: the module exists only in the Swift Package

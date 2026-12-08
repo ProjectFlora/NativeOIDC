@@ -37,6 +37,14 @@ class RepresentativeChangeTests(unittest.TestCase):
                                   "samples/macos/Sources/NativeOidcSample/SampleSettings.swift",
                                   "samples/macos/.gitignore"), set())
         self.assertEqual(selected("samples/macos/README.md"), {"test"})
+        self.assertEqual(selected("samples/ios/NativeOidcSample.xcodeproj/project.pbxproj",
+                                  "samples/ios/NativeOidcSample-Info.plist",
+                                  "samples/ios/NativeOidcSample/NativeOidcSampleApp.swift",
+                                  "samples/ios/NativeOidcSample/ContentView.swift",
+                                  "samples/ios/NativeOidcSample/SampleModel.swift",
+                                  "samples/ios/NativeOidcSample/SampleSettings.swift",
+                                  "samples/ios/.gitignore"), set())
+        self.assertEqual(selected("samples/ios/README.md"), {"test"})
 
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.
