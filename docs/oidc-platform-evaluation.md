@@ -9,6 +9,10 @@ which follow-up work goes into which release. It is an evaluation record, not a
 conformance certification. Nothing here was tested against a live identity
 provider or a physical device (see [Unverified and uncertain](#unverified-and-uncertain)).
 
+The measurements, findings, and file references below describe v0.9.0 and
+are kept as that record. [Status after v0.10.0](#status-after-v0100) lists
+which follow-ups v0.10.0 closed.
+
 ## Baseline and evidence rules
 
 | Item | Value |
@@ -287,6 +291,31 @@ there is no package, no listener, and no execution evidence. Option A would
 promise a Rust API compatibility surface that #64 chose not to publish.
 Revisit after 1.0.0 together with #64, or earlier if a Linux consumer appears;
 option B is the path then.
+
+## Status after v0.10.0
+
+v0.10.0 closed every follow-up in the `v0.10.0` bucket below, and the
+issues this evaluation left to other work:
+
+| Item | Issue | Outcome in v0.10.0 |
+| --- | --- | --- |
+| G1 | [#260](https://github.com/ProjectFlora/NativeOIDC/issues/260) | Validated ID Token claims kept in the state; refreshed ID Tokens checked against them |
+| G2 | [#261](https://github.com/ProjectFlora/NativeOIDC/issues/261) | Issuer identifiers kept and compared exactly, with or without a path |
+| G3 | [#262](https://github.com/ProjectFlora/NativeOIDC/issues/262) | Validated ID Token claims exposed on every surface |
+| G5 | [#264](https://github.com/ProjectFlora/NativeOIDC/issues/264) | Authorization response `iss` checked; required when discovery reports it. Requiring it with explicitly configured endpoints is [#319](https://github.com/ProjectFlora/NativeOIDC/issues/319) (v0.11.0) |
+| G6 | [#265](https://github.com/ProjectFlora/NativeOIDC/issues/265) | Callback and registration error text validated like token error text |
+| G10 | [#269](https://github.com/ProjectFlora/NativeOIDC/issues/269) | Loopback HTTP kept for explicitly configured endpoints, with the reason recorded |
+| G12, D18 | [#272](https://github.com/ProjectFlora/NativeOIDC/issues/272) | Untrusted additional audiences rejected; trusted audiences configurable; `azp` no longer required with several audiences |
+| — | [#246](https://github.com/ProjectFlora/NativeOIDC/issues/246) | Browser-closing behavior documented per platform; the loopback path normalization difference recorded |
+| — | [#253](https://github.com/ProjectFlora/NativeOIDC/issues/253), [#254](https://github.com/ProjectFlora/NativeOIDC/issues/254) | Workflow names aligned; public renames shipped ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)–[#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)) |
+
+The other follow-ups stay open: G4
+([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)), G7
+([#266](https://github.com/ProjectFlora/NativeOIDC/issues/266)), and G8
+([#267](https://github.com/ProjectFlora/NativeOIDC/issues/267)) in
+v0.11.0, and G9 ([#268](https://github.com/ProjectFlora/NativeOIDC/issues/268))
+and G11 ([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) after
+1.0.0.
 
 ## Release bucket proposal
 

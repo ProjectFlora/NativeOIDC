@@ -98,9 +98,11 @@ recorded per environment in the
 [OIDC platform evaluation](oidc-platform-evaluation.md#feature--environment)
 for v0.9.0. In particular, Windows has no standalone discovery or dynamic
 registration, the Apple and Android adapters leave the logout browser to the
-host, and in v0.9.0 no surface exposes the validated ID Token claims; the
-next release adds them on every surface
-([#262](https://github.com/ProjectFlora/NativeOIDC/issues/262)).
+host. v0.9.0 exposed the validated ID Token claims on no surface; v0.10.0
+exposes them on every surface
+([#262](https://github.com/ProjectFlora/NativeOIDC/issues/262)), and the
+evaluation's [status after v0.10.0](oidc-platform-evaluation.md#status-after-v0100)
+lists the other changes.
 
 Alignment means that every declared distribution target is built and packaged,
 runtime minimums agree across documentation and build configuration, and tests
