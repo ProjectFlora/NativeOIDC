@@ -28,6 +28,29 @@ should use an app-side wrapper, as described in the
 [Swift guide](swift-guide.md#objective-c-interoperability) (Objective-C) or the
 shared user guide for Java/Kotlin ([user-guide.md](user-guide.md)).
 
+## Sample apps
+
+Each sample is a standalone app that uses a published SDK release, not the
+repository sources. It takes the issuer, client ID, redirect URI, and scopes
+as settings (in the app's UI, or on the command line on Windows), runs the authorization code flow with PKCE in the system
+browser, receives the callback, and shows the result. Every sample also runs
+against a local mock provider, so you can try the flow before registering a
+client with your own provider. No sample contains a client secret or other
+credentials.
+
+| Platform | Sample | Browser and callback |
+| --- | --- | --- |
+| iOS/iPadOS (Swift) | [`samples/ios/`](../samples/ios/README.md) | `ASWebAuthenticationSession`, custom URL scheme |
+| macOS (Swift) | [`samples/macos/`](../samples/macos/README.md) | Default browser, IPv4 loopback |
+| Android (Kotlin) | [`samples/android/`](../samples/android/README.md) | Custom Tab, custom URL scheme |
+| Windows (C++ and .NET) | [`samples/windows/`](../samples/windows/README.md) | Default browser, IPv4 loopback |
+
+Each sample's README gives the SDK version it uses, how to register the
+callback, how to build and launch it, how cancellation and errors are handled,
+and the environment it was verified in. CI does not build the samples; a
+maintainer updates them to each new release (see the
+[release procedure](releasing.md#update-the-sample-apps)).
+
 ## API reference
 
 Run `cargo doc --locked --no-deps --open` from the repository. The crate index

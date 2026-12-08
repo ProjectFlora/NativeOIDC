@@ -198,6 +198,16 @@ three statuses, and the text is untrusted — the samples show it as-is but
 never act on it. The guides' sections on cancellation, errors, and lifecycle
 describe the categories and the process constraints.
 
+## Verified environment
+
+Both apps were verified with NativeOIDC 0.9.0 (the published
+`native-oidc-windows-0.9.0.zip`, checked against `SHA256SUMS`), built in
+Release on Windows x64 build 26300 with MSVC 19.52, Windows SDK 10.0.26100.0,
+and the .NET 8.0.34 runtime. Each app ran against a fresh instance of the
+local mock provider: Chrome opened the authorization endpoint, the app
+received the loopback callback and exchanged the code, and both apps printed
+`Signed in.` and exited with 0.
+
 ## Security notes
 
 - No client secret belongs in these apps or in your provider registration for

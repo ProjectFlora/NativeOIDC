@@ -12,7 +12,7 @@ creates the tag itself (see [Why CI creates the tag](#why-ci-creates-the-tag)).
 | 1. Prepare | Pull request to `main` | Version, changelog, and docs updated |
 | 2. Candidate run | Release workflow, `publish: false` | All packages built and consumer-validated; nothing published |
 | 3. Publish run | Release workflow from `main`, `publish: true` | Release commit, `vX.Y.Z` tag, GitHub Release with assets and `SHA256SUMS`, and the Android library on Maven Central |
-| 4. Verify | Published release consumer validation workflow; real system-browser verification on a Mac and a Windows machine | Published assets and the Swift package resolve and build; the published documentation set matches its commit; the real-browser result is recorded |
+| 4. Verify | Published release consumer validation workflow; real system-browser verification on a Mac and a Windows machine; sample app update | Published assets and the Swift package resolve and build; the published documentation set matches its commit; the real-browser result is recorded; a pull request updates the sample apps |
 
 Every release run — a candidate or a publish — starts with a key server
 check: it derives the fingerprint of every primary key in the
@@ -294,6 +294,34 @@ CI does not open a real system browser on macOS or Windows. Run the
 and a Windows machine at the `vX.Y.Z` tag (on Windows, with the published
 `native-oidc-windows-X.Y.Z.zip`), and record the result in the release
 tracking issue in the format that document gives.
+
+### Update the sample apps
+
+The [sample apps](README.md#sample-apps) use a published release, and no CI
+job builds them, so they do not follow a new release on their own. The Swift
+samples pin a minor line (`upToNextMinor`), so they pick up a patch release
+but not a new minor release. After a minor release is published, and after a
+patch release that the samples should require, open a pull request that
+updates every sample to `X.Y.Z`:
+
+| Sample | Pinned version |
+| --- | --- |
+| `samples/ios` | `minimumVersion` in `NativeOidcSample.xcodeproj/project.pbxproj` |
+| `samples/macos` | `.upToNextMinor(from:)` in `Package.swift` |
+| `samples/android` | The default `nativeOidcVersion` in `app/build.gradle.kts` |
+| `samples/windows` | The default package directory in `cpp/CMakeLists.txt` and `dotnet/NativeOidcSample.csproj` |
+
+In the same pull request:
+
+- Update the versions, asset names, and download links in each sample's
+  README.
+- Adapt the sample sources to the public API changes in the release (for
+  example, the renames in the [naming audit](naming-audit.md)). The comments
+  that mention the old pinned line mark the places to change.
+- Run each sample's flow against the local mock provider, as its README
+  describes, and update its "Verified environment" section with the version
+  and the environment used. Record what you could not run, instead of
+  leaving the old record.
 
 ## License notices
 

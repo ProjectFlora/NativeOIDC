@@ -168,6 +168,18 @@ sample pins the 0.9 line, so it uses the 0.9 name, and the bump updates it.
 Provider error descriptions are untrusted diagnostic text: the sample shows
 them as-is but never acts on them.
 
+## Verified environment
+
+The sample was verified with NativeOIDC 0.9.0 (the published package) on
+macOS 27.2.1 (Apple silicon) with Swift 6.4.2: `swift build` completed and the
+app launched and showed its window. The browser flow was verified at the SDK
+level with the [real system-browser check](../../docs/real-browser-verification.md),
+which runs the same `MacOSAuthorizationAdapter` path as the sample: Chrome
+158, the default browser, opened the authorization endpoint of the local mock
+provider, and the SDK validated the loopback callback and exchanged the code.
+The run inside the app (the token summary, Cancel, and a second sign-in) has
+not been recorded yet.
+
 ## Security notes
 
 - No client secret belongs in this app or in your provider registration for
