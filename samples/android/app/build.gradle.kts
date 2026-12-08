@@ -29,7 +29,7 @@ dependencies {
     // The published AAR from Maven Central. Override the version with
     // -PnativeOidcVersion=X.Y.Z, or consume a locally built AAR (for example
     // native/android's assembleRelease output) with -PnativeOidcAar=/path/to/aar.
-    val nativeOidcVersion = (project.findProperty("nativeOidcVersion") as String?) ?: "0.9.0"
+    val nativeOidcVersion = (project.findProperty("nativeOidcVersion") as String?) ?: "0.10.0"
     val nativeOidcAar = project.findProperty("nativeOidcAar") as String?
 
     if (nativeOidcAar != null) {

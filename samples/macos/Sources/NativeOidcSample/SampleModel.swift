@@ -112,11 +112,7 @@ final class SampleModel: ObservableObject {
     ) async throws -> FfiServiceConfiguration {
         if settings.useMockProvider {
             guard let base = settings.mockBaseURLTrimmed else {
-                // The published 0.9.x bindings name the caller-input case
-                // `InvalidRequest`; v0.10.0 renames it to `InvalidInput`
-                // (docs/naming-audit.md, #291). The sample pins the 0.9
-                // line, so it uses the 0.9 name; the bump updates it.
-                throw FfiError.InvalidRequest("the mock provider's base URL is empty")
+                throw FfiError.InvalidInput("the mock provider's base URL is empty")
             }
             statusText = "Contacting the mock provider at \(base) ..."
             return try FfiServiceConfiguration(
@@ -212,9 +208,7 @@ final class SampleModel: ObservableObject {
                 + (description.map {
                     "\nDescription (untrusted diagnostic text): \($0)"
                 } ?? "")
-        case .InvalidRequest(let message):
-            // v0.10.0 renames this case to `InvalidInput`
-            // (docs/naming-audit.md, #291); the sample pins the 0.9 line.
+        case .InvalidInput(let message):
             statusText = "Failed: invalid caller input."
             resultText =
                 "\(message)\nCheck the configuration values (issuer, client ID, redirect URI, scopes); the Swift guide's error table explains every SDK error case."
@@ -226,12 +220,6 @@ final class SampleModel: ObservableObject {
             statusText = "Failed: an endpoint returned an unexpected status."
             resultText =
                 "HTTP status \(status). Check the provider's endpoints and whether the provider is reachable."
-        case .Transport:
-            // The published 0.9.x bindings carry a payload-less `Transport`
-            // case; v0.10.0 merges it into `TransportFailure(String)`.
-            statusText = "Failed: the HTTP transport failed."
-            resultText =
-                "If you are using your own provider, check the issuer URL and the network connection."
         case .TransportFailure(let message):
             statusText = "Failed: the HTTP transport failed."
             resultText =

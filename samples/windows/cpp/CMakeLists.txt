@@ -1,7 +1,7 @@
 # NativeOIDC Windows sample (C++): authorization code + PKCE through the
 # system browser, against the published native-oidc-windows package.
 #
-# The package directory defaults to third_party/native-oidc-windows-0.9.0
+# The package directory defaults to third_party/native-oidc-windows-0.10.0
 # next to this file; point -DNATIVE_OIDC_PACKAGE at another extracted ZIP
 # to build against a different version. See ../README.md.
 
@@ -12,7 +12,7 @@ if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "NativeOIDC for Windows requires an x64 MSVC build")
 endif()
 
-set(NATIVE_OIDC_PACKAGE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/native-oidc-windows-0.9.0"
+set(NATIVE_OIDC_PACKAGE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/native-oidc-windows-0.10.0"
     CACHE PATH "Extracted native-oidc-windows ZIP")
 
 add_library(native_oidc SHARED IMPORTED)
