@@ -130,6 +130,18 @@ The sample maps the SDK and adapter error types to on-screen hints
 explains every type. Provider error descriptions are untrusted diagnostic
 text: the sample shows them as-is but never acts on them.
 
+## Verified environment
+
+The mock flow was verified with NativeOIDC 0.9.0 (the published Maven Central
+AAR), and the sample also built against a 0.10.0 candidate AAR built from
+`native/android`. The environment was an API 35 arm64 emulator (Google APIs
+image) with Chrome, JDK 17 (Temurin 17.0.21), AGP 8.11.1, and Kotlin 2.2.20
+(compile and target SDK 35, minSdk 28). The checks covered the Custom Tab, the
+callback, and the displayed token response, and a transport error from an
+unreachable issuer. The explicit cancel path is covered by the library's own
+emulator test (`AndroidExplicitCancelTest`), which uses the same
+`adapter.cancel()` call as the sample.
+
 ## Security notes
 
 - No client secret belongs in this app or in your provider registration for
