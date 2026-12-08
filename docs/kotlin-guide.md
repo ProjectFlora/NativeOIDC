@@ -6,7 +6,7 @@ Android-specific setup and Kotlin calls. Behavior shared by every language
 described once in the [shared user guide](user-guide.md) and is not repeated
 here. The [API coverage matrix](api-coverage.md) lists every operation.
 
-The guide targets the published **v0.9.0** release. Check the matching tag
+The guide targets the published **v0.10.0** release. Check the matching tag
 when you install another version: requirements on current `main` can postdate
 a release, and the [support matrix](support-matrix.md) records them.
 
@@ -15,7 +15,7 @@ wrapper in the app (see [Java hosts](#java-hosts)).
 
 ## 1. Versions, installation, and imports
 
-| Item | v0.9.0 |
+| Item | v0.10.0 |
 | --- | --- |
 | Language | Kotlin (coroutines); Java through an app-side Kotlin wrapper |
 | Minimum SDK | API 28 (Android 9). Gradle rejects an app with a lower `minSdk` when it merges the library manifest |
@@ -42,7 +42,7 @@ dependencies:
 
 ```kotlin
 dependencies {
-    implementation("net.project-flora.nativeoidc:native-oidc-android:0.9.0")
+    implementation("net.project-flora.nativeoidc:native-oidc-android:0.10.0")
 }
 ```
 
@@ -50,11 +50,11 @@ dependencies {
 
 Use this channel for releases before v0.7.0, which are not on Maven Central,
 or when Maven Central is unavailable. Download the AAR and
-`SHA256SUMS` from the [v0.9.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.9.0)
+`SHA256SUMS` from the [v0.10.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.10.0)
 and verify the checksum from the download directory:
 
 ```sh
-grep -F '  native-oidc-android-0.9.0.aar' SHA256SUMS | shasum -a 256 -c -
+grep -F '  native-oidc-android-0.10.0.aar' SHA256SUMS | shasum -a 256 -c -
 ```
 
 Copy the AAR into the app's `libs` directory. A raw AAR has no dependency
@@ -62,7 +62,7 @@ metadata, so declare the runtime dependencies yourself:
 
 ```kotlin
 dependencies {
-    implementation(files("libs/native-oidc-android-0.9.0.aar"))
+    implementation(files("libs/native-oidc-android-0.10.0.aar"))
     implementation("net.java.dev.jna:jna:5.12.0@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("androidx.browser:browser:1.8.0")
@@ -135,6 +135,28 @@ import uniffi.native_oidc.FfiEndSessionSession
 Generated objects such as `FfiServiceConfiguration` and
 `FfiAuthenticationState` hold native resources. They implement
 `AutoCloseable`; call `close()` (or `use { }`) when you no longer need one.
+
+### Migrating from v0.9.0
+
+The changes that apply to every surface (saved state, the exact issuer,
+additional ID Token audiences, refreshed ID Tokens, the authorization
+response `iss`, and provider error text) are in the [shared user
+guide](user-guide.md#migrating-from-v090). In Kotlin code:
+
+- `FfiException.InvalidRequest` is `FfiException.InvalidInput`
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)).
+- `FfiException.Transport` is removed. Handle transport failures in the
+  `TransportFailure` branch, and throw `FfiException.TransportFailure(message)`
+  from a custom `NativeHttpTransport`
+  ([#292](https://github.com/ProjectFlora/NativeOIDC/issues/292)).
+- `withOidcValidationEndpoints(issuer, jwksUri)` is
+  `withIdTokenValidation(issuer, jwksUri)`, with the same arguments; the old
+  name is not kept
+  ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)).
+- `FfiServiceConfiguration.issuer()` returns the identifier as given.
+- New: `withTrustedAudiences(audiences)` (see
+  [Provider configuration](#provider-configuration)) and
+  `FfiAuthenticationState.idTokenClaims()` (see section 3).
 
 ## 2. Configuration, transport, and callback registration
 
@@ -734,10 +756,10 @@ Commands:
 
 ```sh
 # Against the published Maven Central artifact
-./native/android/gradlew -p native/consumer-smoke/android -PnativeOidcVersion=0.9.0 --refresh-dependencies connectedDebugAndroidTest
+./native/android/gradlew -p native/consumer-smoke/android -PnativeOidcVersion=0.10.0 --refresh-dependencies connectedDebugAndroidTest
 
 # Against a downloaded or locally built release AAR
-scripts/check-android-release-consumer.sh native-oidc-android-0.9.0.aar
+scripts/check-android-release-consumer.sh native-oidc-android-0.10.0.aar
 
 # Library module tests (unit, then emulator)
 ./native/android/gradlew -p native/android testDebugUnitTest
@@ -759,10 +781,12 @@ Recorded results, by tested revision:
   each head commit and the local runs listed in
   [PR #220](https://github.com/ProjectFlora/NativeOIDC/pull/220).
 - Maven Central artifact (`-PnativeOidcVersion=0.8.0`): not run.
-- v0.9.0: the results above are for v0.8.0 and the listed revisions. The
+- v0.10.0: the results above are for v0.8.0 and the listed revisions. The
   published v0.9.0 results (release consumer validation, including the
   Maven Central artifact) are recorded in the release tracking issue
-  [#241](https://github.com/ProjectFlora/NativeOIDC/issues/241).
+  [#241](https://github.com/ProjectFlora/NativeOIDC/issues/241), and the
+  v0.10.0 results will be recorded in
+  [#273](https://github.com/ProjectFlora/NativeOIDC/issues/273).
 
 ### Coverage by operation
 

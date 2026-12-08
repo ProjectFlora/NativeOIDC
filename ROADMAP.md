@@ -224,7 +224,24 @@ None.
   feature set or compatibility guarantees are complete. They may be published
   as regular GitHub Releases while known gaps remain; release notes must state
   the status and limitations.
-- v0.9.0 is the current implementation snapshot. It publishes the
+- v0.10.0 is the current implementation snapshot. It ships the changes
+  that alter the saved state JSON, the public API, or which responses are
+  accepted, so they are validated in a published release before the v1.0.0
+  candidate: the validated ID Token claims on every surface
+  ([#262](https://github.com/ProjectFlora/NativeOIDC/issues/262)), refreshed
+  ID Tokens checked against the original claims
+  ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)), exact
+  issuer identifiers
+  ([#261](https://github.com/ProjectFlora/NativeOIDC/issues/261)), the
+  authorization response `iss` check
+  ([#264](https://github.com/ProjectFlora/NativeOIDC/issues/264)), trusted
+  ID Token audiences
+  ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)), stricter
+  provider error text
+  ([#265](https://github.com/ProjectFlora/NativeOIDC/issues/265)), and the
+  public renames from the naming audit
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)–[#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)),
+  on top of v0.9.0, which publishes the
   version-matched documentation set with the Swift, Kotlin, Windows C++,
   and Windows .NET guides
   ([#89](https://github.com/ProjectFlora/NativeOIDC/issues/89)), makes the

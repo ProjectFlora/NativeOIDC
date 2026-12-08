@@ -487,6 +487,62 @@ and present provider descriptions as untrusted diagnostic text. Apply host retry
 policy to transient failures; validation errors need investigation rather than
 blind retries. See the [Windows contract](windows-api.md) for exact statuses.
 
+## Migrating from v0.9.0
+
+v0.10.0 changes the public API, the Windows C ABI names, and which responses
+are accepted. This section lists the changes that apply to every surface.
+Each language guide lists its own renames and code changes: the
+[Swift](swift-guide.md#migrating-from-v090),
+[Kotlin](kotlin-guide.md#migrating-from-v090),
+[Windows C++](windows-cpp-guide.md#migrating-from-v090), and
+[Windows .NET](windows-dotnet-guide.md#migrating-from-v090) guides. The repository's `CHANGELOG.md` lists every change.
+
+- **Saved state**: state saved by v0.9.0 is restored without
+  reauthentication. It has no `id_token_claims`; v0.10.0 takes them from the
+  stored ID Token (see [Save, restore, and refresh](#save-restore-and-refresh)).
+  v0.9.0 ignores the new key, so state saved by v0.10.0 can still be read
+  if an app is rolled back.
+- **Issuer identifier**: the issuer is kept exactly as given, and no
+  trailing slash is added. If you passed `https://idp.example` for a
+  provider whose issuer is `https://idp.example/`, pass the provider's exact
+  identifier now (see
+  [Configure a native public client](#configure-a-native-public-client),
+  [#261](https://github.com/ProjectFlora/NativeOIDC/issues/261)).
+- **Additional ID Token audiences**: an ID Token whose `aud` contains a value
+  other than the client ID is rejected unless the host lists that value as a
+  trusted audience. In v0.9.0 such tokens were accepted when their `azp` was
+  the client ID. If your provider adds audiences, list the ones you trust
+  ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
+- **Refreshed ID Tokens**: a refreshed ID Token with a different `iss`,
+  `sub`, or `aud` is rejected, and the state is unchanged. `auth_time` is
+  compared only when both the original and the refreshed ID Token contain
+  it: a different value is rejected, a refreshed ID Token without it keeps
+  the original value, and one that adds it to an original without it is
+  accepted ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)).
+  ID Tokens with an `auth_time` that is not a non-negative integer, an `acr`
+  that is not a string, or an `amr` that is not an array of strings are
+  rejected.
+- **Authorization response `iss`**: with a configured issuer, a callback
+  whose `iss` differs from the issuer is rejected as an invalid
+  authorization response, including error callbacks. A callback without
+  `iss` is rejected when discovery reports that the provider sends it. A
+  validated `iss` no longer appears in the response's additional parameters
+  ([#264](https://github.com/ProjectFlora/NativeOIDC/issues/264)).
+- **Provider error text**: an authorization callback whose error text
+  contains a control character, a non-ASCII byte, `"`, or `\` is rejected as
+  an invalid authorization response, and a registration error response with
+  such text is reported by its HTTP status
+  ([#265](https://github.com/ProjectFlora/NativeOIDC/issues/265)).
+- **Signed-in user**: the validated ID Token claims are available on every
+  surface. Use them instead of decoding the JWT (see
+  [Identify the signed-in user](#identify-the-signed-in-user),
+  [#262](https://github.com/ProjectFlora/NativeOIDC/issues/262)).
+- **Renames**: the caller-input error is `InvalidInput` on every surface
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)), and
+  `with_oidc_validation_endpoints` is `with_id_token_validation`
+  ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)). Match
+  error variants, not error messages: the message text changed too.
+
 ## Structure for the language guides
 
 The follow-up guides use this common sequence, with concrete imports, request

@@ -82,7 +82,7 @@ includes the Windows Rust module.
 Repository documentation describes the source revision being read. Use the
 matching tag when installing a published release: current main's OS minimums,
 API additions, and packaging fixes may postdate that release. See the
-[support matrix](support-matrix.md) and [release downloads](../README.md#download-and-verify-v080).
+[support matrix](support-matrix.md) and [release downloads](../README.md#download-and-verify-v0100).
 Swift Package Manager is available from v0.5.0
 ([#82](https://github.com/ProjectFlora/NativeOIDC/issues/82)). Maven Central
 is available from v0.7.0
@@ -103,7 +103,8 @@ and [interoperability limits](live-idp-interoperability.md) before treating an
 example or CI fixture as a compatibility guarantee. The
 [OIDC platform evaluation](oidc-platform-evaluation.md) records, for v0.9.0,
 the feature coverage per environment, the differences from the
-specifications, and the release each follow-up belongs to. The
+specifications, the release each follow-up belongs to, and which of them
+v0.10.0 closed. The
 [naming audit](naming-audit.md) records the names that did not match their
 behavior and the release each public rename belongs to.
 
