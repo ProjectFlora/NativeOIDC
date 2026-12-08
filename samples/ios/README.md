@@ -42,8 +42,8 @@ end-session.
 
 - Xcode 16 or later, with the iOS 18 SDK or later (the project uses the Xcode
   16 project format). The app targets iOS/iPadOS 18 or later.
-- The published NativeOIDC Swift package. The project pins the released 0.9
-  line ("Up to Next Minor Version" from `0.9.0`).
+- The published NativeOIDC Swift package. The project pins the released 0.10
+  line ("Up to Next Minor Version" from `0.10.0`).
 - For the simulator: an Apple silicon Mac. The package's simulator slice is
   arm64-only, so the project excludes `x86_64` from simulator builds.
 - For a device: an Apple developer team to sign the app (below).
@@ -169,7 +169,7 @@ in the same way as closing the sheet.
 
 ## Errors
 
-The core throws the `FfiError` cases (`InvalidRequest`, `InvalidResponse`,
+The core throws the `FfiError` cases (`InvalidInput`, `InvalidResponse`,
 `AuthorizationServer(code, description)`, `HttpStatus`, `TransportFailure`,
 `Cancelled`, `Clock`, `Randomness`, `Internal`). The adapter adds
 `IOSAuthorizationAdapterError`: session already running, session could not
@@ -177,13 +177,17 @@ start, invalid authorization URL, invalid callback URL (for example an `http`
 redirect), and missing callback URL. The sample maps each of them to an
 on-screen hint. The guide's error table
 ([Swift user guide, "Cancellation and errors"](../../docs/swift-guide.md#cancellation-and-errors))
-explains every case. v0.10.0 renames `InvalidRequest` to `InvalidInput`
-([naming audit](../../docs/naming-audit.md), #291). The sample pins the 0.9
-line, so it uses the 0.9 name, and the version bump updates it. Provider error
+explains every case. `InvalidInput` was named `InvalidRequest` before v0.10.0
+([naming audit](../../docs/naming-audit.md), #291). Provider error
 descriptions are untrusted diagnostic text: the sample shows them as-is and
 never acts on them.
 
 ## Verified environment
+
+NativeOIDC 0.10.0 has not been run in this sample yet: the version pin and
+the sources were updated for v0.10.0 (the `InvalidInput` rename and the
+removed `Transport` case) without a Xcode build. The last recorded run, with
+NativeOIDC 0.9.0, follows.
 
 The mock flow was verified with NativeOIDC 0.9.0 (the published package),
 Xcode 27.2 (27B52), and an iPhone 17 simulator running iOS 27.2, on macOS 27.2.1

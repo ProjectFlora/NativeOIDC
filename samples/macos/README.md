@@ -40,7 +40,7 @@ production patterns.
 
 - macOS 15 or later and a Swift 6.0+ toolchain (Xcode 16+).
 - The published NativeOIDC Swift package: the sample's manifest pins the
-  released 0.9 line with `.upToNextMinor(from: "0.9.0")`.
+  released 0.10 line with `.upToNextMinor(from: "0.10.0")`.
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "My own provider" mode: a **public client** registration at that
@@ -75,7 +75,7 @@ swift run NativeOidcSample
 ```
 
 The SDK dependency resolves from the published package
-(`https://github.com/ProjectFlora/NativeOIDC`, 0.9.x by default). For SDK
+(`https://github.com/ProjectFlora/NativeOIDC`, 0.10.x by default). For SDK
 development against a local checkout, edit `samples/macos/Package.swift` and
 replace the URL dependency with a path dependency:
 
@@ -155,20 +155,23 @@ endpoints; your own provider uses discovery from the issuer.
 
 ## Errors
 
-The core throws the `FfiError` cases (`InvalidRequest`, `InvalidResponse`,
+The core throws the `FfiError` cases (`InvalidInput`, `InvalidResponse`,
 `AuthorizationServer(code, description)`, `HttpStatus`, `TransportFailure`,
 `Cancelled`, `Clock`, `Randomness`, `Internal`); the adapter adds
 `MacOSAuthorizationAdapterError` (session already running, browser could not be
 opened, invalid authorization URL, invalid loopback redirect, malformed
 loopback request). The sample maps them to on-screen hints. The guide's error
 table ([Swift user guide, "Cancellation and errors"](../../docs/swift-guide.md#cancellation-and-errors))
-explains every case; note that v0.10.0 renames `InvalidRequest` to
-`InvalidInput` ([naming audit](../../docs/naming-audit.md), #291) — the
-sample pins the 0.9 line, so it uses the 0.9 name, and the bump updates it.
-Provider error descriptions are untrusted diagnostic text: the sample shows
+explains every case. `InvalidInput` was named `InvalidRequest` before v0.10.0
+([naming audit](../../docs/naming-audit.md), #291). Provider error descriptions are untrusted diagnostic text: the sample shows
 them as-is but never acts on them.
 
 ## Verified environment
+
+NativeOIDC 0.10.0 has not been run in this sample yet: the version pin and
+the sources were updated for v0.10.0 (the `InvalidInput` rename and the
+removed `Transport` case) without a macOS build. The last recorded run, with
+NativeOIDC 0.9.0, follows.
 
 The sample was verified with NativeOIDC 0.9.0 (the published package) on
 macOS 27.2.1 (Apple silicon) with Swift 6.4.2: `swift build` completed and the

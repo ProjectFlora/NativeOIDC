@@ -211,19 +211,12 @@ struct CancellationDeleter {
 };
 using CancellationPtr = std::unique_ptr<NativeOidcWindowsCancellationHandle, CancellationDeleter>;
 
-// The sample uses the result API names of the published v0.9.0 package
-// (NativeOidcWindowsAuthorizationResult,
-// native_oidc_windows_authorization_result_*, NATIVE_OIDC_WINDOWS_AUTHORIZATION_*),
-// because that is the documented default package. v0.10.0 renamed them
-// (NativeOidcWindowsResult, native_oidc_windows_result_*,
-// NATIVE_OIDC_WINDOWS_STATUS_*) and keeps the v0.9.0 names as deprecated
-// aliases, so the same source builds against both.
 struct ResultDeleter {
-    void operator()(NativeOidcWindowsAuthorizationResult* result) const noexcept {
-        native_oidc_windows_authorization_result_free(result);
+    void operator()(NativeOidcWindowsResult* result) const noexcept {
+        native_oidc_windows_result_free(result);
     }
 };
-using ResultPtr = std::unique_ptr<NativeOidcWindowsAuthorizationResult, ResultDeleter>;
+using ResultPtr = std::unique_ptr<NativeOidcWindowsResult, ResultDeleter>;
 
 enum class OperationStatus { Success, Error, Cancelled };
 
@@ -235,17 +228,17 @@ struct OperationResult {
 };
 
 // Copies the status and value, then frees the result.
-OperationResult take_result(NativeOidcWindowsAuthorizationResult* raw) {
+OperationResult take_result(NativeOidcWindowsResult* raw) {
     const ResultPtr result(raw);
     if (!result) {
         return {OperationStatus::Error, "the operation returned no result"};
     }
-    const char* value = native_oidc_windows_authorization_result_value(result.get());
+    const char* value = native_oidc_windows_result_value(result.get());
     std::string copy = value != nullptr ? value : "";
-    switch (native_oidc_windows_authorization_result_status(result.get())) {
-    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_SUCCESS:
+    switch (native_oidc_windows_result_status(result.get())) {
+    case NATIVE_OIDC_WINDOWS_STATUS_SUCCESS:
         return {OperationStatus::Success, std::move(copy)};
-    case NATIVE_OIDC_WINDOWS_AUTHORIZATION_CANCELLED:
+    case NATIVE_OIDC_WINDOWS_STATUS_CANCELLED:
         return {OperationStatus::Cancelled, std::move(copy)};
     default:
         return {OperationStatus::Error, std::move(copy)};
