@@ -234,7 +234,15 @@ not, and accepts loopback HTTP revocation endpoints. The published
 publishes the complete, version-matched documentation set with the Swift,
 Kotlin, Windows C++, and Windows .NET guides, makes the Android adapter use
 the custom-scheme fallback instead of failing when an App Link is set on
-API 28–30, and publishes the exact GitHub Release AAR to Maven Central.
+API 28–30, and publishes the exact GitHub Release AAR to Maven Central. The
+published
+[v0.10.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.10.0)
+ships the pre-1.0 protocol and API changes: it exposes the validated ID Token
+claims on every surface, checks refreshed ID Tokens and the authorization
+response `iss`, rejects untrusted additional ID Token audiences, accepts issuer
+identifiers without a path, and renames public API whose names did not match
+their behavior (see the
+[migration notes](docs/user-guide.md#migrating-from-v090)).
 The release workflow is dispatched manually with a SemVer version that matches
 the crate version. A run without `publish` validates and packages a release
 candidate. A `publish` run must be dispatched from `main`: it writes the Apple
@@ -282,18 +290,18 @@ For SPM, change the package URL and the product name together, for example
 release is breaking, `.upToNextMinor(from: "0.6.0")` does not move to v0.7.0
 on its own.
 
-## Download and verify v0.9.0
+## Download and verify v0.10.0
 
 The following versioned assets are available from GitHub Releases, independently
 of the temporary CI validation artifacts:
 
 | Asset | Download |
 | --- | --- |
-| Apple XCFramework and generated Swift API | [NativeOIDC-Apple-0.9.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.9.0/NativeOIDC-Apple-0.9.0.zip) |
-| Android AAR | [native-oidc-android-0.9.0.aar](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.9.0/native-oidc-android-0.9.0.aar) |
-| Windows DLL/C ABI and C++/.NET interop files | [native-oidc-windows-0.9.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.9.0/native-oidc-windows-0.9.0.zip) |
-| Documentation set: guides, references, examples, and the Rust API reference | [NativeOIDC-Docs-0.9.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.9.0/NativeOIDC-Docs-0.9.0.zip) |
-| SHA-256 checksums for all four assets | [SHA256SUMS](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.9.0/SHA256SUMS) |
+| Apple XCFramework and generated Swift API | [NativeOIDC-Apple-0.10.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.10.0/NativeOIDC-Apple-0.10.0.zip) |
+| Android AAR | [native-oidc-android-0.10.0.aar](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.10.0/native-oidc-android-0.10.0.aar) |
+| Windows DLL/C ABI and C++/.NET interop files | [native-oidc-windows-0.10.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.10.0/native-oidc-windows-0.10.0.zip) |
+| Documentation set: guides, references, examples, and the Rust API reference | [NativeOIDC-Docs-0.10.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.10.0/NativeOIDC-Docs-0.10.0.zip) |
+| SHA-256 checksums for all four assets | [SHA256SUMS](https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.10.0/SHA256SUMS) |
 
 From v0.9.0, `NativeOIDC-Docs-<version>.zip` replaces
 `NativeOIDC-API-Docs-<version>.zip`, which releases up to v0.8.0 publish
@@ -310,7 +318,7 @@ Download the desired asset and `SHA256SUMS` from the same release. For example,
 from the directory containing the Android AAR and checksum file:
 
 ```sh
-grep -F '  native-oidc-android-0.9.0.aar' SHA256SUMS | shasum -a 256 -c -
+grep -F '  native-oidc-android-0.10.0.aar' SHA256SUMS | shasum -a 256 -c -
 ```
 
 Use the exact downloaded asset name when verifying another package. GitHub
@@ -427,8 +435,8 @@ host-side smoke of the generated API, and builds for the iOS simulator.
 ## Apple binary package
 
 - Build a package for a specific version with
-  `scripts/package-apple-xcframework.sh 0.9.0`. It creates
-  `target/apple/release-package/NativeOIDC-Apple-0.9.0.zip`, containing an
+  `scripts/package-apple-xcframework.sh 0.10.0`. It creates
+  `target/apple/release-package/NativeOIDC-Apple-0.10.0.zip`, containing an
   `NativeOIDC.xcframework` with static Rust libraries for iOS device,
   iOS simulator, and universal macOS, the generated Swift API source, the
   platform adapters (the same sources the Swift package target compiles),
@@ -442,7 +450,7 @@ host-side smoke of the generated API, and builds for the iOS simulator.
   first.
   The CI `apple-xcframework` artifact is for validation and expires after
   14 days. Use the published Apple archive and `SHA256SUMS` linked in
-  [Download and verify v0.9.0](#download-and-verify-v090) for distribution.
+  [Download and verify v0.10.0](#download-and-verify-v0100) for distribution.
 
 ## Apple Swift Package Manager (SPM)
 
@@ -454,7 +462,7 @@ product. The package supports iOS/iPadOS 18 and later and macOS 15 and later.
 
 In Xcode, choose **File > Add Package Dependencies...**, enter
 `https://github.com/ProjectFlora/NativeOIDC`, set **Dependency Rule** to
-**Up to Next Minor Version** from `0.9.0`, and add the `NativeOIDC` library
+**Up to Next Minor Version** from `0.10.0`, and add the `NativeOIDC` library
 to your app target.
 
 In a `Package.swift` manifest, add the package dependency and the
@@ -464,7 +472,7 @@ In a `Package.swift` manifest, add the package dependency and the
 dependencies: [
     .package(
         url: "https://github.com/ProjectFlora/NativeOIDC",
-        .upToNextMinor(from: "0.9.0")
+        .upToNextMinor(from: "0.10.0")
     ),
 ],
 targets: [
@@ -595,15 +603,15 @@ the adapter.
 
   Earlier versions are available only as GitHub Release assets, as described
   in the next item.
-- Download `native-oidc-android-0.9.0.aar` from the
-  [published release](#download-and-verify-v090), verify its checksum, and copy
+- Download `native-oidc-android-0.10.0.aar` from the
+  [published release](#download-and-verify-v0100), verify its checksum, and copy
   it into the Android app's `libs` directory.
   Because a raw AAR has no dependency metadata, also declare the runtime
   dependencies used by this module:
 
   ```kotlin
   dependencies {
-      implementation(files("libs/native-oidc-android-0.9.0.aar"))
+      implementation(files("libs/native-oidc-android-0.10.0.aar"))
       implementation("net.java.dev.jna:jna:5.12.0@aar")
       implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
       implementation("androidx.browser:browser:1.8.0")
@@ -692,7 +700,7 @@ the adapter.
   Swift and Kotlin bindings reproducibly; do not hand-edit generated files.
 - v0.5.0 publishes a versioned Apple XCFramework archive, Android AAR,
   Windows DLL/C ABI package, API reference, and `SHA256SUMS` as
-  [GitHub Release assets](#download-and-verify-v090). The
+  [GitHub Release assets](#download-and-verify-v0100). The
   XCFramework contains the generated
   Swift API and Rust library for the documented Apple targets; the AAR contains
   the generated Kotlin API and Rust libraries for Android `arm64-v8a` and
