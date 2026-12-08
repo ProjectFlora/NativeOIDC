@@ -14,6 +14,9 @@ Foundation. Up to v0.6.0 the project was named AppAuth-Rust; see
 
 See the [documentation index](docs/README.md) for platform installation guides,
 the shared authentication-state lifecycle, and public API coverage by language.
+To try sign-in with a published release before you integrate it, start from
+the [sample apps](docs/README.md#sample-apps) for iOS/iPadOS, macOS, Android,
+and Windows.
 
 ## Initial scope
 
