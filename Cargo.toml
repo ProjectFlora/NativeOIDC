@@ -38,8 +38,11 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+# getrandom provides the rand_core 0.10 system RNG that rsa 0.10 key
+# generation takes.
+getrandom = { version = "0.4", features = ["sys_rng"] }
 ring = "0.17"
-rsa = { version = "0.9", features = ["sha2"] }
+rsa = "0.10"
 
 [[bin]]
 name = "uniffi-bindgen"
