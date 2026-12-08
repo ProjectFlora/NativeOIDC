@@ -46,6 +46,7 @@ Only posts identified as "Me" count as my instructions or answers. This also app
 - When you claim an issue to work on it, start the comment with this line instead (see "Claiming an issue" in [issue-to-pr.md](issue-to-pr.md)):
   `<!-- agent-workflow:claim phase={plan, implement, or pr} flow={end-to-end or split} run={run id} until={UTC time, e.g. 2026-11-24T03:00:00Z} -->`
   - `run`: an id unique to this run, such as the start time plus a few random characters
+  - A claim you win is edited to start with `<!-- agent-workflow:claim-won -->` to record the win
   - A claim you lose is edited to start with `<!-- agent-workflow:claim-withdrawn -->` instead
   - A claim whose phase ended is edited to start with `<!-- agent-workflow:claim-released next-label={label} -->` instead, where `next-label` is the issue label the run is about to set. A PR-phase run that only waited (see "Claiming an issue", item 7, in [issue-to-pr.md](issue-to-pr.md)) adds ` outcome=waited` before ` -->`
 - When you post a final report as a PR comment (scheduled mode, step 7 in [phase-pr.md](phase-pr.md)), start the comment with this line instead:
@@ -53,7 +54,7 @@ Only posts identified as "Me" count as my instructions or answers. This also app
   - `head`: the PR head SHA in the report's evidence. The **latest final report** is the final-report comment with the newest creation time; "Rechecking reported PRs" in [issue-to-pr.md](issue-to-pr.md) compares its `head` with the current head
 
 ### Claim lifecycle comments
-Claim, withdrawn-claim, and released-claim comments (`<!-- agent-workflow:claim`, `<!-- agent-workflow:claim-withdrawn`, `<!-- agent-workflow:claim-released`) are bookkeeping. Every rule that looks for "your last agent-marker comment" or "your last agent-marker post", or that compares my comments with your latest post, ignores them. A claim posted after my comment therefore never makes that comment look handled or answered; only a real agent post (a reply, a report, a plan, a pause) does.
+Claim, won-claim, withdrawn-claim, and released-claim comments (`<!-- agent-workflow:claim`, `<!-- agent-workflow:claim-won`, `<!-- agent-workflow:claim-withdrawn`, `<!-- agent-workflow:claim-released`) are bookkeeping. Every rule that looks for "your last agent-marker comment" or "your last agent-marker post", or that compares my comments with your latest post, ignores them. A claim posted after my comment therefore never makes that comment look handled or answered; only a real agent post (a reply, a report, a plan, a pause) does.
 
 ### Reading plan comments
 - A **plan comment** is an agent post (see "Telling posters apart") whose first line starts with `<!-- agent-workflow:plan`. Both forms count: the current `<!-- agent-workflow:plan flow=… -->` and the older `<!-- agent-workflow:plan -->` without `flow`

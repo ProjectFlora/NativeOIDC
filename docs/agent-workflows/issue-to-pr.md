@@ -162,11 +162,11 @@ Check the following lines in the target order (see "Target order" above; by defa
    - Meets the final-report criteria (step 7)
    → Follow [phase-pr.md](phase-pr.md) from step 6 (or go to step 7 if only the last condition applies)
 2. **Stalled work** (needs `plan` or `implement`, as below): the oldest open issue labeled `agent-in-progress` that has no open PR, and whose claim has expired or whose handoff is unfinished (both defined below)
-   - Expired: the latest active claim (not withdrawn or released) has an `until` in the past, and the latest agent activity (agent-marker comment or commit on its issue branch `issue-{number}-*`) is either before that `until` or more than 2 hours old. Activity just after the deadline only delays recovery by up to 2 hours; it never blocks it
-   - An issue with no claim comment (started before claims existed), or whose claims are all withdrawn, is stalled when its last agent activity is more than 2 hours old
+   - Expired: the latest won claim (marked `claim-won`, not withdrawn or released) has an `until` in the past, and the latest agent activity (agent-marker comment or commit on its issue branch `issue-{number}-*`) is either before that `until` or more than 2 hours old. Activity just after the deadline only delays recovery by up to 2 hours; it never blocks it
+   - An issue with no claim comment (started before claims existed), or whose claims are all withdrawn or never won (unmarked), is stalled when its last agent activity is more than 2 hours old
    - **Unfinished handoff**: the run stopped after posting its handoff but before changing the label. Check these first, before any phase recovery below, and if one applies, finish the handoff and end without resuming any phase:
      - A `needs-input` pause comment from an agent was posted after the latest claim (see "Claiming an issue" for which claim is the latest; whether or not it was released): release the claim if it is not released yet (`next-label=agent-needs-input`), then change the label to `agent-needs-input`
-     - The latest claim is released with a `next-label` other than `agent-in-progress` (a withdrawn claim posted later does not hide it): change the label to that `next-label`
+     - The latest claim is released with a `next-label` other than `agent-in-progress` (a withdrawn or never-won claim posted later does not hide it): change the label to that `next-label`
    - Decide what to resume from the expired claim's `phase` and `flow` (see "Reading plan comments" in [common-rules.md](common-rules.md) for which plan counts):
      | Expired claim | Plan posted after that claim? | Resume |
      |---|---|---|
@@ -175,7 +175,7 @@ Check the following lines in the target order (see "Target order" above; by defa
      | `phase=plan`, `flow=end-to-end` | Yes | Implement phase (needs `implement`) |
      | `phase=plan`, `flow=end-to-end` | No | Plan phase again (needs `plan`), then implement |
      | `phase=implement` (either flow) | — | Implement phase (needs `implement`), continuing on the existing issue branch. The implement claim itself shows that the plan was approved (split) or did not need approval (end-to-end) |
-     | No claim (started before claims existed), or all claims withdrawn | — | If the issue has a plan, its approval is unknown: change the label to `agent-plan-review` and end. Otherwise, plan phase as the split flow (needs `plan`) |
+     | No claim (started before claims existed), or all claims withdrawn or never won | — | If the issue has a plan, its approval is unknown: change the label to `agent-plan-review` and end. Otherwise, plan phase as the split flow (needs `plan`) |
    - Before resuming, claim the issue (see "Claiming an issue" below) with the same `flow`, and say in the claim comment that the earlier run stalled and you are resuming it
 3. **Implement phase** (needs `implement`): the oldest open issue labeled `agent-implement`
    → Follow [phase-implement.md](phase-implement.md)
@@ -213,12 +213,12 @@ Whenever you start working on a chosen issue, claim it first (see "Claiming an i
 ### Claiming an issue
 A claim keeps two runs from working on the same issue, and tells later runs whether the worker is still active. Plan, implement, and PR work in scheduled mode always runs under a claim, posted on the issue (for PR work, the issue the PR closes).
 
-**The latest claim** is the claim comment with the newest creation time among those that are not withdrawn. Withdrawn claims are ignored by every rule that looks at the latest claim (stalled work, unfinished handoffs, and the flow to keep), because a withdrawn claim never did any work.
+**The latest claim** is the claim comment with the newest creation time among those that are not withdrawn and that record a won election (marked `claim-won` or `claim-released`). Withdrawn claims and claims that never won (unmarked, where the run stopped before deciding) are ignored by every rule that looks at the latest claim (stalled work, unfinished handoffs, and the flow to keep), because a claim that never won never did any work.
 
 1. Post an issue comment starting with the claim marker (see "Post Markers" in [common-rules.md](common-rules.md)), with `until` set to 2 hours from now and the issue's `flow`
 2. Read the issue comments again. Among the **active** claims (not withdrawn, not released, and `until` not yet past), the one with the smallest comment ID wins
 3. If yours did not win, edit it to start with `<!-- agent-workflow:claim-withdrawn -->`, do no work on this issue, and continue with the next line of "Choosing a target"
-   - If yours won, **revalidate before your first write**. Everything you decided before the claim may be stale: another run may have finished the work, or I may have changed the label or answered in between. Read the issue's labels and comments, the PR state, and (for a PR pause) every page of the timeline again, and decide the target line and the action again from that fresh state. Only then write anything else
+   - If yours won, edit it to start with `<!-- agent-workflow:claim-won -->` to record the win, then **revalidate before your first write**. Everything you decided before the claim may be stale: another run may have finished the work, or I may have changed the label or answered in between. Read the issue's labels and comments, the PR state, and (for a PR pause) every page of the timeline again, and decide the target line and the action again from that fresh state. Only then write anything else
      - Leave your own claim out of every claim-based condition while revalidating (stalled work, unfinished handoffs, and active claims of other runs). Judge those by the claims and agent activity that existed before your claim, as when you selected the target; your claim only establishes that you own the issue now. Labels, comments, the PR state, and the timeline are read fresh
      - Count the claims for the cross-run part of the "Repetition Limit" in [common-rules.md](common-rules.md) here, with your own claim left out. Only count now; do not write anything yet
    - If the issue no longer qualifies for the line you chose, or the action is now different (for example, a pause you saw as interrupted was completed by another run and then resumed by me), do not apply the old decision: **withdraw** your claim (edit it to start with `<!-- agent-workflow:claim-withdrawn -->`), change nothing else, and continue with the next line of "Choosing a target". Withdraw rather than release: a claim that did no work must not hide the earlier claims that a later run needs (for example, an expired claim that marks stalled work)
