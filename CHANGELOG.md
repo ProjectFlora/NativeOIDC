@@ -6,6 +6,8 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-08
+
 ### Security
 
 - Refresh rejects a returned ID Token whose `iss`, `sub`, or `aud` differ
@@ -87,6 +89,16 @@ interoperability testing and support policies are still evolving. Each release r
   by default, which rejects every additional audience; entries must not be
   empty or whitespace-only and are compared exactly, case-sensitively
   ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
+
+- Sample apps for iOS/iPadOS and macOS (Swift), Android (Kotlin), and
+  Windows (C++ and .NET) under `samples/` use a published release to run the
+  authorization code flow with PKCE in the system browser, against a local
+  mock provider or the developer's own provider, with no client secret. Each
+  sample's README records the SDK version and the environment it was verified
+  with, and the [documentation index](docs/README.md#sample-apps) and the
+  language guides link them. The samples use v0.9.0 until they are updated
+  after this release; CI does not build them
+  ([#286](https://github.com/ProjectFlora/NativeOIDC/issues/286)–[#290](https://github.com/ProjectFlora/NativeOIDC/issues/290)).
 
 ### Fixed
 
@@ -218,6 +230,25 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Distribution
 
+- Published as a regular GitHub Release while remaining a pre-1.0 version,
+  with the Apple XCFramework, Android AAR, Windows DLL/C ABI package, the
+  documentation set, and SHA-256 checksums. The Android library is published
+  to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:0.10.0`.
+- Compatibility: this release changes the public API (the renames and the
+  removed `Transport` variant under "Changed"), the Windows C ABI names (with
+  deprecated aliases for one release), and the authentication-state JSON (a
+  new optional key; state saved by v0.9.0 is restored). The
+  [shared user guide](docs/user-guide.md#migrating-from-v090) and each
+  language guide describe the changes for v0.9.0 users.
+- The Maven Central signature files (`.asc`) no longer carry an ASCII armor
+  `Version` header. The header was a comment, `Version: BCPG v@RELEASE_NAME@`,
+  outside the signed data, so the signatures verified before as well
+  ([#169](https://github.com/ProjectFlora/NativeOIDC/issues/169)).
+- The published release consumer validation builds its Swift Package
+  Manager check against the v0.10.0 API
+  ([#307](https://github.com/ProjectFlora/NativeOIDC/issues/307)).
+
 - `native_oidc.dll` in the Windows package carries a version resource:
   product name `NativeOIDC`, company `ProjectFlora`, and the release version
   as its file and product version, as Windows Explorer's file properties and
@@ -254,6 +285,39 @@ interoperability testing and support policies are still evolving. Each release r
   the test mock providers need it. Production configurations should not point
   at loopback HTTP endpoints. Behavior is unchanged
   ([#269](https://github.com/ProjectFlora/NativeOIDC/issues/269)).
+- The [OIDC platform evaluation](docs/oidc-platform-evaluation.md) records,
+  for v0.9.0, the OpenID Connect feature coverage of each environment, the
+  differences from the specifications, and the release each follow-up
+  belongs to; the follow-ups for v0.10.0 are the protocol and API changes
+  in this release
+  ([#252](https://github.com/ProjectFlora/NativeOIDC/issues/252)).
+- The shared user guide and the Swift and Kotlin guides describe what
+  happens when the user closes the browser: iOS/iPadOS reports it as
+  `Cancelled`, while on Android, macOS, and Windows the wait continues until
+  the host cancels it or a timeout ends it. Behavior is unchanged
+  ([#246](https://github.com/ProjectFlora/NativeOIDC/issues/246)).
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- The generated Swift API still requires the Swift 5 language mode: UniFFI
+  stays at 0.32.2 until a release with the Swift 6 fix is published
+  ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
+- With explicitly configured endpoints, an authorization callback without
+  `iss` is accepted, because only a discovery document can report that the
+  server sends it (`authorization_response_iss_parameter_supported`). A
+  callback with a different `iss` is rejected. An option to require `iss`
+  without discovery is planned for v0.11.0
+  ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
 
 ## [0.9.0] - 2026-11-27
 
