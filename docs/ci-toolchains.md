@@ -228,6 +228,24 @@ The Swift build runs in the checkout, not in the temporary package copy that
 the checkout. The packaging runs untraced, so cargo and the iOS simulator
 flow check stay outside the CodeQL tracer.
 
+**Checking what the manual builds cover:** the `CodeQL scanned N out of M
+<language> files` line, and the code scanning tool status page, report file
+coverage only for `main` (the action skips it on pull requests to save time).
+To check a pull request, re-run its CodeQL run with debug logging
+(`gh run rerun <run id> --debug`): the analyze step then prints the count, and
+the `debug-artifacts` artifact holds the SARIF, whose
+`<language>/diagnostics/successfully-extracted-files` notifications list
+every extracted file. On PR #341
+([run 47948736286](https://github.com/ProjectFlora/NativeOIDC/actions/runs/47948736286),
+attempt 2), Swift extracted every file under `Sources/NativeOIDC` (both
+adapters included), `SwiftTests`, and
+`native/apple/MacOSAuthorizationFlowSmoke.swift` (9 of 21 Swift files; the
+rest are samples, consumer fixtures, and the iOS and real-browser checks,
+which this job does not build), and Kotlin extracted every file under
+`native/android/src/main` and `src/debug` (3 of 24 Kotlin source files by the
+status count; the rest are Gradle scripts, tests, the sample, and the consumer
+fixture).
+
 Every job keeps the category of the default setup analysis it replaces
 (`/language:<language>`), and uses the default query suite.
 
