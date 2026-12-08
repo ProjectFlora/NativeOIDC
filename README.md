@@ -292,6 +292,12 @@ on its own.
 
 ## Download and verify v0.10.0
 
+The v0.10.0 links below work once the release workflow publishes v0.10.0
+([#273](https://github.com/ProjectFlora/NativeOIDC/issues/273) tracks it).
+Until then, download the latest published release,
+[v0.9.0](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.9.0), and
+replace `0.10.0` with `0.9.0` in the asset names.
+
 The following versioned assets are available from GitHub Releases, independently
 of the temporary CI validation artifacts:
 

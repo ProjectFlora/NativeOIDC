@@ -514,8 +514,11 @@ Each language guide lists its own renames and code changes: the
   the client ID. If your provider adds audiences, list the ones you trust
   ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
 - **Refreshed ID Tokens**: a refreshed ID Token with a different `iss`,
-  `sub`, or `aud`, or a different `auth_time`, is rejected, and the state is
-  unchanged ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)).
+  `sub`, or `aud` is rejected, and the state is unchanged. `auth_time` is
+  compared only when both the original and the refreshed ID Token contain
+  it: a different value is rejected, a refreshed ID Token without it keeps
+  the original value, and one that adds it to an original without it is
+  accepted ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)).
   ID Tokens with an `auth_time` that is not a non-negative integer, an `acr`
   that is not a string, or an `amr` that is not an array of strings are
   rejected.
