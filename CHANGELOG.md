@@ -54,6 +54,14 @@ interoperability testing and support policies are still evolving. Each release r
   without checking that the client trusts them, as OpenID Connect Core 1.0
   §3.1.3.7 item 3 requires. This applies to Rust, UniFFI, and the Windows
   ABI ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
+- Upgrade `serde_json` from 1.0.154 to 1.0.157, so the release libraries no
+  longer ship a version affected by RUSTSEC-2026-0650, RUSTSEC-2026-0649, and
+  RUSTSEC-2026-0659. The first applies to NativeOIDC: it parses provider
+  responses and ID Token claims into `serde_json::Value`, where a crafted
+  `$serde_json::private::RawValue` member could bypass serde_json's nesting
+  limit and overflow the stack. NativeOIDC reads `RawValue` only from JSON
+  text, not from a `Map` (RUSTSEC-2026-0649), and has no `bool` map keys
+  (RUSTSEC-2026-0659).
 - Upgrade `curve25519-dalek` from 5.0.0 to 5.1.0, so the release libraries
   no longer ship a version affected by RUSTSEC-2026-0620, a scalar
   multiplication bug in the AVX-512 backend. No NativeOIDC build enables
