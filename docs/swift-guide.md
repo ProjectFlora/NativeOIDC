@@ -93,6 +93,26 @@ Manager installation. If you integrated the archive's Swift sources directly
 into the app target, omit that import; every other line of the examples is
 unchanged.
 
+### Migrating from v0.9.0
+
+The changes that apply to every surface (saved state, the exact issuer, additional ID Token audiences, refreshed ID Tokens, the authorization response `iss`, and provider error text) are in the [shared user guide](user-guide.md#migrating-from-v090). In Swift code:
+
+- `FfiError.InvalidRequest` is `FfiError.InvalidInput`
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)).
+- `FfiError.Transport` is removed. Handle transport failures in the
+  `TransportFailure` case, and throw `FfiError.TransportFailure(message)`
+  from a custom `NativeHttpTransport`
+  ([#292](https://github.com/ProjectFlora/NativeOIDC/issues/292)).
+- `withOidcValidationEndpoints(issuer:jwksUri:)` is
+  `withIdTokenValidation(issuer:jwksUri:)`, with the same arguments; the old
+  name is not kept
+  ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)).
+- `FfiServiceConfiguration.issuer()` returns the identifier as given.
+- New: `withTrustedAudiences(audiences:)` (see
+  [Service configuration](#service-configuration)) and
+  `FfiAuthenticationState.idTokenClaims()` (see
+  [Signed-in user](#signed-in-user)).
+
 ## Configuration, transport, and callbacks
 
 The operations in this guide start from two host-supplied objects:

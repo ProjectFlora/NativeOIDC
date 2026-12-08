@@ -136,6 +136,25 @@ Generated objects such as `FfiServiceConfiguration` and
 `FfiAuthenticationState` hold native resources. They implement
 `AutoCloseable`; call `close()` (or `use { }`) when you no longer need one.
 
+### Migrating from v0.9.0
+
+The changes that apply to every surface (saved state, the exact issuer, additional ID Token audiences, refreshed ID Tokens, the authorization response `iss`, and provider error text) are in the [shared user guide](user-guide.md#migrating-from-v090). In Kotlin code:
+
+- `FfiException.InvalidRequest` is `FfiException.InvalidInput`
+  ([#291](https://github.com/ProjectFlora/NativeOIDC/issues/291)).
+- `FfiException.Transport` is removed. Handle transport failures in the
+  `TransportFailure` branch, and throw `FfiException.TransportFailure(message)`
+  from a custom `NativeHttpTransport`
+  ([#292](https://github.com/ProjectFlora/NativeOIDC/issues/292)).
+- `withOidcValidationEndpoints(issuer, jwksUri)` is
+  `withIdTokenValidation(issuer, jwksUri)`, with the same arguments; the old
+  name is not kept
+  ([#294](https://github.com/ProjectFlora/NativeOIDC/issues/294)).
+- `FfiServiceConfiguration.issuer()` returns the identifier as given.
+- New: `withTrustedAudiences(audiences)` (see
+  [Provider configuration](#provider-configuration)) and
+  `FfiAuthenticationState.idTokenClaims()` (see section 3).
+
 ## 2. Configuration, transport, and callback registration
 
 ### Provider configuration

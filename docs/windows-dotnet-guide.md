@@ -147,6 +147,19 @@ using ProjectFlora.NativeOidc;
 namespace MyApp;
 ```
 
+### Migrating from v0.9.0
+
+The changes that apply to every surface (saved state, the exact issuer, additional ID Token audiences, refreshed ID Tokens, the authorization response `iss`, and provider error text) are in the [shared user guide](user-guide.md#migrating-from-v090). In .NET code:
+
+- The .NET wrapper API is unchanged. The C ABI renames
+  ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)) are inside
+  the wrapper; use the `NativeOidcWindows.cs` from the v0.10.0 package.
+- Exception messages changed, for example caller-input errors start with
+  `invalid input:`. Catch the exception type, not the message text.
+- New: `trusted_audiences` in the authorize and refresh request JSON (see
+  [Requests for each operation](#requests-for-each-operation)) and
+  `NativeOidcWindows.GetIdTokenClaims`.
+
 ## 2. Configuration, JSON, and the loopback redirect
 
 ### Provider configuration

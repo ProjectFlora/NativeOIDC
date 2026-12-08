@@ -160,6 +160,22 @@ using winrt::Windows::Data::Json::JsonValue;
 using winrt::Windows::Data::Json::JsonValueType;
 ```
 
+### Migrating from v0.9.0
+
+The changes that apply to every surface (saved state, the exact issuer, additional ID Token audiences, refreshed ID Tokens, the authorization response `iss`, and provider error text) are in the [shared user guide](user-guide.md#migrating-from-v090). In C and C++ code:
+
+- The result type, status values, and accessors have operation-neutral
+  names: `NativeOidcWindowsResult`, `NativeOidcWindowsStatus`,
+  `NATIVE_OIDC_WINDOWS_STATUS_*`, and
+  `native_oidc_windows_result_{status,value,free}`. The v0.9.0 names still
+  compile and link as deprecated aliases in v0.10.0; v1.0.0 removes them
+  ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)).
+- Error messages changed, for example caller-input errors start with
+  `invalid input:`. Rely on the status, not on the message text.
+- New: `trusted_audiences` in the authorize and refresh request JSON (see
+  [Requests for each operation](#requests-for-each-operation)) and
+  `native_oidc_windows_id_token_claims` (see [Signed-in user](#signed-in-user)).
+
 ## 2. Configuration, strings, and the loopback redirect
 
 ### Provider configuration
