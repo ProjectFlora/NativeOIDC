@@ -1557,6 +1557,13 @@ public protocol FfiServiceConfigurationProtocol: AnyObject, Sendable {
     func authorizationEndpoint()  -> String
     
     /**
+     * Returns whether authorization responses must contain the `iss`
+     * parameter: when the discovery metadata says the server supports it, or
+     * after `with_authorization_response_iss_required`.
+     */
+    func authorizationResponseIssRequired()  -> Bool
+    
+    /**
      * Returns the configured issuer identifier, if any, exactly as given.
      */
     func issuer()  -> String?
@@ -1580,6 +1587,21 @@ public protocol FfiServiceConfigurationProtocol: AnyObject, Sendable {
      * Returns the additional audiences the host trusts in ID Tokens.
      */
     func trustedAudiences()  -> [String]
+    
+    /**
+     * Requires the `iss` parameter in authorization responses (RFC 9207).
+     *
+     * Use this with explicitly configured endpoints when the authorization
+     * server always sends `iss`. A callback without `iss` is then rejected,
+     * and an `iss` that does not exactly equal the configured issuer is
+     * rejected as before: the defense against mix-up attacks when the client
+     * talks to more than one authorization server. The requirement needs an
+     * issuer, configured with `with_id_token_validation` before or after
+     * this call; beginning an authorization without one fails. A discovered
+     * configuration already requires `iss` when its metadata says the server
+     * supports the parameter. The requirement cannot be turned off once set.
+     */
+    func withAuthorizationResponseIssRequired()  -> FfiServiceConfiguration
     
     /**
      * Adds an HTTPS end-session endpoint.
@@ -1714,6 +1736,20 @@ open func authorizationEndpoint() -> String  {
 }
     
     /**
+     * Returns whether authorization responses must contain the `iss`
+     * parameter: when the discovery metadata says the server supports it, or
+     * after `with_authorization_response_iss_required`.
+     */
+open func authorizationResponseIssRequired() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiserviceconfiguration_authorization_response_iss_required(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Returns the configured issuer identifier, if any, exactly as given.
      */
 open func issuer() -> String?  {
@@ -1768,6 +1804,28 @@ open func trustedAudiences() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_native_oidc_fn_method_ffiserviceconfiguration_trusted_audiences(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Requires the `iss` parameter in authorization responses (RFC 9207).
+     *
+     * Use this with explicitly configured endpoints when the authorization
+     * server always sends `iss`. A callback without `iss` is then rejected,
+     * and an `iss` that does not exactly equal the configured issuer is
+     * rejected as before: the defense against mix-up attacks when the client
+     * talks to more than one authorization server. The requirement needs an
+     * issuer, configured with `with_id_token_validation` before or after
+     * this call; beginning an authorization without one fails. A discovered
+     * configuration already requires `iss` when its metadata says the server
+     * supports the parameter. The requirement cannot be turned off once set.
+     */
+open func withAuthorizationResponseIssRequired() -> FfiServiceConfiguration  {
+    return try!  FfiConverterTypeFfiServiceConfiguration_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiserviceconfiguration_with_authorization_response_iss_required(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3882,6 +3940,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_endpoint() != 24513) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_response_iss_required() != 40894) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_issuer() != 59612) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3895,6 +3956,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_trusted_audiences() != 36524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_authorization_response_iss_required() != 60173) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 15654) {
