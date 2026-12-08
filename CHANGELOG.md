@@ -26,6 +26,12 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Changed
 
+- The Swift package's `NativeOIDC` target builds in the Swift 6 language
+  mode: `Package.swift` no longer pins it, or the test target, to
+  `.swiftLanguageMode(.v5)`. Apps keep their own language mode, Swift 5 or
+  Swift 6, and no public Swift type or protocol changes its `Sendable`
+  conformance
+  ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
 - UniFFI is upgraded from 0.32.2 to 0.33.0, and the checked-in Swift API is
   regenerated. The generated Swift and Kotlin APIs keep their names and
   types; the Swift async foreign-trait helpers now take `@Sendable`

@@ -337,7 +337,11 @@
       )
     }
 
+    /// Runs `body` in the caller's isolation (the main actor for the adapter
+    /// tests), so the Swift 6 language mode does not have to send the test
+    /// case or the closure to another isolation domain.
     private func withProvider(
+      isolation: isolated (any Actor)? = #isolation,
       _ body: (MacOSMockOAuthProvider, String) async throws -> Void
     ) async throws {
       let provider = try MacOSMockOAuthProvider()

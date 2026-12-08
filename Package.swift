@@ -8,9 +8,9 @@ import PackageDescription
 // match the newer Swift sources; depend on a release tag, not on main
 // (see docs/releasing.md: "Why CI creates the tag"). The source target
 // carries the UniFFI-generated Swift API (do not edit; CI verifies it
-// matches the current Rust source) and the platform adapters. The generated
-// API is not Swift 6 strict-concurrency clean, so the target is pinned to
-// Swift 5 language mode.
+// matches the current Rust source) and the platform adapters. Both targets
+// build in the Swift 6 language mode, the default for this tools version
+// (see docs/distribution-channels.md, "Swift language mode").
 let package = Package(
     name: "NativeOIDC",
     platforms: [
@@ -31,8 +31,7 @@ let package = Package(
         ),
         .target(
             name: "NativeOIDC",
-            dependencies: ["NativeOIDCBinary"],
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            dependencies: ["NativeOIDCBinary"]
         ),
         // The repository root's `tests/` directory belongs to the Rust
         // integration tests, so the Swift tests live in `SwiftTests/` to
@@ -40,8 +39,7 @@ let package = Package(
         .testTarget(
             name: "NativeOIDCTests",
             dependencies: ["NativeOIDC"],
-            path: "SwiftTests/NativeOIDCTests",
-            swiftSettings: [.swiftLanguageMode(.v5)]
+            path: "SwiftTests/NativeOIDCTests"
         ),
     ]
 )
