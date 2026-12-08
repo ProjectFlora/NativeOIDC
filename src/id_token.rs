@@ -780,18 +780,18 @@ pub(crate) mod tests {
     };
     use rsa::{
         pkcs1v15::SigningKey,
+        sha2::Sha256,
         signature::{SignatureEncoding, Signer},
         traits::PublicKeyParts,
-        RsaPrivateKey,
+        PrivateKey,
     };
     use serde_json::json;
-    use sha2::Sha256;
 
     use super::*;
     use crate::HttpResponse;
 
     enum TestSigningKey {
-        Rsa(RsaPrivateKey),
+        Rsa(PrivateKey),
         Ec(EcdsaKeyPair),
     }
 
@@ -808,14 +808,14 @@ pub(crate) mod tests {
         }
 
         fn rs256_with_bits(bits: usize) -> Self {
-            let private_key = RsaPrivateKey::new(&mut rand::rngs::OsRng, bits).unwrap();
+            let private_key = PrivateKey::new(&mut getrandom::SysRng, bits).unwrap();
             let jwk = json!({
                 "kty": "RSA",
                 "kid": "test-key",
                 "use": "sig",
                 "alg": "RS256",
-                "n": URL_SAFE_NO_PAD.encode(private_key.n().to_bytes_be()),
-                "e": URL_SAFE_NO_PAD.encode(private_key.e().to_bytes_be()),
+                "n": URL_SAFE_NO_PAD.encode(private_key.n_bytes()),
+                "e": URL_SAFE_NO_PAD.encode(private_key.e_bytes()),
             });
             Self {
                 kid: "test-key",
