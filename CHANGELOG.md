@@ -24,6 +24,15 @@ interoperability testing and support policies are still evolving. Each release r
   the Rust and UniFFI configurations. The default is unchanged
   ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
 
+### Changed
+
+- UniFFI is upgraded from 0.32.2 to 0.33.0, and the checked-in Swift API is
+  regenerated. The generated Swift and Kotlin APIs keep their names and
+  types; the Swift async foreign-trait helpers now take `@Sendable`
+  closures (the Swift 6 fix in
+  [mozilla/uniffi-rs#2943](https://github.com/mozilla/uniffi-rs/pull/2943))
+  ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
+
 ## [0.10.0] - 2026-12-08
 
 ### Security
