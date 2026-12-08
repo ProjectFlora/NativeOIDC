@@ -66,8 +66,8 @@ native/public client (OAuth 2.0 public client, PKCE required):
   The adapter rejects `http` redirects.
 - Scopes: the app sends the value of its "Scopes" setting (default
   `openid profile`).
-- No authentication method (no secret, no `private_key_jwt`): PKCE alone
-  authenticates the request.
+- Token endpoint authentication method: `none` (no secret or `private_key_jwt`).
+  PKCE binds the authorization-code exchange to the verifier created for the request.
 
 ### Register the callback scheme in the app
 
@@ -187,13 +187,15 @@ never acts on them.
 
 The mock flow was verified with NativeOIDC 0.9.0 (the published package),
 Xcode 27.2 (27B52), and an iPhone 17 simulator running iOS 27.2, on macOS 27.2.1
-(Apple silicon). The checks covered the callback and the success result, the
-Cancel button, the timeout, and a transport error from an unreachable issuer.
+(Apple silicon). The checks covered the callback and the success result, closing
+the system sheet with its own Cancel button, the app's Cancel button, the
+timeout, and a transport error from an unreachable issuer.
 
 ## Security notes
 
 - This app needs no client secret, and neither does your provider registration
-  for it: public clients authenticate with PKCE alone.
+  for it: a public client does not authenticate at the token endpoint. PKCE
+  binds the code exchange to the verifier created for the request instead.
 - The sample never shows token values and keeps no state. The user defaults
   hold only the provider settings (mode, mock base URL or issuer, client ID,
   redirect URI, scopes, private-session toggle, timeout), never tokens.
