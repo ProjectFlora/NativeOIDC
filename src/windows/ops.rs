@@ -176,6 +176,28 @@ async fn build_configuration(
     add_operation_endpoints(kind, source, endpoints, configuration)
 }
 
+/// Builds the configuration of an authorize request, including the
+/// request's RFC 9207 `iss` requirement. The requirement only adds to what
+/// discovery reported; `false` never turns a discovered requirement off.
+async fn authorization_configuration(
+    request: &WindowsAuthorizationRequest,
+    transport: &dyn HttpTransport,
+    cancellation: &CancellationHandle,
+) -> std::result::Result<ServiceConfiguration, WindowsOperationError> {
+    let configuration = build_configuration(
+        ConfigurationKind::Oidc,
+        authorization_endpoints(request),
+        transport,
+        cancellation,
+    )
+    .await?;
+    Ok(if request.authorization_response_iss_required {
+        configuration.with_authorization_response_iss_required()
+    } else {
+        configuration
+    })
+}
+
 pub(super) async fn authorize_with_browser<F>(
     request: WindowsAuthorizationRequest,
     cancellation: CancellationHandle,
@@ -188,13 +210,7 @@ where
         return Err(AuthError::Cancelled.into());
     }
     let transport = ReqwestTransport::new()?;
-    let configuration = build_configuration(
-        ConfigurationKind::Oidc,
-        authorization_endpoints(&request),
-        &transport,
-        &cancellation,
-    )
-    .await?;
+    let configuration = authorization_configuration(&request, &transport, &cancellation).await?;
     let redirect_template = parse_redirect_template(&request.redirect_uri)?;
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
@@ -442,6 +458,7 @@ mod tests {
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
         };
         let runtime = tokio::runtime::Handle::current();
         let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
@@ -490,6 +507,7 @@ mod tests {
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
         };
         let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
             let redirect = url
@@ -530,6 +548,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn integrated_authorize_rejects_a_callback_without_iss_when_the_request_requires_it() {
+        // Explicit endpoints with an issuer, and the request's iss
+        // requirement. A non-openid scope keeps the flow from fetching the
+        // JWKS endpoint, so the configuration never needs a live issuer.
+        let request = WindowsAuthorizationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: Some("http://127.0.0.1/authorize".to_owned()),
+            token_endpoint: Some("http://127.0.0.1/token".to_owned()),
+            jwks_uri: Some("https://issuer.example/keys".to_owned()),
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
+            authorization_response_iss_required: true,
+        };
+        let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
+            let redirect = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
+                .unwrap();
+            let state = url
+                .query_pairs()
+                .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                .unwrap();
+            let mut callback = Url::parse(&redirect).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", "authorization-code")
+                .append_pair("state", &state);
+            let target = format!(
+                "{}?{}",
+                callback.path(),
+                callback.query().expect("callback has query parameters")
+            );
+            let port = callback.port().unwrap();
+            tokio::spawn(async move {
+                let _ = send_request(port, &target).await;
+            });
+            Ok(())
+        })
+        .await;
+
+        // The missing iss fails core validation before the token exchange,
+        // so no token request is made.
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidAuthorizationResponse(
+                    "iss is required by the authorization server"
+                )
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn authorization_configuration_applies_the_requests_iss_requirement() {
+        fn request(required: bool) -> WindowsAuthorizationRequest {
+            WindowsAuthorizationRequest {
+                issuer: Some("https://issuer.example".to_owned()),
+                authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+                token_endpoint: Some("https://issuer.example/token".to_owned()),
+                jwks_uri: Some("https://issuer.example/keys".to_owned()),
+                client_id: "windows-client".to_owned(),
+                redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+                scopes: vec!["openid".to_owned()],
+                additional_parameters: Vec::new(),
+                additional_token_parameters: Vec::new(),
+                trusted_audiences: Vec::new(),
+                authorization_response_iss_required: required,
+            }
+        }
+
+        let transport = ScriptedTransport::new(Vec::new(), false);
+        let cancellation = CancellationHandle::new();
+        for required in [true, false] {
+            let configuration =
+                authorization_configuration(&request(required), &transport, &cancellation)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                configuration.authorization_response_iss_required(),
+                required
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn integrated_authorize_accepts_a_callback_with_a_matching_iss() {
         let provider = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .await
@@ -557,6 +664,7 @@ mod tests {
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
         };
         let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
             let redirect = url
@@ -1241,6 +1349,7 @@ mod tests {
                 additional_parameters: Vec::new(),
                 additional_token_parameters: Vec::new(),
                 trusted_audiences,
+                authorization_response_iss_required: false,
             }
         }
 
@@ -1364,6 +1473,7 @@ mod tests {
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: vec!["  ".to_owned()],
+            authorization_response_iss_required: false,
         };
 
         let result = authorize_with_browser(request, CancellationHandle::new(), |_| {

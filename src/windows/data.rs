@@ -18,6 +18,11 @@ pub(super) struct WindowsAuthorizationRequest {
     /// in a validated ID Token is rejected. Older DLLs ignore this key.
     #[serde(default)]
     pub(super) trusted_audiences: Vec<String>,
+    /// Requires the RFC 9207 `iss` parameter in the authorization response,
+    /// for an authorization server that always sends it. `false` (the
+    /// default) keeps what discovery reported. Older DLLs ignore this key.
+    #[serde(default)]
+    pub(super) authorization_response_iss_required: bool,
     pub(super) client_id: String,
     pub(super) redirect_uri: String,
     pub(super) scopes: Vec<String>,
@@ -220,6 +225,33 @@ mod tests {
         )
         .unwrap();
         assert!(without.trusted_audiences.is_empty());
+    }
+
+    #[test]
+    fn request_json_reads_the_iss_requirement_with_a_false_default() {
+        let with: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"],
+                "authorization_response_iss_required":true
+            }"#,
+        )
+        .unwrap();
+        assert!(with.authorization_response_iss_required);
+
+        // Request JSON from an older caller, without the key, keeps working.
+        let without: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"]
+            }"#,
+        )
+        .unwrap();
+        assert!(!without.authorization_response_iss_required);
     }
 
     #[test]
