@@ -495,8 +495,7 @@ Each language guide lists its own renames and code changes: the
 [Swift](swift-guide.md#migrating-from-v090),
 [Kotlin](kotlin-guide.md#migrating-from-v090),
 [Windows C++](windows-cpp-guide.md#migrating-from-v090), and
-[Windows .NET](windows-dotnet-guide.md#migrating-from-v090) guides. The
-[changelog](../CHANGELOG.md) has every change.
+[Windows .NET](windows-dotnet-guide.md#migrating-from-v090) guides. The repository's `CHANGELOG.md` lists every change.
 
 - **Saved state**: state saved by v0.9.0 is restored without
   reauthentication. It has no `id_token_claims`; v0.10.0 takes them from the
