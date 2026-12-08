@@ -54,7 +54,9 @@ impl AuthorizationRequest {
     /// Creates an authorization request.
     ///
     /// Requests containing the `openid` scope require issuer and JWKS
-    /// configuration so returned ID Tokens can be validated.
+    /// configuration so returned ID Tokens can be validated. A configuration
+    /// that requires the authorization response `iss` parameter (RFC 9207)
+    /// requires an issuer to compare it with.
     pub fn new(
         configuration: ServiceConfiguration,
         client_id: impl Into<String>,
@@ -75,6 +77,13 @@ impl AuthorizationRequest {
         {
             return Err(AuthError::InvalidInput(
                 "OIDC issuer and JWKS endpoint are required to validate ID Tokens",
+            ));
+        }
+        if configuration.authorization_response_iss_parameter_supported
+            && configuration.issuer.is_none()
+        {
+            return Err(AuthError::InvalidInput(
+                "an issuer is required to validate the authorization response iss",
             ));
         }
 
@@ -183,8 +192,9 @@ pub struct AuthorizationSession {
     state: String,
     nonce: Option<String>,
     pkce: PkcePair,
-    /// From the configuration's discovery metadata (RFC 9207): whether the
-    /// authorization server provides `iss` in authorization responses.
+    /// From the configuration (RFC 9207): whether the authorization server
+    /// provides `iss` in authorization responses, as read from the discovery
+    /// metadata or required by the host.
     authorization_response_iss_parameter_supported: bool,
 }
 
@@ -611,8 +621,9 @@ mod tests {
             Some("https://elsewhere.example")
         );
 
-        // With a configured issuer and no metadata support, a missing iss is
-        // accepted and a matching one is consumed.
+        // With a configured issuer, and neither metadata support nor a host
+        // requirement, a missing iss is accepted and a matching one is
+        // consumed.
         let configuration = service_configuration()
             .with_id_token_validation(
                 "https://issuer.example/",
@@ -645,8 +656,8 @@ mod tests {
 
     #[test]
     fn callback_rejects_missing_iss_when_the_server_supports_the_parameter() {
-        let mut configuration = service_configuration();
-        configuration = configuration
+        // The flag discovery sets from the metadata.
+        let mut configuration = service_configuration()
             .with_id_token_validation(
                 "https://issuer.example/",
                 Url::parse("https://issuer.example/keys").unwrap(),
@@ -675,6 +686,110 @@ mod tests {
                 ),
                 "accepted {query}"
             );
+        }
+    }
+
+    #[test]
+    fn callback_requires_iss_when_an_explicit_configuration_requires_it() {
+        let configuration = service_configuration()
+            .with_id_token_validation(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap()
+            .with_authorization_response_iss_required();
+        let session = AuthorizationRequest::new(
+            configuration,
+            "native-client",
+            Url::parse("com.example.app:/oauth2redirect").unwrap(),
+            vec![],
+        )
+        .unwrap()
+        .begin()
+        .unwrap();
+
+        // Code and error responses without iss are rejected.
+        for query in ["code=auth-code", "error=access_denied"] {
+            let redirect = redirect_with_query(&session, query);
+            assert!(
+                matches!(
+                    session.parse_redirect(&redirect),
+                    Err(AuthError::InvalidAuthorizationResponse(
+                        "iss is required by the authorization server"
+                    ))
+                ),
+                "accepted {query}"
+            );
+        }
+
+        // A matching iss is accepted and consumed.
+        let redirect = redirect_with_query(
+            &session,
+            &format!("code=auth-code&{}", issuer_query("https://issuer.example/")),
+        );
+        let response = session.parse_redirect(&redirect).unwrap();
+        assert_eq!(response.code, "auth-code");
+        assert!(!response.additional_parameters.contains_key("iss"));
+
+        // A mismatching iss is still rejected.
+        let redirect = redirect_with_query(
+            &session,
+            &format!(
+                "code=auth-code&{}",
+                issuer_query("https://elsewhere.example/")
+            ),
+        );
+        assert!(matches!(
+            session.parse_redirect(&redirect),
+            Err(AuthError::InvalidAuthorizationResponse(
+                "iss does not match the configured issuer"
+            ))
+        ));
+    }
+
+    #[test]
+    fn requiring_iss_needs_a_configured_issuer_in_any_builder_order() {
+        let new_request = |configuration| {
+            AuthorizationRequest::new(
+                configuration,
+                "native-client",
+                Url::parse("com.example.app:/oauth2redirect").unwrap(),
+                vec![],
+            )
+        };
+
+        // Without an issuer, an iss could not be validated: rejected.
+        assert!(matches!(
+            new_request(service_configuration().with_authorization_response_iss_required()),
+            Err(AuthError::InvalidInput(
+                "an issuer is required to validate the authorization response iss"
+            ))
+        ));
+
+        // The issuer may be configured before or after the requirement.
+        let issuer_after = service_configuration()
+            .with_authorization_response_iss_required()
+            .with_id_token_validation(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap();
+        let issuer_before = service_configuration()
+            .with_id_token_validation(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap()
+            .with_authorization_response_iss_required();
+        for configuration in [issuer_after, issuer_before] {
+            let session = new_request(configuration).unwrap().begin().unwrap();
+            let redirect = redirect_with_query(&session, "code=auth-code");
+            assert!(matches!(
+                session.parse_redirect(&redirect),
+                Err(AuthError::InvalidAuthorizationResponse(
+                    "iss is required by the authorization server"
+                ))
+            ));
         }
     }
 
