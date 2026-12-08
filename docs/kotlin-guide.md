@@ -195,6 +195,12 @@ trusts in ID Tokens. Left unset, an ID Token containing any audience other
 than the client ID is rejected on code exchange and refresh; the client ID
 itself is always trusted. See the
 [shared guide](user-guide.md#configure-a-native-public-client).
+`withAuthorizationResponseIssRequired()` rejects an authorization callback
+without the RFC 9207 `iss` parameter; call it with explicit endpoints when
+your authorization server always sends `iss`. It needs the issuer from
+`withIdTokenValidation`, and `authorizationResponseIssRequired()` reports
+whether the configuration requires `iss` (see the
+[shared guide](user-guide.md#configure-a-native-public-client)).
 
 ### Transport
 

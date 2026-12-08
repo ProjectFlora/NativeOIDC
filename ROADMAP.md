@@ -97,7 +97,11 @@ This roadmap tracks work remaining for the initial scope in
   terminates with an invalid-response error — including for OAuth error
   responses, which must not be assumed to originate from the intended
   server — and a callback without `iss` is rejected when the discovery
-  metadata says the authorization server supports the parameter. Explicit
+  metadata says the authorization server supports the parameter, or when
+  the host requires it for explicitly configured endpoints
+  (`with_authorization_response_iss_required`, or
+  `authorization_response_iss_required` in the Windows authorize request;
+  RFC 9207 §2.4 allows a static configuration). Explicit
   cancellation and platform-reported user dismissal return `Cancelled` and
   clean up listeners and active work. There is no implicit timeout; the host
   owns timeout policy.

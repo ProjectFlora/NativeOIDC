@@ -172,6 +172,14 @@ and refresh; the list is empty by default, which rejects every additional
 audience, and the client ID itself is always trusted. See the
 [user guide](user-guide.md#configure-a-native-public-client).
 
+`withAuthorizationResponseIssRequired()` rejects an authorization callback
+without the RFC 9207 `iss` parameter; call it with explicit endpoints when
+your authorization server always sends `iss`. It needs the issuer from
+`withIdTokenValidation(issuer:jwksUri:)`, and
+`authorizationResponseIssRequired()` reports whether the configuration
+requires `iss` (see the
+[user guide](user-guide.md#configure-a-native-public-client)).
+
 Optional endpoints are added the same way; each must be supported by the
 provider before the operation that uses it:
 

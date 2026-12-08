@@ -24,8 +24,11 @@ pub struct ServiceConfiguration {
     /// (OpenID Connect Core 3.1.3.7).
     pub(super) trusted_audiences: BTreeSet<String>,
     /// Whether the authorization server provides the `iss` parameter in
-    /// authorization responses, as read from the discovery metadata
-    /// (`authorization_response_iss_parameter_supported`, RFC 9207).
+    /// authorization responses (RFC 9207), so that a response without it is
+    /// rejected. Read from the discovery metadata
+    /// (`authorization_response_iss_parameter_supported`), or turned on by
+    /// the host with
+    /// [`with_authorization_response_iss_required`](Self::with_authorization_response_iss_required).
     pub(super) authorization_response_iss_parameter_supported: bool,
 }
 
@@ -125,6 +128,29 @@ impl ServiceConfiguration {
         Ok(self)
     }
 
+    /// Requires the `iss` parameter in authorization responses (RFC 9207).
+    ///
+    /// Use this with explicitly configured endpoints when the authorization
+    /// server always sends `iss`, which RFC 9207 section 2.4 lets clients
+    /// know from a static configuration instead of discovery metadata. A
+    /// callback without `iss` is then rejected, and an `iss` that does not
+    /// exactly equal the configured issuer is rejected as before. This is the
+    /// defense against mix-up attacks (RFC 9700 section 4.4) when the client
+    /// talks to more than one authorization server.
+    ///
+    /// The requirement needs an issuer to compare `iss` with: configure one
+    /// with [`with_id_token_validation`](Self::with_id_token_validation),
+    /// before or after this call, or [`AuthorizationRequest::new`] rejects
+    /// the configuration. A discovered configuration already requires `iss`
+    /// when its metadata says the server supports the parameter. The
+    /// requirement cannot be turned off once set.
+    ///
+    /// [`AuthorizationRequest::new`]: crate::AuthorizationRequest::new
+    pub fn with_authorization_response_iss_required(mut self) -> Self {
+        self.authorization_response_iss_parameter_supported = true;
+        self
+    }
+
     /// Returns the configured authorization endpoint.
     pub fn authorization_endpoint(&self) -> &Url {
         &self.authorization_endpoint
@@ -166,6 +192,14 @@ impl ServiceConfiguration {
     pub fn trusted_audiences(&self) -> &BTreeSet<String> {
         &self.trusted_audiences
     }
+
+    /// Returns whether authorization responses must contain the `iss`
+    /// parameter (RFC 9207): `true` when the discovery metadata says the
+    /// authorization server supports it, or after
+    /// [`with_authorization_response_iss_required`](Self::with_authorization_response_iss_required).
+    pub fn authorization_response_iss_required(&self) -> bool {
+        self.authorization_response_iss_parameter_supported
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +215,27 @@ mod tests {
             Url::parse("https://issuer.example/token").unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn authorization_response_iss_is_not_required_by_default() {
+        assert!(!configuration().authorization_response_iss_required());
+    }
+
+    #[test]
+    fn with_authorization_response_iss_required_survives_later_builder_calls() {
+        let configuration = configuration().with_authorization_response_iss_required();
+        assert!(configuration.authorization_response_iss_required());
+
+        let configuration = configuration
+            .with_id_token_validation(
+                "https://issuer.example/",
+                Url::parse("https://issuer.example/keys").unwrap(),
+            )
+            .unwrap()
+            .with_trusted_audiences(["https://trusted.example"])
+            .unwrap();
+        assert!(configuration.authorization_response_iss_required());
     }
 
     #[test]

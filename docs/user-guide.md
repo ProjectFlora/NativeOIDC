@@ -303,6 +303,24 @@ deliberately trusts. The decision is recorded in the
 [roadmap](../ROADMAP.md#confirmed-decisions)
 ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)).
 
+Authorization callbacks are checked against the RFC 9207 `iss` parameter:
+with a configured issuer, a callback whose `iss` is not exactly the issuer is
+rejected. A callback without `iss` is rejected only when the authorization
+server is known to send it. Discovery reads this from the
+`authorization_response_iss_parameter_supported` metadata. With explicitly
+configured endpoints, state it yourself when your authorization server always
+sends `iss`: call `with_authorization_response_iss_required()` on the
+configuration (Rust and UniFFI; `withAuthorizationResponseIssRequired()` in
+Swift and Kotlin), or set `"authorization_response_iss_required": true` in
+the Windows authorize request JSON. Do this especially when one client talks
+to more than one authorization server: an attacker who returns a response in
+place of an honest server can simply leave `iss` out (a mix-up attack, RFC
+9700 §4.4). The requirement needs a configured issuer, or beginning the
+authorization fails with an invalid-input error, and it cannot turn off a
+requirement that discovery reported. `authorization_response_iss_required()`
+returns whether the configuration requires `iss`
+([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
+
 Explicitly configured authorization, token, and revocation endpoints may also
 use loopback HTTP (`127.0.0.0/8`, `::1`, `localhost`). The issuer, JWKS,
 end-session, and registration endpoints, and every discovered endpoint,

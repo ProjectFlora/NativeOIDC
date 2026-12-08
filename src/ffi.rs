@@ -345,6 +345,25 @@ impl FfiServiceConfiguration {
         Ok(Arc::new(Self { inner }))
     }
 
+    /// Requires the `iss` parameter in authorization responses (RFC 9207).
+    ///
+    /// Use this with explicitly configured endpoints when the authorization
+    /// server always sends `iss`. A callback without `iss` is then rejected,
+    /// and an `iss` that does not exactly equal the configured issuer is
+    /// rejected as before: the defense against mix-up attacks when the client
+    /// talks to more than one authorization server. The requirement needs an
+    /// issuer, configured with `with_id_token_validation` before or after
+    /// this call; beginning an authorization without one fails. A discovered
+    /// configuration already requires `iss` when its metadata says the server
+    /// supports the parameter. The requirement cannot be turned off once set.
+    pub fn with_authorization_response_iss_required(&self) -> Arc<Self> {
+        let inner = self
+            .inner
+            .clone()
+            .with_authorization_response_iss_required();
+        Arc::new(Self { inner })
+    }
+
     /// Returns the authorization endpoint URL.
     pub fn authorization_endpoint(&self) -> String {
         self.inner.authorization_endpoint().to_string()
@@ -373,6 +392,13 @@ impl FfiServiceConfiguration {
     /// Returns the additional audiences the host trusts in ID Tokens.
     pub fn trusted_audiences(&self) -> Vec<String> {
         self.inner.trusted_audiences().iter().cloned().collect()
+    }
+
+    /// Returns whether authorization responses must contain the `iss`
+    /// parameter: when the discovery metadata says the server supports it, or
+    /// after `with_authorization_response_iss_required`.
+    pub fn authorization_response_iss_required(&self) -> bool {
+        self.inner.authorization_response_iss_required()
     }
 }
 
@@ -1345,6 +1371,29 @@ mod tests {
             configuration.with_trusted_audiences(vec!["".into()]),
             Err(FfiError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn service_configuration_can_require_the_authorization_response_iss() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap();
+        assert!(!configuration.authorization_response_iss_required());
+
+        let required = configuration.with_authorization_response_iss_required();
+        assert!(required.authorization_response_iss_required());
+        // The original configuration is unchanged.
+        assert!(!configuration.authorization_response_iss_required());
+
+        let required = required
+            .with_id_token_validation(
+                "https://issuer.example/".into(),
+                "https://issuer.example/keys".into(),
+            )
+            .unwrap();
+        assert!(required.authorization_response_iss_required());
     }
 
     #[tokio::test]
