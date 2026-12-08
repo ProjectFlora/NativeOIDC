@@ -726,7 +726,7 @@ release-time lifecycle check below.
 | iOS / iPadOS | 18 | Apple listed security updates for 27.2.1, 26.7.3, and 18.7.12 on 2026-11-09; the minimum follows the oldest security-updated major generation. |
 | macOS | 15 (Sequoia) | Apple listed security updates for 27.2.1 (Golden Gate), 26.7.3 (Tahoe), and 15.8.3 (Sequoia) on 2026-11-09. Sequoia is in its final security-support year; see the re-evaluation policy below. |
 | Android | API 28 (Android 9) | Google's October 2026 device distribution (Android Studio data, active devices contacting the Play Store) puts API 28+ on 97.1% of devices, meeting the 95% reach target; API 34+ reaches only 56.4%. |
-| Windows | Microsoft-supported Windows client versions (x64), reviewed at each release | As of 2026-11-27 Microsoft supports Windows 11 client editions 25H2, 26H1, and 26H2 (Home/Pro); 24H2 Home/Pro support ended 2026-10-13, and 23H2 Home/Pro support ended 2025-11-11 (its Enterprise/Education support ended 2026-11-10). No fixed minimum OS version. |
+| Windows | Microsoft-supported Windows client versions (x64), reviewed at each release | As of 2026-12-08 Microsoft supports Windows 11 client editions 25H2, 26H1, and 26H2 (Home/Pro); 24H2 Home/Pro support ended 2026-10-13, and 23H2 Home/Pro support ended 2025-11-11 (its Enterprise/Education support ended 2026-11-10). No fixed minimum OS version. |
 
 The Apple versions above are a dated snapshot, not fixed promises. Before
 the 1.0.0 tag, recheck Apple's security updates and record the actual
