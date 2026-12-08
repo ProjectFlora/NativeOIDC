@@ -72,7 +72,7 @@ removed.
 
 | Operation | Required operation fields | Optional fields |
 | --- | --- | --- |
-| Authorize | `client_id`, `redirect_uri`, `scopes` | `additional_parameters`, `additional_token_parameters`, `trusted_audiences` |
+| Authorize | `client_id`, `redirect_uri`, `scopes` | `additional_parameters`, `additional_token_parameters`, `trusted_audiences`, `authorization_response_iss_required` |
 | Refresh | `client_id`, `state` (JSON object, not a JSON-encoded string) | `additional_parameters`, `trusted_audiences` |
 | End-session | `client_id` | `end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` |
 | Revoke | `client_id`, `token` | `revocation_endpoint`, `token_type_hint` (`access_token` or `refresh_token`) |
@@ -90,6 +90,15 @@ application trusts in ID Tokens, for authorize and refresh. Omitted or empty
 means no additional audience is trusted, and an ID Token containing any
 audience other than the client ID is rejected. Older DLL versions ignore the
 key.
+
+`authorization_response_iss_required` (boolean, default `false`) rejects an
+authorize callback without the RFC 9207 `iss` parameter. Set it to `true`
+with explicit endpoints when your authorization server always sends `iss`;
+it needs `issuer`. With discovery, the callback already requires `iss` when
+the metadata says the server supports it, and `false` does not turn that off.
+Older DLL versions ignore the key, so the requirement does not apply with
+them. See the
+[user guide](user-guide.md#configure-a-native-public-client).
 
 Authentication-state JSON contains `token_response`, optional `expires_at`
 (absolute Unix seconds), optional `oidc_nonce`, and optional

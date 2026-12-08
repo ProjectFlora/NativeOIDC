@@ -19,7 +19,8 @@ authorization or end-session session: redirect URI match, fragment, state,
 query encoding, duplicate parameters, and — on authorization sessions only —
 the `iss` check: an `iss` that does not exactly equal the configured issuer
 is rejected, as is a callback without `iss` when the discovery metadata
-says the authorization server supports the parameter; RFC 9207 §2.4). That
+says the authorization server supports the parameter or the host
+configuration requires it; RFC 9207 §2.4). That
 validation is shared and is not repeated here.
 
 Where the two implementations currently disagree, the specification below

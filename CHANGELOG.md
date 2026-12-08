@@ -6,6 +6,24 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Security
+
+- Explicitly configured endpoints can require the RFC 9207 `iss`
+  parameter in authorization callbacks, for an authorization server that
+  always sends it. A callback without `iss` is then rejected as an invalid
+  authorization response, as it already was when the discovery document
+  reports `authorization_response_iss_parameter_supported: true`. Before,
+  only discovery could turn the requirement on, so with explicit endpoints
+  a response with `iss` removed was accepted (a mix-up attack). Use Rust
+  `ServiceConfiguration::with_authorization_response_iss_required`,
+  Swift and Kotlin `FfiServiceConfiguration.withAuthorizationResponseIssRequired`,
+  or `"authorization_response_iss_required": true` in the Windows authorize
+  request JSON (older DLLs ignore the key). The requirement needs a
+  configured issuer, or beginning the authorization fails with an
+  invalid-input error. `authorization_response_iss_required` reports it on
+  the Rust and UniFFI configurations. The default is unchanged
+  ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
+
 ## [0.10.0] - 2026-12-08
 
 ### Security
