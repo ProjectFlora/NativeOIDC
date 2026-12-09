@@ -376,6 +376,13 @@ a token is valid indefinitely. The library does not automatically refresh
 tokens or retry resource-server calls. ID Tokens are identity assertions;
 use the access token for resource-server authorization.
 
+The library stores the `token_type` from the token response unchanged and
+never uses the access token itself, so checking the type is the host's
+responsibility: before using the access token, compare `token_type`
+case-insensitively with `Bearer` (RFC 6749 §5.1), and do not use a token
+whose type you do not understand. Compare the value as returned; the library
+does not normalize its case.
+
 ## Identify the signed-in user
 
 State exposes the claims of the ID Token that the library validated, after

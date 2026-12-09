@@ -583,8 +583,10 @@ public sealed record Tokens(
 ```
 
 Use the access token with its `TokenType` for resource-server calls. The ID
-Token is an identity assertion, not an API credential. Do not log tokens or
-the state JSON.
+Token is an identity assertion, not an API credential. Before using the access
+token, compare `TokenType` case-insensitively with `Bearer` (RFC 6749 §5.1);
+the library stores the value as returned and does not normalize its case. Do
+not log tokens or the state JSON.
 
 ### Signed-in user
 
