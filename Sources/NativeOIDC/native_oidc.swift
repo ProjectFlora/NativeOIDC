@@ -2222,7 +2222,8 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
     public var additionalTokenParameters: [FfiParameter]
     /**
      * Maximum elapsed seconds since the end-user was last authenticated, or
-     * `null` to leave the `max_age` authorization request parameter unset.
+     * `nil` (Swift) / `null` (Kotlin) to leave the `max_age` authorization
+     * request parameter unset.
      * When set, the returned ID Token must contain an `auth_time` claim no
      * older than this value plus the library's clock-skew leeway.
      */
@@ -2248,7 +2249,8 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
          */additionalTokenParameters: [FfiParameter], 
         /**
          * Maximum elapsed seconds since the end-user was last authenticated, or
-         * `null` to leave the `max_age` authorization request parameter unset.
+         * `nil` (Swift) / `null` (Kotlin) to leave the `max_age` authorization
+         * request parameter unset.
          * When set, the returned ID Token must contain an `auth_time` claim no
          * older than this value plus the library's clock-skew leeway.
          */maxAge: UInt64? = nil) {

@@ -345,8 +345,8 @@ JWKS freshness. Windows operations use their internal runtime and transport.
 ### Require a recent authentication with `max_age`
 
 Rust callers pass `AuthorizationRequest::with_max_age(seconds)`; Swift and
-Kotlin callers set `FfiAuthorizationOptions.max_age` (`null` leaves it
-unset); Windows puts `"max_age_seconds"` in the authorize request JSON (older
+Kotlin callers set `FfiAuthorizationOptions.maxAge` (`nil` in Swift or `null`
+in Kotlin, the default, leaves it unset); Windows puts `"max_age_seconds"` in the authorize request JSON (older
 DLLs ignore the key). The library sends `max_age` in the authorization
 request, so the authorization server can decide whether the previous
 authentication is recent enough.

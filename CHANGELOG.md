@@ -10,7 +10,8 @@ interoperability testing and support policies are still evolving. Each release r
 
 - `max_age` is now a first-class authorization request parameter: Rust
   `AuthorizationRequest::with_max_age` and UniFFI
-  `FfiAuthorizationOptions.max_age` (`null` leaves it unset), or
+  `FfiAuthorizationOptions.maxAge` in Swift and Kotlin (`nil` or `null`, the
+  default, leaves it unset), or
   `"max_age_seconds": 300` in the Windows authorize request JSON (older DLLs
   ignore the key). When set, the library sends `max_age` in the authorization
   request and, after code exchange, rejects the response unless the ID Token
