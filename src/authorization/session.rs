@@ -1445,22 +1445,23 @@ mod tests {
             .await
             .unwrap();
 
-        // The max_age boundary itself: auth_time + max_age + the 60-second
-        // leeway equals now, which is not older than the window.
-        exchange(&configuration, Some(300), Some(now - 360), &key)
+        // These exchanges read the real clock, which keeps moving while each
+        // one signs and validates a token, so they stay well away from the
+        // window's edge. The exact one-second boundary is covered with a fixed
+        // clock in id_token's
+        // auth_time_within_max_age_allows_exactly_the_clock_skew_leeway.
+        exchange(&configuration, Some(300), Some(now - 300), &key)
             .await
             .unwrap();
-
-        // One second more compared to the leeway is rejected.
         assert!(matches!(
-            exchange(&configuration, Some(300), Some(now - 361), &key).await,
+            exchange(&configuration, Some(300), Some(now - 1_000), &key).await,
             Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
         ));
 
-        // max_age = 0 rejects an auth_time older than the leeway, and accepts
-        // one within it.
+        // max_age = 0 rejects an auth_time well beyond the leeway, and accepts
+        // a current one.
         assert!(matches!(
-            exchange(&configuration, Some(0), Some(now - 61), &key).await,
+            exchange(&configuration, Some(0), Some(now - 1_000), &key).await,
             Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
         ));
         exchange(&configuration, Some(0), Some(now), &key)

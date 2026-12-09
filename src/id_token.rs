@@ -1138,6 +1138,54 @@ pub(crate) mod tests {
         })
     }
 
+    #[test]
+    fn auth_time_within_max_age_allows_exactly_the_clock_skew_leeway() {
+        let now = 1_700_000_000;
+        let claims = |auth_time: Option<u64>| IdTokenClaims {
+            iss: ISSUER.to_owned(),
+            sub: "user-123".to_owned(),
+            aud: vec!["native-client".to_owned()],
+            exp: now + 300,
+            iat: now,
+            auth_time,
+            acr: None,
+            amr: None,
+            azp: None,
+            additional_claims: BTreeMap::new(),
+        };
+        let check = |auth_time: Option<u64>, max_age: u64| {
+            auth_time_within_max_age(Some(&claims(auth_time)), max_age, now)
+        };
+        let too_old = |result: Result<()>| {
+            matches!(
+                result,
+                Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
+            )
+        };
+
+        assert!(matches!(
+            auth_time_within_max_age(None, 300, now),
+            Err(AuthError::InvalidIdToken(
+                "max_age was requested but the token response has no ID Token"
+            ))
+        ));
+        assert!(matches!(
+            check(None, 300),
+            Err(AuthError::InvalidIdToken(
+                "ID Token is missing the auth_time claim"
+            ))
+        ));
+
+        // auth_time + max_age + the 60-second leeway equal to now is accepted;
+        // one second older is rejected.
+        check(Some(now - 360), 300).unwrap();
+        assert!(too_old(check(Some(now - 361), 300)));
+
+        // max_age = 0 leaves only the leeway.
+        check(Some(now - 60), 0).unwrap();
+        assert!(too_old(check(Some(now - 61), 0)));
+    }
+
     #[tokio::test]
     async fn time_claims_allow_exactly_sixty_seconds_of_clock_skew() {
         // Deliberately unrelated to wall time: even expired-in-real-time signed
