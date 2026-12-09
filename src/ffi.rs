@@ -1210,8 +1210,16 @@ mod tests {
             r#"a\\b"#,     // backslash
         ];
         // `error_uri` additionally rejects spaces, which the character set
-        // allows but a URI cannot contain.
-        let uri_invalid_values = ["uri with spaces", "a\nb", "a\u{1b}b", "a\"b", "a\\b"];
+        // allows but a URI cannot contain. These are JSON source fragments
+        // too, so that each body decodes and the shared parser rejects it.
+        let uri_invalid_values = [
+            "uri with spaces", // space
+            r#"a\nb"#,         // newline
+            r#"a\u001bb"#,     // ESC
+            "aéb",             // non-ASCII
+            r#"a\"b"#,         // quote
+            r#"a\\b"#,         // backslash
+        ];
         // One invalid character class at a time, in one field at a time,
         // with the other fields valid, so each rejection depends on the
         // field under test.
