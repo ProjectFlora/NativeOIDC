@@ -215,8 +215,12 @@ This roadmap tracks work remaining for the initial scope in
   rejection of untrusted additional ID Token audiences
   ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)). The
   `v0.10.0` milestone lists the full set. `max_age`/`auth_time` support
-  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)) waits for a
-  later 0.x release.
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)) ships in
+  v0.11.0: `max_age` is a first-class authorization request parameter and
+  code exchange checks the ID Token's `auth_time` against it. A requested
+  `acr` is exposed as the validated claim but not enforced, because
+  `acr_values` is a voluntary request and the value formats are
+  provider-specific.
 
 ## Open decisions
 

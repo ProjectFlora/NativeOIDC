@@ -969,7 +969,8 @@ Additional parameters are exposed:
 - `ProviderConfig.AdditionalParameters` goes into the authorization request
   (for example `prompt` or `login_hint`). Reserved names (`client_id`,
   `redirect_uri`, `response_type`, `scope`, `state`, `nonce`,
-  `code_challenge`, `code_challenge_method`) are rejected.
+  `code_challenge`, `code_challenge_method`, `max_age`) are rejected. Set
+  `max_age_seconds` in the authorize request JSON instead.
 - `ProviderConfig.AdditionalTokenParameters` goes into the code exchange.
   Reserved token-request names, such as `client_secret`, `code`,
   `code_verifier`, and `grant_type`, are rejected.

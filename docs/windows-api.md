@@ -72,7 +72,7 @@ removed.
 
 | Operation | Required operation fields | Optional fields |
 | --- | --- | --- |
-| Authorize | `client_id`, `redirect_uri`, `scopes` | `additional_parameters`, `additional_token_parameters`, `trusted_audiences`, `authorization_response_iss_required` |
+| Authorize | `client_id`, `redirect_uri`, `scopes` | `max_age_seconds`, `additional_parameters`, `additional_token_parameters`, `trusted_audiences`, `authorization_response_iss_required` |
 | Refresh | `client_id`, `state` (JSON object, not a JSON-encoded string) | `additional_parameters`, `trusted_audiences` |
 | End-session | `client_id` | `end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` |
 | Revoke | `client_id`, `token` | `revocation_endpoint`, `token_type_hint` (`access_token` or `refresh_token`) |
@@ -99,6 +99,13 @@ the metadata says the server supports it, and `false` does not turn that off.
 Older DLL versions ignore the key, so the requirement does not apply with
 them. See the
 [user guide](user-guide.md#configure-a-native-public-client).
+
+`max_age_seconds` (number, absent or `null` leaves `max_age` unset) sends
+`max_age` in the authorization request and, after code exchange, rejects the
+response unless the ID Token contains an `auth_time` claim no older than
+that many seconds plus the library's clock-skew leeway. A token response
+without an ID Token is rejected. Older DLL versions ignore the key. See the
+[user guide](user-guide.md#require-a-recent-authentication-with-max_age).
 
 Authentication-state JSON contains `token_response`, optional `expires_at`
 (absolute Unix seconds), optional `oidc_nonce`, and optional
