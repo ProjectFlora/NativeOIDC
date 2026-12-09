@@ -219,7 +219,7 @@ default setup is enabled.
 
 | Job | Languages | Build mode | Runner | Build |
 |---|---|---|---|---|
-| `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used) |
+| `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used). The `csharp` leg first runs `native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1` with `pwsh` to write the `csharp` blocks of `docs/windows-dotnet-guide.md` into `target/codeql-dotnet-guide/`: the .NET guide fixtures generate that code in an MSBuild target, which `build-mode: none` does not run, so without it the guide's `MyApp` types stay unresolved and C# analysis quality drops (#352) |
 | `analyze_kotlin` | `java-kotlin` | `manual` | `ubuntu-latest` | `setup-android` (no NDK) and `setup-rust-toolchain`; the bindings are generated before CodeQL starts tracing, then `gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache` compiles `native/android/src/main`. `--no-build-cache` keeps the Gradle cache that `setup-gradle` restores from skipping the compile CodeQL must observe |
 | `analyze_swift` | `swift` | `manual` | `macos-latest` (Xcode 26) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
 
