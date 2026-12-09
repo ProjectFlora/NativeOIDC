@@ -2213,13 +2213,6 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
      */
     public var scopes: [String]
     /**
-     * Maximum elapsed seconds since the end-user was last authenticated, or
-     * `null` to leave the `max_age` authorization request parameter unset.
-     * When set, the returned ID Token must contain an `auth_time` claim no
-     * older than this value plus the library's clock-skew leeway.
-     */
-    public var maxAge: UInt64?
-    /**
      * Additional authorization request parameters.
      */
     public var additionalParameters: [FfiParameter]
@@ -2227,6 +2220,13 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
      * Additional token exchange parameters.
      */
     public var additionalTokenParameters: [FfiParameter]
+    /**
+     * Maximum elapsed seconds since the end-user was last authenticated, or
+     * `null` to leave the `max_age` authorization request parameter unset.
+     * When set, the returned ID Token must contain an `auth_time` claim no
+     * older than this value plus the library's clock-skew leeway.
+     */
+    public var maxAge: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2241,23 +2241,23 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
          * OAuth scopes requested from the authorization server.
          */scopes: [String], 
         /**
-         * Maximum elapsed seconds since the end-user was last authenticated, or
-         * `null` to leave the `max_age` authorization request parameter unset.
-         * When set, the returned ID Token must contain an `auth_time` claim no
-         * older than this value plus the library's clock-skew leeway.
-         */maxAge: UInt64? = nil, 
-        /**
          * Additional authorization request parameters.
          */additionalParameters: [FfiParameter], 
         /**
          * Additional token exchange parameters.
-         */additionalTokenParameters: [FfiParameter]) {
+         */additionalTokenParameters: [FfiParameter], 
+        /**
+         * Maximum elapsed seconds since the end-user was last authenticated, or
+         * `null` to leave the `max_age` authorization request parameter unset.
+         * When set, the returned ID Token must contain an `auth_time` claim no
+         * older than this value plus the library's clock-skew leeway.
+         */maxAge: UInt64? = nil) {
         self.clientId = clientId
         self.redirectUri = redirectUri
         self.scopes = scopes
-        self.maxAge = maxAge
         self.additionalParameters = additionalParameters
         self.additionalTokenParameters = additionalTokenParameters
+        self.maxAge = maxAge
     }
 
     
@@ -2279,9 +2279,9 @@ public struct FfiConverterTypeFfiAuthorizationOptions: FfiConverterRustBuffer {
                 clientId: FfiConverterString.read(from: &buf), 
                 redirectUri: FfiConverterString.read(from: &buf), 
                 scopes: FfiConverterSequenceString.read(from: &buf), 
-                maxAge: FfiConverterOptionUInt64.read(from: &buf), 
                 additionalParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf), 
-                additionalTokenParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf)
+                additionalTokenParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf), 
+                maxAge: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -2289,9 +2289,9 @@ public struct FfiConverterTypeFfiAuthorizationOptions: FfiConverterRustBuffer {
         FfiConverterString.write(value.clientId, into: &buf)
         FfiConverterString.write(value.redirectUri, into: &buf)
         FfiConverterSequenceString.write(value.scopes, into: &buf)
-        FfiConverterOptionUInt64.write(value.maxAge, into: &buf)
         FfiConverterSequenceTypeFfiParameter.write(value.additionalParameters, into: &buf)
         FfiConverterSequenceTypeFfiParameter.write(value.additionalTokenParameters, into: &buf)
+        FfiConverterOptionUInt64.write(value.maxAge, into: &buf)
     }
 }
 

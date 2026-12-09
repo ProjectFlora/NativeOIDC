@@ -465,16 +465,16 @@ pub struct FfiAuthorizationOptions {
     pub redirect_uri: String,
     /// OAuth scopes requested from the authorization server.
     pub scopes: Vec<String>,
+    /// Additional authorization request parameters.
+    pub additional_parameters: Vec<FfiParameter>,
+    /// Additional token exchange parameters.
+    pub additional_token_parameters: Vec<FfiParameter>,
     /// Maximum elapsed seconds since the end-user was last authenticated, or
     /// `null` to leave the `max_age` authorization request parameter unset.
     /// When set, the returned ID Token must contain an `auth_time` claim no
     /// older than this value plus the library's clock-skew leeway.
     #[uniffi(default)]
     pub max_age: Option<u64>,
-    /// Additional authorization request parameters.
-    pub additional_parameters: Vec<FfiParameter>,
-    /// Additional token exchange parameters.
-    pub additional_token_parameters: Vec<FfiParameter>,
 }
 
 #[uniffi::export]
@@ -959,9 +959,9 @@ mod tests {
             client_id: "native-client".into(),
             redirect_uri: "com.example.app:/callback".into(),
             scopes: vec![],
-            max_age: None,
             additional_parameters: vec![],
             additional_token_parameters: vec![],
+            max_age: None,
         }
     }
 
