@@ -177,7 +177,7 @@ before the 1.0.0 tag; the pre-1.0 release policy in
   ([#144](https://github.com/ProjectFlora/NativeOIDC/issues/144)); the
   [shared user guide](docs/user-guide.md#supported-application-languages)
   describes the wrapper approach.
-- The UniFFI 0.32.2 API is exposed through `native_oidc::ffi`. Generate Swift
+- The UniFFI 0.33.0 API is exposed through `native_oidc::ffi`. Generate Swift
   and Kotlin source with `scripts/generate-bindings.sh`; generated sources go
   under `target/uniffi` by default and should not be hand-edited.
 - Native callers provide a `NativeHttpTransport` implementation. It must not
@@ -702,8 +702,10 @@ the adapter.
 
 - Define the native-facing Rust API with UniFFI proc macros, keeping the
   protocol implementation behind that API. Pin both the UniFFI runtime and
-  binding generator to 0.32.2, matching the validated binding spike. Generate
-  Swift and Kotlin bindings reproducibly; do not hand-edit generated files.
+  binding generator to 0.33.0 (see
+  [docs/dependency-maintenance.md](docs/dependency-maintenance.md#uniffi-version)).
+  Generate Swift and Kotlin bindings reproducibly; do not hand-edit generated
+  files.
 - v0.5.0 publishes a versioned Apple XCFramework archive, Android AAR,
   Windows DLL/C ABI package, API reference, and `SHA256SUMS` as
   [GitHub Release assets](#download-and-verify-v0100). The

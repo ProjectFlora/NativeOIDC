@@ -77,7 +77,7 @@ artifacts expire after 14 days; versioned GitHub Release assets are the
 persistent distribution channel. UniFFI is adopted for the initial
 Swift/Kotlin binding approach.
 
-Generation is pinned to UniFFI 0.32.2 and uses proc macros to define the
+Generation is pinned to UniFFI 0.33.0 and uses proc macros to define the
 native-facing Rust API. The published
 [v0.1.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.1.0)
 contains the Apple XCFramework, Android AAR, Rust API reference, and

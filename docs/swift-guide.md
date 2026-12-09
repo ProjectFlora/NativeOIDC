@@ -15,10 +15,10 @@ the exact public API used below.
 - iOS/iPadOS 18+ and macOS 15+. Mac Catalyst, tvOS, and watchOS are not
   included.
 - A Swift 6.0+ toolchain (Xcode 16+) is required to build the package.
-- The `NativeOIDC` package target compiles in **Swift 5 language mode**. The
-  UniFFI-generated API is not Swift 6 strict-concurrency clean, so the package
-  pins its target to Swift 5 mode in `Package.swift`. Your app target keeps its
-  own language mode; the two coexist in the same app.
+- The `NativeOIDC` package target compiles in **Swift 6 language mode**
+  (releases up to 0.10.0 pin it to Swift 5 language mode). Your app target
+  keeps its own language mode, Swift 5 or Swift 6; the two coexist in the
+  same app.
 - Both adapters are `@MainActor`: create them, call `authorize`, and call
   `cancel` on the main actor.
 

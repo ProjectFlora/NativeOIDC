@@ -46,6 +46,13 @@ fileprivate extension ForeignBytes {
             data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
         )
     }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
 }
 
 // Converter for `&[u8]` / `[ByRef] bytes` arguments.
@@ -84,6 +91,21 @@ fileprivate enum FfiConverterByRefBytes: FfiConverter {
 
     static func write(_ value: Data, into buf: inout [UInt8]) {
         fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
     }
 }
 
@@ -858,7 +880,7 @@ public func FfiConverterTypeFfiAuthenticationState_lift(_ handle: UInt64) throws
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiAuthenticationState_lower(_ value: FfiAuthenticationState) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiAuthenticationState_lower(_ value: FfiAuthenticationState) -> UInt64 {
     return FfiConverterTypeFfiAuthenticationState.lower(value)
 }
 
@@ -1021,7 +1043,7 @@ public func FfiConverterTypeFfiAuthorizationResponse_lift(_ handle: UInt64) thro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiAuthorizationResponse_lower(_ value: FfiAuthorizationResponse) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiAuthorizationResponse_lower(_ value: FfiAuthorizationResponse) -> UInt64 {
     return FfiConverterTypeFfiAuthorizationResponse.lower(value)
 }
 
@@ -1209,7 +1231,7 @@ public func FfiConverterTypeFfiAuthorizationSession_lift(_ handle: UInt64) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiAuthorizationSession_lower(_ value: FfiAuthorizationSession) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiAuthorizationSession_lower(_ value: FfiAuthorizationSession) -> UInt64 {
     return FfiConverterTypeFfiAuthorizationSession.lower(value)
 }
 
@@ -1390,7 +1412,7 @@ public func FfiConverterTypeFfiCancellationHandle_lift(_ handle: UInt64) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiCancellationHandle_lower(_ value: FfiCancellationHandle) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiCancellationHandle_lower(_ value: FfiCancellationHandle) -> UInt64 {
     return FfiConverterTypeFfiCancellationHandle.lower(value)
 }
 
@@ -1537,7 +1559,7 @@ public func FfiConverterTypeFfiEndSessionSession_lift(_ handle: UInt64) throws -
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiEndSessionSession_lower(_ value: FfiEndSessionSession) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiEndSessionSession_lower(_ value: FfiEndSessionSession) -> UInt64 {
     return FfiConverterTypeFfiEndSessionSession.lower(value)
 }
 
@@ -1945,7 +1967,7 @@ public func FfiConverterTypeFfiServiceConfiguration_lift(_ handle: UInt64) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiServiceConfiguration_lower(_ value: FfiServiceConfiguration) -> UInt64 {
+@Sendable public func FfiConverterTypeFfiServiceConfiguration_lower(_ value: FfiServiceConfiguration) -> UInt64 {
     return FfiConverterTypeFfiServiceConfiguration.lower(value)
 }
 
@@ -2082,7 +2104,9 @@ fileprivate struct UniffiCallbackInterfaceNativeHttpTransport {
             uniffiCallbackData: UInt64,
             uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let request = request
+
+            let makeCall: @Sendable () async throws -> FfiHttpResponse = {
                 () async throws -> FfiHttpResponse in
                 guard let uniffiObj = try? FfiConverterTypeNativeHttpTransport.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2093,7 +2117,7 @@ fileprivate struct UniffiCallbackInterfaceNativeHttpTransport {
                 )
             }
 
-            let uniffiHandleSuccess = { (returnValue: FfiHttpResponse) in
+            let uniffiHandleSuccess: @Sendable (FfiHttpResponse) -> () = { (returnValue) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
@@ -2102,7 +2126,7 @@ fileprivate struct UniffiCallbackInterfaceNativeHttpTransport {
                     )
                 )
             }
-            let uniffiHandleError = { (statusCode, errorBuf) in
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
                 uniffiFutureCallback(
                     uniffiCallbackData,
                     UniffiForeignFutureResultRustBuffer(
@@ -2189,7 +2213,7 @@ public func FfiConverterTypeNativeHttpTransport_lift(_ handle: UInt64) throws ->
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeNativeHttpTransport_lower(_ value: NativeHttpTransport) -> UInt64 {
+@Sendable public func FfiConverterTypeNativeHttpTransport_lower(_ value: NativeHttpTransport) -> UInt64 {
     return FfiConverterTypeNativeHttpTransport.lower(value)
 }
 
@@ -2308,7 +2332,7 @@ public func FfiConverterTypeFfiAuthorizationOptions_lift(_ buf: RustBuffer) thro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiAuthorizationOptions_lower(_ value: FfiAuthorizationOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiAuthorizationOptions_lower(_ value: FfiAuthorizationOptions) -> RustBuffer {
     return FfiConverterTypeFfiAuthorizationOptions.lower(value)
 }
 
@@ -2367,7 +2391,7 @@ public func FfiConverterTypeFfiClientRegistrationResponse_lift(_ buf: RustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiClientRegistrationResponse_lower(_ value: FfiClientRegistrationResponse) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiClientRegistrationResponse_lower(_ value: FfiClientRegistrationResponse) -> RustBuffer {
     return FfiConverterTypeFfiClientRegistrationResponse.lower(value)
 }
 
@@ -2446,7 +2470,7 @@ public func FfiConverterTypeFfiEndSessionOptions_lift(_ buf: RustBuffer) throws 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiEndSessionOptions_lower(_ value: FfiEndSessionOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiEndSessionOptions_lower(_ value: FfiEndSessionOptions) -> RustBuffer {
     return FfiConverterTypeFfiEndSessionOptions.lower(value)
 }
 
@@ -2515,7 +2539,7 @@ public func FfiConverterTypeFfiEndSessionResponse_lift(_ buf: RustBuffer) throws
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiEndSessionResponse_lower(_ value: FfiEndSessionResponse) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiEndSessionResponse_lower(_ value: FfiEndSessionResponse) -> RustBuffer {
     return FfiConverterTypeFfiEndSessionResponse.lower(value)
 }
 
@@ -2584,7 +2608,7 @@ public func FfiConverterTypeFfiHttpHeader_lift(_ buf: RustBuffer) throws -> FfiH
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiHttpHeader_lower(_ value: FfiHttpHeader) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiHttpHeader_lower(_ value: FfiHttpHeader) -> RustBuffer {
     return FfiConverterTypeFfiHttpHeader.lower(value)
 }
 
@@ -2673,7 +2697,7 @@ public func FfiConverterTypeFfiHttpRequest_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiHttpRequest_lower(_ value: FfiHttpRequest) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiHttpRequest_lower(_ value: FfiHttpRequest) -> RustBuffer {
     return FfiConverterTypeFfiHttpRequest.lower(value)
 }
 
@@ -2752,7 +2776,7 @@ public func FfiConverterTypeFfiHttpResponse_lift(_ buf: RustBuffer) throws -> Ff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiHttpResponse_lower(_ value: FfiHttpResponse) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiHttpResponse_lower(_ value: FfiHttpResponse) -> RustBuffer {
     return FfiConverterTypeFfiHttpResponse.lower(value)
 }
 
@@ -2906,7 +2930,7 @@ public func FfiConverterTypeFfiIdTokenClaims_lift(_ buf: RustBuffer) throws -> F
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiIdTokenClaims_lower(_ value: FfiIdTokenClaims) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiIdTokenClaims_lower(_ value: FfiIdTokenClaims) -> RustBuffer {
     return FfiConverterTypeFfiIdTokenClaims.lower(value)
 }
 
@@ -2975,7 +2999,7 @@ public func FfiConverterTypeFfiJsonParameter_lift(_ buf: RustBuffer) throws -> F
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiJsonParameter_lower(_ value: FfiJsonParameter) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiJsonParameter_lower(_ value: FfiJsonParameter) -> RustBuffer {
     return FfiConverterTypeFfiJsonParameter.lower(value)
 }
 
@@ -3044,7 +3068,7 @@ public func FfiConverterTypeFfiParameter_lift(_ buf: RustBuffer) throws -> FfiPa
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiParameter_lower(_ value: FfiParameter) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiParameter_lower(_ value: FfiParameter) -> RustBuffer {
     return FfiConverterTypeFfiParameter.lower(value)
 }
 
@@ -3123,7 +3147,7 @@ public func FfiConverterTypeFfiRegistrationOptions_lift(_ buf: RustBuffer) throw
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiRegistrationOptions_lower(_ value: FfiRegistrationOptions) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiRegistrationOptions_lower(_ value: FfiRegistrationOptions) -> RustBuffer {
     return FfiConverterTypeFfiRegistrationOptions.lower(value)
 }
 
@@ -3242,7 +3266,7 @@ public func FfiConverterTypeFfiTokenResponse_lift(_ buf: RustBuffer) throws -> F
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiTokenResponse_lower(_ value: FfiTokenResponse) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiTokenResponse_lower(_ value: FfiTokenResponse) -> RustBuffer {
     return FfiConverterTypeFfiTokenResponse.lower(value)
 }
 
@@ -3450,7 +3474,7 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiError_lower(_ value: FfiError) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiError_lower(_ value: FfiError) -> RustBuffer {
     return FfiConverterTypeFfiError.lower(value)
 }
 
@@ -3722,9 +3746,9 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 private func uniffiTraitInterfaceCallAsync<T>(
-    makeCall: @escaping () async throws -> T,
-    handleSuccess: @escaping (T) -> (),
-    handleError: @escaping (Int8, RustBuffer) -> (),
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
     let task = Task {
@@ -3753,10 +3777,10 @@ private func uniffiTraitInterfaceCallAsync<T>(
 }
 
 private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
-    makeCall: @escaping () async throws -> T,
-    handleSuccess: @escaping (T) -> (),
-    handleError: @escaping (Int8, RustBuffer) -> (),
-    lowerError: @escaping (E) -> RustBuffer,
+    makeCall: @escaping @Sendable () async throws -> T,
+    handleSuccess: @escaping @Sendable (T) -> (),
+    handleError: @escaping @Sendable (Int8, RustBuffer) -> (),
+    lowerError: @escaping @Sendable (E) -> RustBuffer,
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
     let task = Task {
@@ -3883,130 +3907,130 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_native_oidc_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_native_oidc_checksum_func_begin_authorization() != 16332) {
+    if (uniffi_native_oidc_checksum_func_begin_authorization() != 10384) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_func_begin_end_session() != 14464) {
+    if (uniffi_native_oidc_checksum_func_begin_end_session() != 4410) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_func_register_public_client() != 56829) {
+    if (uniffi_native_oidc_checksum_func_register_public_client() != 51040) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_func_revoke() != 41285) {
+    if (uniffi_native_oidc_checksum_func_revoke() != 21293) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_expires_at() != 7090) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_expires_at() != 50121) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_id_token_claims() != 42224) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_id_token_claims() != 44546) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_is_expired_at() != 45140) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_is_expired_at() != 43075) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_refresh() != 52489) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_refresh() != 29156) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_to_json() != 47982) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_to_json() != 32700) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_token_response() != 38148) {
+    if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_token_response() != 12884) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_additional_parameters() != 41319) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_additional_parameters() != 39412) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_code() != 33721) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_code() != 57268) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_state() != 7067) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationresponse_state() != 53962) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_authorization_url() != 52796) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_authorization_url() != 19556) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_exchange_code() != 30076) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_exchange_code() != 57043) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_nonce() != 24544) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_nonce() != 20646) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_parse_redirect() != 15573) {
+    if (uniffi_native_oidc_checksum_method_ffiauthorizationsession_parse_redirect() != 57814) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_fficancellationhandle_cancel() != 22529) {
+    if (uniffi_native_oidc_checksum_method_fficancellationhandle_cancel() != 26486) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_fficancellationhandle_cancelled() != 57158) {
+    if (uniffi_native_oidc_checksum_method_fficancellationhandle_cancelled() != 52657) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_fficancellationhandle_is_cancelled() != 22035) {
+    if (uniffi_native_oidc_checksum_method_fficancellationhandle_is_cancelled() != 19089) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiendsessionsession_end_session_url() != 12913) {
+    if (uniffi_native_oidc_checksum_method_ffiendsessionsession_end_session_url() != 8266) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiendsessionsession_parse_redirect() != 46301) {
+    if (uniffi_native_oidc_checksum_method_ffiendsessionsession_parse_redirect() != 57857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_endpoint() != 24513) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_endpoint() != 65103) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_response_iss_required() != 40894) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_authorization_response_iss_required() != 33629) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_issuer() != 59612) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_issuer() != 59448) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_jwks_uri() != 20240) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_jwks_uri() != 40614) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_revocation_endpoint() != 4657) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_revocation_endpoint() != 59760) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_token_endpoint() != 36720) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_token_endpoint() != 14251) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_trusted_audiences() != 36524) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_trusted_audiences() != 29321) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_authorization_response_iss_required() != 60173) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_authorization_response_iss_required() != 11116) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 15654) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_end_session_endpoint() != 54146) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_id_token_validation() != 36514) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_id_token_validation() != 36071) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_registration_endpoint() != 19553) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_registration_endpoint() != 57752) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_revocation_endpoint() != 43520) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_revocation_endpoint() != 46423) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_trusted_audiences() != 23933) {
+    if (uniffi_native_oidc_checksum_method_ffiserviceconfiguration_with_trusted_audiences() != 57888) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_method_nativehttptransport_execute() != 29726) {
+    if (uniffi_native_oidc_checksum_method_nativehttptransport_execute() != 2447) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_constructor_ffiauthenticationstate_from_json() != 13321) {
+    if (uniffi_native_oidc_checksum_constructor_ffiauthenticationstate_from_json() != 19128) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_constructor_fficancellationhandle_new() != 31914) {
+    if (uniffi_native_oidc_checksum_constructor_fficancellationhandle_new() != 62135) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_constructor_ffiserviceconfiguration_discover() != 42903) {
+    if (uniffi_native_oidc_checksum_constructor_ffiserviceconfiguration_discover() != 29096) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_constructor_ffiserviceconfiguration_new() != 21394) {
+    if (uniffi_native_oidc_checksum_constructor_ffiserviceconfiguration_new() != 35849) {
         return InitializationResult.apiChecksumMismatch
     }
 

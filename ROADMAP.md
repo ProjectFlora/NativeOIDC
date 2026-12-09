@@ -20,13 +20,14 @@ This roadmap tracks work remaining for the initial scope in
   C++ and .NET hosts; keep browser and redirect lifecycle handling in adapters.
 - **Binding mechanism:** Define the native-facing Rust API with UniFFI
   proc-macros, keeping protocol implementation behind that interface. Pin the
-  UniFFI runtime and binding generator to 0.32.2; generate bindings
+  UniFFI runtime and binding generator to 0.33.0; generate bindings
   reproducibly and do not hand-edit generated files. Implement explicit
   cancellation separately from UniFFI. The upgrade evaluation and the
   conditions for re-evaluating the pin are recorded in
   [docs/dependency-maintenance.md](docs/dependency-maintenance.md).
-- **Initial binding distribution:** Pin UniFFI generation to 0.32.2, matching
-  the validated spike, and generate bindings reproducibly from the Rust
+- **Initial binding distribution:** Pin UniFFI generation to a single
+  version (0.32.2 in the validated spike, 0.33.0 now), and generate bindings
+  reproducibly from the Rust
   interface. Publish versioned Apple XCFramework, Android AAR, and Windows
   DLL/C ABI packages with checksums through GitHub Releases; keep compiled
   binaries out of the source repository. Maven Central, Swift Package
