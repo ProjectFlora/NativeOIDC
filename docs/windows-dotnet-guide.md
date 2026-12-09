@@ -1033,10 +1033,10 @@ The library writes no logs. Do not log request JSON or returned state as a
 whole: the refresh request and the authorization and refresh results carry
 the state JSON with its tokens, the revocation request carries the token to
 revoke, and the end-session request carries the ID Token hint. The
-compiler-generated `ToString()` of a C# record prints every property, so do
-not log the `Tokens` record from
-[Tokens and expiry](#tokens-and-expiry) either. Log the operation and the
-exception type instead. The `Message`
+compiler-generated `ToString()` of a C# record prints every property. The
+`Tokens` record in [Tokens and expiry](#tokens-and-expiry) overrides it to
+leave the tokens out; give any other record that holds a token the same
+override. Log the operation and the exception type instead. The `Message`
 of an `InvalidOperationException` from the wrapper is the native error text:
 it can carry the provider's OAuth error code and system or transport text,
 so log it as untrusted text, escaped and length-limited. See

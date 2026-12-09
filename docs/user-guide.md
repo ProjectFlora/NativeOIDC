@@ -535,7 +535,7 @@ tokens or provider text, and their default string forms print them:
 | Windows revocation and end-session request JSON | The token to revoke, the ID Token hint | The JSON itself |
 | Request and response bodies in a host HTTP transport | Authorization code, PKCE verifier, tokens | The bytes themselves |
 | UniFFI `FfiError` | Provider error code and description, transport text | Kotlin `FfiException.message`; Swift `errorDescription` and `localizedDescription` |
-| Rust `AuthError` | Provider error code and description | `Debug` (`{:?}`); `Display` shows the code only |
+| Rust `AuthError` | Provider error code and description, transport text | `Debug` (`{:?}`) prints all of them; `Display` leaves out the provider description but prints the error code and transport text |
 | Windows error text and .NET `InvalidOperationException.Message` | Provider error code, system and transport text | The text itself |
 
 Do not log these values as whole objects. Log the failure category instead:
