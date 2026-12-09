@@ -107,7 +107,7 @@ tested on its own, since both checks would rely on it.
 README commands and each provider's CLI and output must stay the same.
 
 **Decision: Split** —
-[#360](https://github.com/ProjectFlora/NativeOIDC/issues/360).
+[#363](https://github.com/ProjectFlora/NativeOIDC/issues/363).
 
 ## Candidate 2: JSON and state logic inside shell scripts
 
@@ -129,7 +129,7 @@ shell responsible for what it does well (fetching from keyservers, retries,
 temporary files, cleanup, reporting) and lets the parser be tested directly.
 The script is run from a checkout (`release.yml:145`), so a sibling file is
 always present. **Split** —
-[#361](https://github.com/ProjectFlora/NativeOIDC/issues/361).
+[#364](https://github.com/ProjectFlora/NativeOIDC/issues/364).
 
 **`check-android-maven-publication-status.sh`:** each snippet is short, and
 the existing test covers the script's decisions. Moving the JSON handling
@@ -179,13 +179,13 @@ Two parts are worth doing now:
   do not cover redirect template validation or the 16 KiB read threshold,
   and neither OS has a test for the threshold. Adding them changes no
   behavior. **Split** —
-  [#362](https://github.com/ProjectFlora/NativeOIDC/issues/362).
+  [#365](https://github.com/ProjectFlora/NativeOIDC/issues/365).
 - **D1 and D2 on macOS.** The macOS listener has no header timeout and no
   connection limit, so a local process can hold any number of connections
   open for the whole operation. Windows bounds both. The callback still
   arrives (`MacOSAuthorizationAdapterTests.swift:29`), so this is a resource
   bound, not a broken flow. **Split** —
-  [#363](https://github.com/ProjectFlora/NativeOIDC/issues/363).
+  [#366](https://github.com/ProjectFlora/NativeOIDC/issues/366).
 
 **Keep** D3–D8 and D10 as documented. D9, D11, and D12 change which redirect
 URIs are accepted and need a compatibility decision first; IPv6 stays with
@@ -195,7 +195,7 @@ URIs are accepted and need a compatibility decision first; IPv6 stays with
 from either implementation, so a mistake in one listener is not copied into
 the other's tests.
 
-**Impact:** no API, ABI, or stored JSON change. #363 changes how the macOS
+**Impact:** no API, ABI, or stored JSON change. [#366](https://github.com/ProjectFlora/NativeOIDC/issues/366) changes how the macOS
 listener treats stalled or excess connections, which a normal browser
 callback never hits.
 
@@ -231,7 +231,7 @@ per job, and `release-consumer.yml` changed 32 times.
 generator, so a generator mistake is still caught.
 
 **Decision: Split** —
-[#364](https://github.com/ProjectFlora/NativeOIDC/issues/364).
+[#367](https://github.com/ProjectFlora/NativeOIDC/issues/367).
 
 ### Per-platform consumer checks
 
@@ -246,14 +246,14 @@ tied to each toolchain. They are independent checks by design. **Keep**.
 
 | # | Candidate | Decision | Issue |
 | --- | --- | --- | --- |
-| 1 | Python mock providers' request validation | Split | [#360](https://github.com/ProjectFlora/NativeOIDC/issues/360) |
+| 1 | Python mock providers' request validation | Split | [#363](https://github.com/ProjectFlora/NativeOIDC/issues/363) |
 | 1 | Swift, C#, and Kotlin mock providers | Keep | — |
-| 2 | OpenPGP parser in `check-gpg-keyserver.sh` | Split | [#361](https://github.com/ProjectFlora/NativeOIDC/issues/361) |
+| 2 | OpenPGP parser in `check-gpg-keyserver.sh` | Split | [#364](https://github.com/ProjectFlora/NativeOIDC/issues/364) |
 | 2 | JSON snippets in `check-android-maven-publication-status.sh` | Defer: next change to its GitHub API handling | — |
 | 2 | Other short inline snippets | Keep | — |
 | 3 | Shared loopback implementation | Keep (rejected) | — |
-| 3 | Loopback tests from the specification | Split | [#362](https://github.com/ProjectFlora/NativeOIDC/issues/362) |
-| 3 | macOS header timeout and connection limit (D1, D2) | Split | [#363](https://github.com/ProjectFlora/NativeOIDC/issues/363) |
+| 3 | Loopback tests from the specification | Split | [#365](https://github.com/ProjectFlora/NativeOIDC/issues/365) |
+| 3 | macOS header timeout and connection limit (D1, D2) | Split | [#366](https://github.com/ProjectFlora/NativeOIDC/issues/366) |
 | 3 | D3–D12 | Keep; D9, D11, D12 wait for a compatibility decision; IPv6 in #270 | — |
-| 4 | Release asset checksum checks | Split | [#364](https://github.com/ProjectFlora/NativeOIDC/issues/364) |
+| 4 | Release asset checksum checks | Split | [#367](https://github.com/ProjectFlora/NativeOIDC/issues/367) |
 | 4 | Per-platform consumer checks | Keep | — |
