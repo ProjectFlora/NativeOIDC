@@ -226,6 +226,9 @@ where
         redirect_uri.clone(),
         request.scopes,
     )?;
+    if let Some(max_age_seconds) = request.max_age_seconds {
+        authorization_request = authorization_request.with_max_age(max_age_seconds);
+    }
     for parameter in request.additional_parameters {
         authorization_request =
             authorization_request.with_additional_parameter(parameter.name, parameter.value)?;
@@ -455,6 +458,7 @@ mod tests {
             client_id: "windows-client".to_owned(),
             redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
             scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
@@ -504,6 +508,7 @@ mod tests {
             client_id: "windows-client".to_owned(),
             redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
             scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
@@ -560,6 +565,7 @@ mod tests {
             client_id: "windows-client".to_owned(),
             redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
             scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
@@ -615,6 +621,7 @@ mod tests {
                 client_id: "windows-client".to_owned(),
                 redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
                 scopes: vec!["openid".to_owned()],
+                max_age_seconds: None,
                 additional_parameters: Vec::new(),
                 additional_token_parameters: Vec::new(),
                 trusted_audiences: Vec::new(),
@@ -661,6 +668,7 @@ mod tests {
             client_id: "windows-client".to_owned(),
             redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
             scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
@@ -1346,6 +1354,7 @@ mod tests {
                 client_id: "windows-client".to_owned(),
                 redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
                 scopes: vec!["openid".to_owned()],
+                max_age_seconds: None,
                 additional_parameters: Vec::new(),
                 additional_token_parameters: Vec::new(),
                 trusted_audiences,
@@ -1470,6 +1479,7 @@ mod tests {
             client_id: "windows-client".to_owned(),
             redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
             scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
             additional_parameters: Vec::new(),
             additional_token_parameters: Vec::new(),
             trusted_audiences: vec!["  ".to_owned()],
