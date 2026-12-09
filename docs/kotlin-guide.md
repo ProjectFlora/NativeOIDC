@@ -326,7 +326,9 @@ val expired: Boolean? = state.isExpiredAt((System.currentTimeMillis() / 1000).to
 A `null` expiry means "unknown", not "valid forever". The library does not
 refresh tokens automatically. Before using the access token, compare
 `tokenType` case-insensitively with `Bearer` (RFC 6749 §5.1); the library
-stores the value as returned and does not normalize its case.
+stores the value as returned and does not normalize its case. If you call
+UserInfo, compare the response's `sub` with the validated ID Token subject
+and discard the response if they differ (Core §5.3.2).
 
 The state also holds the claims of the validated ID Token, after a refresh
 and after restoring saved state. Bind accounts to the issuer and subject

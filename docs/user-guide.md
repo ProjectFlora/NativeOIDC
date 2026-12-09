@@ -381,7 +381,9 @@ never uses the access token itself, so checking the type is the host's
 responsibility: before using the access token, compare `token_type`
 case-insensitively with `Bearer` (RFC 6749 §5.1), and do not use a token
 whose type you do not understand. Compare the value as returned; the library
-does not normalize its case.
+does not normalize its case. If you call UserInfo, compare the response's
+`sub` with the validated ID Token subject and discard the response if they
+differ (Core §5.3.2); see [Identify the signed-in user](#identify-the-signed-in-user).
 
 ## Identify the signed-in user
 
