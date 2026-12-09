@@ -364,7 +364,12 @@ let expired = await state.isExpiredAt(
 
 An unknown expiry is not proof that a token is valid indefinitely, and the
 library does not refresh tokens automatically. Use the access token for
-resource-server calls; ID Tokens are identity assertions. See
+resource-server calls; ID Tokens are identity assertions. Before using the
+access token, compare `tokenType` case-insensitively with `Bearer`
+(RFC 6749 §5.1); the library stores the value as returned and does not
+normalize its case. If you call UserInfo, compare the response's `sub` with
+the validated ID Token subject and discard the response if they differ
+(Core §5.3.2). See
 [Authorize and retain state](user-guide.md#authorize-and-retain-state).
 
 ### Signed-in user

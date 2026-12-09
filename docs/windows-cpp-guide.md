@@ -705,8 +705,12 @@ bool needs_refresh(const Tokens& tokens, std::int64_t now, std::int64_t skew_sec
 ```
 
 Use the access token with its `token_type` for resource-server calls. The ID
-Token is an identity assertion, not an API credential. Do not log tokens or
-the state JSON.
+Token is an identity assertion, not an API credential. Before using the access
+token, compare `token_type` case-insensitively with `Bearer` (RFC 6749 §5.1);
+the library stores the value as returned and does not normalize its case. If
+you call UserInfo, compare the response's `sub` with the validated ID Token
+subject and discard the response if they differ (Core §5.3.2). Do
+not log tokens or the state JSON.
 
 ### Signed-in user
 
