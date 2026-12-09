@@ -1,6 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Usage: scripts/check-ios-authorization-flow.sh [NativeOIDC-Apple-<version>.zip]
+#
+# Without an argument, the flow runs against the build tree: the XCFramework
+# that scripts/package-apple-xcframework.sh staged, the bindings that
+# scripts/generate-bindings.sh generated, and the adapters in Sources/. With a
+# release archive, it runs against the archive's own XCFramework, bindings and
+# adapter sources instead, so a job without the build tree can run the flow on
+# a candidate another job built (release.yml `apple_minimum_ios`, Issue #360).
+
+if [[ $# -gt 1 ]]; then
+    echo "Usage: $0 [NativeOIDC-Apple-<version>.zip]" >&2
+    exit 2
+fi
+archive=""
+if [[ $# -eq 1 ]]; then
+    if [[ ! -f "$1" ]]; then
+        echo "Apple release archive not found: $1" >&2
+        exit 2
+    fi
+    archive=$(cd -- "$(dirname -- "$1")" && pwd)/$(basename -- "$1")
+fi
+
 repo_root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
 # shellcheck source=scripts/apple-phase-timing.sh
@@ -9,9 +31,13 @@ source "$repo_root/scripts/apple-phase-timing.sh"
 bundle_id=net.project-flora.nativeoidc.ios-flow-smoke
 app_bundle="$repo_root/target/apple/ios-authorization-flow-smoke.app"
 executable=NativeOIDCIOSFlowSmoke
-generated="$repo_root/target/uniffi/swift"
 xcframework="$repo_root/target/apple/release-package/NativeOIDC-Apple/NativeOIDC.xcframework"
-simulator_slice="$xcframework/ios-arm64-simulator"
+swift_sources=(
+    "$repo_root/target/uniffi/swift/native_oidc.swift"
+    "$repo_root/Sources/NativeOIDC/IOSAuthorizationAdapter.swift"
+    "$repo_root/Sources/NativeOIDC/URLSessionNativeHttpTransport.swift"
+)
+unpack_dir=""
 provider_port_file="$repo_root/target/apple/ios-mock-provider.port"
 provider_log="$repo_root/target/apple/ios-mock-provider.log"
 provider_pid=""
@@ -36,6 +62,9 @@ cleanup() {
     fi
     if [[ "$booted_by_script" == true ]]; then
         xcrun simctl shutdown "$simulator_id" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$unpack_dir" ]]; then
+        rm -rf "$unpack_dir"
     fi
 }
 trap cleanup EXIT
@@ -116,6 +145,32 @@ fi
 
 simulator_sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 
+if [[ -n "$archive" ]]; then
+    unpack_dir=$(mktemp -d)
+    unzip -q "$archive" -d "$unpack_dir"
+    # Skip resource-fork sidecars (a `__MACOSX/` tree), as
+    # scripts/check-apple-release-consumer.sh does.
+    package_root=$(find "$unpack_dir" -path "$unpack_dir/__MACOSX" -prune -o -type d -name NativeOIDC-Apple -print -quit)
+    if [[ -z "$package_root" ]]; then
+        echo "Apple release archive does not contain NativeOIDC-Apple/: $archive" >&2
+        exit 1
+    fi
+    xcframework="$package_root/NativeOIDC.xcframework"
+    swift_sources=(
+        "$package_root/Swift/native_oidc.swift"
+        "$package_root/Swift/IOSAuthorizationAdapter.swift"
+        "$package_root/Swift/URLSessionNativeHttpTransport.swift"
+    )
+    echo "iOS flow package: $archive"
+fi
+simulator_slice="$xcframework/ios-arm64-simulator"
+
+for source in "${swift_sources[@]}"; do
+    if [[ ! -f "$source" ]]; then
+        echo "Swift source for the iOS flow is missing: $source" >&2
+        exit 1
+    fi
+done
 if [[ ! -f "$simulator_slice/libnative_oidc.a" ]]; then
     echo "iOS simulator library is missing: $simulator_slice/libnative_oidc.a" >&2
     exit 1
@@ -139,10 +194,8 @@ xcrun --sdk iphonesimulator swiftc \
     -framework Security \
     -framework UIKit \
     -o "$app_bundle/$executable" \
-    "$generated/native_oidc.swift" \
-    Sources/NativeOIDC/IOSAuthorizationAdapter.swift \
-    native/apple/IOSAuthorizationFlowSmoke.swift \
-    Sources/NativeOIDC/URLSessionNativeHttpTransport.swift
+    "${swift_sources[@]}" \
+    native/apple/IOSAuthorizationFlowSmoke.swift
 
 codesign --force --sign - --timestamp=none "$app_bundle"
 phase_end

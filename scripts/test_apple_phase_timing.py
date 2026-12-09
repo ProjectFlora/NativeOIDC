@@ -278,6 +278,32 @@ class ScriptOrderTestCase(unittest.TestCase):
 
 
 @unittest.skipUnless(BASH, "bash is not installed")
+class IOSFlowArgumentsTestCase(unittest.TestCase):
+    """The iOS flow's optional archive argument is checked before any work."""
+
+    def run_flow(self, *arguments):
+        script = os.path.join(SCRIPTS, "check-ios-authorization-flow.sh").replace("\\", "/")
+        return subprocess.run((BASH, script) + arguments, capture_output=True, text=True)
+
+    def test_more_than_one_argument_is_refused(self):
+        result = self.run_flow("a.zip", "b.zip")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Usage:", result.stderr)
+
+    def test_a_missing_archive_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = os.path.join(directory, "NativeOIDC-Apple-0.0.0.zip")
+            result = self.run_flow(missing)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Apple release archive not found: " + missing, result.stderr)
+
+    def test_the_archive_is_unpacked_after_the_cleanup_trap(self):
+        lines = script_lines("check-ios-authorization-flow.sh")
+        trap = first_line(lines, "trap cleanup EXIT")
+        self.assertLess(trap, first_line(lines, "unpack_dir=$(mktemp -d)"))
+
+
+@unittest.skipUnless(BASH, "bash is not installed")
 class AppleScriptSyntaxTestCase(unittest.TestCase):
     def test_apple_packaging_scripts_parse(self):
         for name in ("apple-phase-timing.sh", "check-apple-static-link-smoke.sh",
