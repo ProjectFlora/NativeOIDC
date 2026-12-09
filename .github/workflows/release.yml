@@ -350,10 +350,16 @@ jobs:
         with:
           name: release-apple
           path: dist
-      - name: Run the iOS authorization flow on the release archive
-        run: scripts/check-ios-authorization-flow.sh dist/NativeOIDC-Apple-${{ needs.validate_version.outputs.version }}.zip
+      # The consumer check runs between the runtime install and the iOS
+      # flow on purpose. A freshly installed runtime keeps the 3-vCPU host
+      # busy for minutes (disk image and Spotlight work); a simulator booted
+      # right after the install took 13.5 minutes to finish booting and the
+      # flow timed out (PR #361). The other jobs that install iOS 18.6 build
+      # for several minutes before booting it, as this job now does.
       - name: Validate the Apple release consumer with Xcode 26
         run: scripts/check-apple-release-consumer.sh dist/NativeOIDC-Apple-${{ needs.validate_version.outputs.version }}.zip
+      - name: Run the iOS authorization flow on the release archive
+        run: scripts/check-ios-authorization-flow.sh dist/NativeOIDC-Apple-${{ needs.validate_version.outputs.version }}.zip
 
   apple_consumer:
     name: Validate Apple release consumer
