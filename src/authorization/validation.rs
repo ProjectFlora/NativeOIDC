@@ -8,6 +8,7 @@ pub(super) const RESERVED_AUTHORIZATION_PARAMETERS: &[&str] = &[
     "client_id",
     "code_challenge",
     "code_challenge_method",
+    "max_age",
     "nonce",
     "redirect_uri",
     "response_type",

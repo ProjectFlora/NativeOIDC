@@ -26,6 +26,13 @@ pub(super) struct WindowsAuthorizationRequest {
     pub(super) client_id: String,
     pub(super) redirect_uri: String,
     pub(super) scopes: Vec<String>,
+    /// Maximum elapsed seconds since the end-user was last authenticated, or
+    /// `null`/absent to leave the `max_age` authorization request parameter
+    /// unset. When set, the returned ID Token must contain an `auth_time`
+    /// claim no older than this value plus the library's clock-skew leeway.
+    /// Older DLLs ignore this key.
+    #[serde(default)]
+    pub(super) max_age_seconds: Option<u64>,
     #[serde(default)]
     pub(super) additional_parameters: Vec<WindowsParameter>,
     #[serde(default)]
@@ -225,6 +232,35 @@ mod tests {
         )
         .unwrap();
         assert!(without.trusted_audiences.is_empty());
+    }
+
+    #[test]
+    fn request_json_reads_max_age_seconds_with_a_missing_default() {
+        let with: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"],
+                "max_age_seconds":300
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(with.max_age_seconds, Some(300));
+
+        // Request JSON from an older caller, without the key, keeps working:
+        // max_age is left unset, so the authorization request omits it and
+        // code exchange does not check the ID Token's auth_time.
+        let without: WindowsAuthorizationRequest = serde_json::from_str(
+            r#"{
+                "issuer":"https://issuer.example",
+                "client_id":"client",
+                "redirect_uri":"http://127.0.0.1/callback",
+                "scopes":["openid"]
+            }"#,
+        )
+        .unwrap();
+        assert!(without.max_age_seconds.is_none());
     }
 
     #[test]

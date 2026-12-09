@@ -2220,6 +2220,14 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
      * Additional token exchange parameters.
      */
     public var additionalTokenParameters: [FfiParameter]
+    /**
+     * Maximum elapsed seconds since the end-user was last authenticated, or
+     * `nil` (Swift) / `null` (Kotlin) to leave the `max_age` authorization
+     * request parameter unset.
+     * When set, the returned ID Token must contain an `auth_time` claim no
+     * older than this value plus the library's clock-skew leeway.
+     */
+    public var maxAge: UInt64?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2238,12 +2246,20 @@ public struct FfiAuthorizationOptions: Equatable, Hashable {
          */additionalParameters: [FfiParameter], 
         /**
          * Additional token exchange parameters.
-         */additionalTokenParameters: [FfiParameter]) {
+         */additionalTokenParameters: [FfiParameter], 
+        /**
+         * Maximum elapsed seconds since the end-user was last authenticated, or
+         * `nil` (Swift) / `null` (Kotlin) to leave the `max_age` authorization
+         * request parameter unset.
+         * When set, the returned ID Token must contain an `auth_time` claim no
+         * older than this value plus the library's clock-skew leeway.
+         */maxAge: UInt64? = nil) {
         self.clientId = clientId
         self.redirectUri = redirectUri
         self.scopes = scopes
         self.additionalParameters = additionalParameters
         self.additionalTokenParameters = additionalTokenParameters
+        self.maxAge = maxAge
     }
 
     
@@ -2266,7 +2282,8 @@ public struct FfiConverterTypeFfiAuthorizationOptions: FfiConverterRustBuffer {
                 redirectUri: FfiConverterString.read(from: &buf), 
                 scopes: FfiConverterSequenceString.read(from: &buf), 
                 additionalParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf), 
-                additionalTokenParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf)
+                additionalTokenParameters: FfiConverterSequenceTypeFfiParameter.read(from: &buf), 
+                maxAge: FfiConverterOptionUInt64.read(from: &buf)
         )
     }
 
@@ -2276,6 +2293,7 @@ public struct FfiConverterTypeFfiAuthorizationOptions: FfiConverterRustBuffer {
         FfiConverterSequenceString.write(value.scopes, into: &buf)
         FfiConverterSequenceTypeFfiParameter.write(value.additionalParameters, into: &buf)
         FfiConverterSequenceTypeFfiParameter.write(value.additionalTokenParameters, into: &buf)
+        FfiConverterOptionUInt64.write(value.maxAge, into: &buf)
     }
 }
 

@@ -342,6 +342,22 @@ JWKS freshness. Windows operations use their internal runtime and transport.
 
 ## Authorize and retain state
 
+### Require a recent authentication with `max_age`
+
+Rust callers pass `AuthorizationRequest::with_max_age(seconds)`; Swift and
+Kotlin callers set `FfiAuthorizationOptions.maxAge` (`nil` in Swift or `null`
+in Kotlin, the default, leaves it unset); Windows puts `"max_age_seconds"` in the authorize request JSON (older
+DLLs ignore the key). The library sends `max_age` in the authorization
+request, so the authorization server can decide whether the previous
+authentication is recent enough.
+
+After code exchange, the library checks the returned ID Token: unless it
+contains an `auth_time` claim no older than `max_age` seconds, plus the
+library's clock-skew leeway, the response is rejected. A token response
+without an ID Token is rejected. The library sends `max_age` as a plain
+authorization request parameter and does not re-run the check on refresh,
+because `auth_time` keeps the original authentication time.
+
 Start the platform callback handler or loopback listener before opening the
 external browser. The adapters manage this for authorization. Use verified
 HTTPS callbacks on mobile where configured, with registered custom schemes

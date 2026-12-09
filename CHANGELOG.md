@@ -6,6 +6,23 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Changes
+
+- `max_age` is now a first-class authorization request parameter: Rust
+  `AuthorizationRequest::with_max_age` and UniFFI
+  `FfiAuthorizationOptions.maxAge` in Swift and Kotlin (`nil` or `null`, the
+  default, leaves it unset), or
+  `"max_age_seconds": 300` in the Windows authorize request JSON (older DLLs
+  ignore the key). When set, the library sends `max_age` in the authorization
+  request and, after code exchange, rejects the response unless the ID Token
+  contains an `auth_time` claim no older than `max_age` seconds plus the
+  library's clock-skew leeway. A token response without an ID Token is
+  rejected. Refresh is unaffected: the check runs only on code exchange,
+  because `auth_time` keeps the original authentication time across refreshes.
+  Previously `max_age` could only be sent as an additional parameter, so
+  passing `max_age` through `additional_parameters` is now rejected
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
+
 ### Security
 
 - Explicitly configured endpoints can require the RFC 9207 `iss`

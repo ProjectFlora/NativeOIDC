@@ -75,8 +75,9 @@ and UniFFI facade. These records and enums form their input/output contracts:
 - UniFFI parameter records: `FfiParameter` (name/value strings),
   `FfiJsonParameter` (name/value_json). `FfiTokenResponse` mirrors token fields,
   with additional JSON values represented by `FfiJsonParameter`.
-- UniFFI options: `FfiAuthorizationOptions` (client, redirect, scopes, both
-  parameter arrays), `FfiRegistrationOptions` (redirects, optional client name
+- UniFFI options: `FfiAuthorizationOptions` (client, redirect, scopes,
+  optional `max_age` in seconds, both parameter arrays),
+  `FfiRegistrationOptions` (redirects, optional client name
   and initial access token), `FfiEndSessionOptions` (client, optional ID Token
   hint and redirect). `FfiClientRegistrationResponse` exposes `client_id`;
   `FfiEndSessionResponse` exposes state and additional parameters.

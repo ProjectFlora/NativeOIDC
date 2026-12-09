@@ -133,6 +133,12 @@ const NAMED_CLAIMS: [&str; 9] = [
 /// UserInfo endpoint must check that the UserInfo `sub` equals this `sub`
 /// (Core §5.3.2).
 ///
+/// The library exposes the validated `acr` claim but does not enforce or
+/// compare it: `acr_values` in the authorization request is a voluntary
+/// request, and the value formats are provider-specific, so only the host can
+/// decide what an `acr` value means. A requested `max_age`, in contrast, is
+/// enforced on code exchange against the `auth_time` claim.
+///
 /// After a refresh that returns an ID Token, `exp`, `iat`, and
 /// `additional_claims` come from the new ID Token. `auth_time` stays the
 /// original value, and `acr`, `amr`, and `azp` keep the original values when
@@ -153,7 +159,9 @@ pub struct IdTokenClaims {
     /// Time of the end-user authentication, in seconds since the Unix epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_time: Option<u64>,
-    /// Authentication Context Class Reference.
+    /// Authentication Context Class Reference. Exposed as claimed by the
+    /// provider; the library does not compare it with a requested `acr`
+    /// (the value formats are provider-specific).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acr: Option<String>,
     /// Authentication Methods References.
@@ -405,6 +413,35 @@ pub(crate) async fn validate_id_token_if_present(
     )
     .await
     .map(Some)
+}
+
+/// Checks a validated ID Token's `auth_time` claim against a requested
+/// `max_age`, in seconds since the Unix epoch.
+///
+/// When the host sets `max_age`, the returned ID Token must contain an
+/// `auth_time` claim, and that claim must show the end-user was authenticated
+/// within `max_age` seconds, plus the library's clock-skew leeway. A token
+/// response without an ID Token, or an ID Token without an `auth_time` claim,
+/// is rejected.
+pub(crate) fn auth_time_within_max_age(
+    claims: Option<&IdTokenClaims>,
+    max_age: u64,
+    now: u64,
+) -> Result<()> {
+    let claims = claims.ok_or(AuthError::InvalidIdToken(
+        "max_age was requested but the token response has no ID Token",
+    ))?;
+    let auth_time = claims.auth_time.ok_or(AuthError::InvalidIdToken(
+        "ID Token is missing the auth_time claim",
+    ))?;
+    if auth_time
+        .saturating_add(max_age)
+        .saturating_add(CLOCK_SKEW_LEEWAY_SECONDS)
+        < now
+    {
+        return Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"));
+    }
+    Ok(())
 }
 
 // Read the clock after signature verification and any JWKS fetch. Keeping the
@@ -1099,6 +1136,54 @@ pub(crate) mod tests {
             "iat": now,
             "nonce": "expected-nonce",
         })
+    }
+
+    #[test]
+    fn auth_time_within_max_age_allows_exactly_the_clock_skew_leeway() {
+        let now = 1_700_000_000;
+        let claims = |auth_time: Option<u64>| IdTokenClaims {
+            iss: ISSUER.to_owned(),
+            sub: "user-123".to_owned(),
+            aud: vec!["native-client".to_owned()],
+            exp: now + 300,
+            iat: now,
+            auth_time,
+            acr: None,
+            amr: None,
+            azp: None,
+            additional_claims: BTreeMap::new(),
+        };
+        let check = |auth_time: Option<u64>, max_age: u64| {
+            auth_time_within_max_age(Some(&claims(auth_time)), max_age, now)
+        };
+        let too_old = |result: Result<()>| {
+            matches!(
+                result,
+                Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
+            )
+        };
+
+        assert!(matches!(
+            auth_time_within_max_age(None, 300, now),
+            Err(AuthError::InvalidIdToken(
+                "max_age was requested but the token response has no ID Token"
+            ))
+        ));
+        assert!(matches!(
+            check(None, 300),
+            Err(AuthError::InvalidIdToken(
+                "ID Token is missing the auth_time claim"
+            ))
+        ));
+
+        // auth_time + max_age + the 60-second leeway equal to now is accepted;
+        // one second older is rejected.
+        check(Some(now - 360), 300).unwrap();
+        assert!(too_old(check(Some(now - 361), 300)));
+
+        // max_age = 0 leaves only the leeway.
+        check(Some(now - 60), 0).unwrap();
+        assert!(too_old(check(Some(now - 61), 0)));
     }
 
     #[tokio::test]
