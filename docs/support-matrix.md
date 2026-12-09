@@ -10,9 +10,11 @@ Source configuration reviewed on 2026-11-13, based on
 `d320722930c179c046f7c2051701389155556d89` (main after PR #76), with the
 iOS 18/latest selection and Windows client CI additions accompanying this document.
 The Apple CI lanes were re-reviewed on 2026-11-28 for #284 (both stable
-Xcode series in regular CI), and on 2026-12-10 for #360 (release,
-published-consumer and Swift CodeQL jobs on Xcode 27); the accompanying PRs
-are the source of those changes, and their runs are the execution evidence. The OS decision
+Xcode series in regular CI), and on 2026-12-10 for #360 (release and
+published-consumer jobs on Xcode 27; Swift CodeQL stays on Xcode 26, see
+[Xcode 26 exceptions](ci-toolchains.md#xcode-26-exceptions)); the
+accompanying PRs are the source of those changes, and their runs are the
+execution evidence. The OS decision
 date is 2026-11-12; this source review does not renew the external
 lifecycle or device-reach evidence. The dated rationale is in
 [Minimum OS support policy](../README.md#minimum-os-support-policy).
