@@ -39,7 +39,7 @@ pub(super) struct WindowsAuthorizationRequest {
     pub(super) additional_token_parameters: Vec<WindowsParameter>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct WindowsRevocationRequest {
     #[serde(default)]
     pub(super) issuer: Option<String>,
@@ -75,7 +75,7 @@ pub(super) struct WindowsRefreshRequest {
     pub(super) trusted_audiences: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub(super) struct WindowsEndSessionRequest {
     #[serde(default)]
     pub(super) issuer: Option<String>,

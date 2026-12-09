@@ -1103,6 +1103,17 @@ sign in again when refresh keeps failing. The examples'
 own code adds C++ exceptions: `std::system_error` from DPAPI and file
 operations, and `winrt::hresult_error` from parsing an invalid state.
 
+### Logging
+
+The library writes no logs. Do not log request JSON or the value of a
+successful result as a whole: the refresh request and the authorization and
+refresh results carry the state JSON with its tokens, the revocation request
+carries the token to revoke, and the end-session request carries the ID
+Token hint. Log the operation and the result status instead. The value of an
+error result can carry the provider's OAuth error code and system or
+transport text: log it as untrusted text, escaped and length-limited. See
+[Logging](user-guide.md#logging) for every surface.
+
 ### Process and lifecycle constraints
 
 - Load the DLL through the import library for the life of the process. Do

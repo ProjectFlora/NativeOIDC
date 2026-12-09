@@ -521,6 +521,38 @@ and present provider descriptions as untrusted diagnostic text. Apply host retry
 policy to transient failures; validation errors need investigation rather than
 blind retries. See the [Windows contract](windows-api.md) for exact statuses.
 
+### Logging
+
+The library writes no logs, but some values it returns or accepts contain
+tokens or provider text, and their default string forms print them:
+
+| Value | Contains | What prints it |
+| --- | --- | --- |
+| UniFFI `FfiTokenResponse` | Access, refresh, and ID tokens | Kotlin `toString()`; Swift `print`, `dump`, and string interpolation |
+| UniFFI `FfiEndSessionOptions` | ID Token hint | Same as `FfiTokenResponse` |
+| End-session URL (Rust and UniFFI `end_session_url`) | ID Token hint, as the `id_token_hint` query parameter | The URL itself |
+| State JSON (`to_json`, Windows authorization and refresh results, the Windows refresh request) | Tokens and nonce | The JSON itself |
+| Windows revocation and end-session request JSON | The token to revoke, the ID Token hint | The JSON itself |
+| Request and response bodies in a host HTTP transport | Authorization code, PKCE verifier, tokens | The bytes themselves |
+| UniFFI `FfiError` | Provider error code and description, transport text | Kotlin `FfiException.message`; Swift `errorDescription` and `localizedDescription` |
+| Rust `AuthError` | Provider error code and description, transport text | `Debug` (`{:?}`) prints all of them; `Display` leaves out the provider description but prints the error code and transport text |
+| Windows error text and .NET `InvalidOperationException.Message` | Provider error code, system and transport text | The text itself |
+
+Do not log these values as whole objects. Log the failure category instead:
+the error case or variant, the HTTP status of `HttpStatus`, the Windows
+status, or the .NET exception type. The provider's OAuth error `code` is
+useful for support, but it is untrusted text: escape it and limit its length.
+Treat provider descriptions the same way, and never show them as trusted
+text. Rust `TokenResponse` and `AuthenticationState` do not implement
+`Debug`.
+
+UniFFI can generate Kotlin `toString()` and Swift `description` from Rust
+`Debug` and `Display` implementations exported with
+`#[uniffi::export(Debug, Display)]`. This crate does not export them, so the
+generated types print every field. Swift `dump` uses reflection and prints
+every field in any case. Redacting string forms are tracked in
+[#353](https://github.com/ProjectFlora/NativeOIDC/issues/353).
+
 ## Migrating from v0.9.0
 
 v0.10.0 changes the public API, the Windows C ABI names, and which responses

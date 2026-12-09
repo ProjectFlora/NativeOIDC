@@ -688,6 +688,29 @@ loopback request). Present provider descriptions as untrusted diagnostic text,
 and apply host retry policy to transient failures rather than validation
 errors.
 
+### Logging
+
+The library writes no logs, but two kinds of generated values print secrets
+or provider text:
+
+- `FfiTokenResponse` and `FfiEndSessionOptions` are structs. `print`, `dump`,
+  and string interpolation show every field, including the access, refresh,
+  and ID tokens and the ID Token hint.
+- `FfiError.errorDescription` is `String(reflecting: self)`, so it, and the
+  `localizedDescription` built from it, includes the provider's error code and
+  description and any transport text.
+
+The URL returned by `endSessionUrl()` carries the ID Token hint as the
+`id_token_hint` query parameter, so do not log the logout URL either. Do not
+log these values, state JSON, or a custom transport's request and response
+bodies. Log the `FfiError` case or the adapter error instead, the
+`status` of `HttpStatus`, and if needed the provider's `code` as escaped,
+length-limited untrusted text. UniFFI can generate `description` from a Rust
+`Display` or `Debug` implementation exported with
+`#[uniffi::export(Debug, Display)]`, but this crate does not export one, and
+`dump` uses reflection in any case. See
+[Logging](user-guide.md#logging) for every surface.
+
 ## Objective-C interoperability
 
 Objective-C applications have no library-provided entry point: UniFFI generates
