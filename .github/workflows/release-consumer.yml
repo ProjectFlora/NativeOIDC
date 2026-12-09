@@ -15,7 +15,7 @@ permissions:
 jobs:
   apple:
     name: Validate published Apple consumer
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: $/.github/actions/setup-xcode
@@ -55,9 +55,10 @@ jobs:
   # version input, shared with release.yml) rather than tracking whatever the
   # image ships (Issue #135): the post-publication audit then validates the
   # published archive with the toolchain that built and pre-validated it, a
-  # stable Xcode 26.x that App Store Connect accepts. A newer Swift reaches
-  # this job only when the action's version is bumped, so new diagnostics
-  # show up in that pull request rather than in an audit run. A failure here
+  # stable Xcode 27.x on the xcode-27 image (Issue #360; App Store Connect
+  # accepts Xcode 26 or later). A newer Swift reaches this job only when
+  # the action's version is bumped, so new diagnostics show up in that pull
+  # request rather than in an audit run. A failure here
   # is triaged with the toolchain versions recorded in the first step, and
   # fixed with a fixture pull request, or with a library change when it
   # reflects an API shape a real Swift 6 consumer would hit.
@@ -68,7 +69,7 @@ jobs:
   # See docs/distribution-channels.md, "Swift language mode".
   spm:
     name: Validate published SPM consumer
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       # Referenced with the self-repo `$/` syntax, which resolves the action
@@ -211,7 +212,7 @@ jobs:
   # job keeps the consumer outside $GITHUB_WORKSPACE.
   legacy_spm:
     name: Validate SPM consumer on the former repository URL
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       # The `$/` self-repo syntax, as in the spm job above: no checkout.
