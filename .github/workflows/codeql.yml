@@ -6,17 +6,15 @@ name: CodeQL
 # picks a sample that compiles the published package instead of this
 # checkout (#340). Default setup must stay disabled while this workflow
 # exists: GitHub rejects advanced-setup uploads when it is enabled.
+
 #
-# `pull_request` only, never `pull_request_target`: the Swift and Kotlin
-# builds run the pull request's own scripts, so a fork pull request must run
-# with a read-only token and no secrets.
 on:
   pull_request:
   push:
     branches: [main]
   schedule:
-    # Weekly, Monday 04:23 UTC.
-    - cron: '23 4 * * 1'
+     # Weekly, Monday 04:23 UTC.
+     - cron: '23 4 * * 1'
 
 concurrency:
   group: codeql-${{ github.event.pull_request.number || github.ref }}
@@ -58,6 +56,11 @@ jobs:
         language: [actions, c-cpp, csharp, python, rust]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Extract .NET guide code for CodeQL
+        shell: pwsh
+        run: |
+          $script = "${{ github.workspace }}/native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1"
+          & $script -Guide "docs/windows-dotnet-guide.md" -OutputDirectory "target/codeql-dotnet-guide"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
@@ -80,8 +83,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Java, the SDK platform and Gradle. No NDK: the debug Kotlin compile
       # needs the generated bindings, not the Android Rust libraries.
-      - uses: $/.github/actions/setup-android
-      - uses: $/.github/actions/setup-rust-toolchain
+      - uses: $/.github.actions/setup-android
+      - uses: $/.github.actions/setup-rust-toolchain
       # `preBuild` depends on the UniFFI bindings (cargo and uniffi-bindgen).
       # Generate them before CodeQL starts tracing, so the traced build is
       # the Kotlin compile alone.
@@ -105,11 +108,6 @@ jobs:
   # files under the checkout, so the temporary package copy that
   # check-spm-package.sh builds would not count.
   #
-  # The job takes about 40 minutes of a macOS runner, shared with the
-  # apple_adapters lanes, so a pull request runs it only when the CI job
-  # selection selects `apple` (docs/ci-toolchains.md, "CodeQL"). Pushes to
-  # main and the weekly run always analyze Swift. As in ci.yml, a failed or
-  # cancelled selection runs the job.
   analyze_swift:
     name: Analyze (swift)
     needs: changes
@@ -124,12 +122,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The stable 26-series Xcode, as the 26-series lane of ci.yml
       # apple_adapters selects on the same runner.
-      - uses: $/.github/actions/setup-xcode
+      - uses: $/.github.actions/setup-xcode
         with:
           version: '26'
-      - uses: $/.github/actions/setup-rust-toolchain
+      - uses: $/.github.actions/setup-rust-toolchain
       # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
-      - uses: $/.github/actions/setup-cargo-tools
+      - uses: $/.github.actions/setup-cargo-tools
         with:
           tools: cargo-about
       # Package before CodeQL starts tracing, so that the cargo builds and
