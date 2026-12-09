@@ -76,8 +76,8 @@ never change a `rust-cache` key.
 |---|---|---|
 | `27.2` (the action's `version` default) | `release.yml` `apple`, `apple_consumer`, `spm_manifest` and every Apple job of `release-consumer.yml` (`apple`, `spm`, `legacy_spm`), all on the `xcode-27` image, call the action without a `version` input | the release archive is built and validated with a stable Xcode 27.x, which the `xcode-27` image ships (installed; the image default is 27.1), so no extra download. App Store Connect requires apps built with Xcode 26 or later (Issue #135); the release moved from 26.6 on `macos-26` to 27.x in Issue #360 |
 | `26.6` | `release.yml` `apple_minimum_ios` (on `macos-26`) | an Xcode 26 exception, see below: runs the iOS 18.6 flow and the Apple consumer check against the archive the `apple` job built. `publish` needs this job, so a candidate whose iOS 18 minimum was not validated cannot be published (Issue #360) |
-| `26` | the iOS 18 lane of `ci.yml` `apple_adapters` (on `macos-26`) | an Xcode 26 exception, see below: the stable 26-series Xcode (26.6 today) with an installed iOS 18.6 runtime. A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image (Issue #284) |
-| `27` | the latest lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the lane runs the iOS flow on the newest iOS 27.x runtime the image ships (Issues #284, #360) |
+| `26` | the iOS 18 lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on `macos-26`) | Xcode 26 exceptions, see below: the stable 26-series Xcode (26.6 today); the CI lane installs an iOS 18.6 runtime. A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image (Issue #284) |
+| `27` | the latest lane of `ci.yml` `apple_adapters` (on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the lane runs the iOS flow on the newest iOS 27.x runtime the image ships (Issues #284, #360) |
 
 The `version` input is a semver version or range (maxim-lobanov
 setup-xcode): an exact version matches itself, a bare major the newest
@@ -109,6 +109,24 @@ support claim rests on iOS 26.x execution.
   steps fail, by design); or when the iOS deployment minimum moves past 18.
   Then move both jobs to the 27 series (folding `apple_minimum_ios` back into
   `apple`), or raise the minimum, and update this section.
+
+`analyze_swift` of `codeql.yml` also stays on `macos-26` with Xcode 26, for
+a different reason:
+
+- **Constraint:** CodeQL's Swift build tracer does not support macOS 27 /
+  Xcode 27 (Swift 6.4): those toolchains ship no Intel-compatible binaries,
+  which the tracer relies on. GitHub's workaround is macOS 26 or earlier
+  with Xcode 26 or earlier.
+- **Evidence:** on the `xcode-27` image with Xcode 27.2 and CodeQL 2.27.6,
+  the traced `swift build --build-tests` failed while launching the
+  SwiftPM manifest with `Bad CPU type in executable (86)`
+  ([job 148598015362](https://github.com/ProjectFlora/NativeOIDC/actions/runs/48386387572/job/148598015362),
+  PR #361); upstream:
+  [github/codeql#22742](https://github.com/github/codeql/issues/22742) and
+  [the 2026-10-19 changelog](https://github.blog/changelog/2026-10-19-codeql-changes-for-macos-27-xcode-27-and-swift-6-4/).
+- **Re-evaluate when:** CodeQL ships Swift support for Xcode 27 / Swift 6.4
+  (the new cross-platform Swift extractor announced there), or when
+  `macos-26` no longer ships Xcode 26.
 
 **Bumping the release Xcode:** change the `version` input default in
 `.github/actions/setup-xcode/action.yml` — the single source used by every
@@ -246,7 +264,7 @@ default setup is enabled.
 |---|---|---|---|---|
 | `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used). The `csharp` leg first runs `native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1` with `pwsh` to write the `csharp` blocks of `docs/windows-dotnet-guide.md` into `target/codeql-dotnet-guide/`: the .NET guide fixtures generate that code in an MSBuild target, which `build-mode: none` does not run, so without it the guide's `MyApp` types stay unresolved and C# analysis quality drops (#352) |
 | `analyze_kotlin` | `java-kotlin` | `manual` | `ubuntu-latest` | `setup-android` (no NDK) and `setup-rust-toolchain`; the bindings are generated before CodeQL starts tracing, then `gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache` compiles `native/android/src/main`. `--no-build-cache` keeps the Gradle cache that `setup-gradle` restores from skipping the compile CodeQL must observe |
-| `analyze_swift` | `swift` | `manual` | `xcode-27` (Xcode 27) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
+| `analyze_swift` | `swift` | `manual` | `macos-26` (Xcode 26; see [Xcode 26 exceptions](#xcode-26-exceptions)) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
 
 The Swift build runs in the checkout, not in the temporary package copy that
 `scripts/check-spm-package.sh` uses, because CodeQL analyzes only files under

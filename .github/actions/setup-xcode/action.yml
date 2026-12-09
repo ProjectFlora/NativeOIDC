@@ -17,7 +17,9 @@ inputs:
       `release-consumer.yml` use this same default, so the pin lives in
       this one place. The ci.yml Apple lanes and Swift CodeQL pass their
       stable major (#284), and release.yml's minimum-iOS job passes the
-      Xcode 26.x that can still install the iOS 18 runtime headlessly.
+      Xcode 26.x that can still install the iOS 18 runtime headlessly;
+      Swift CodeQL stays on 26 because its build tracer does not support
+      Xcode 27 (#360).
     default: '27.2'
 runs:
   using: composite

@@ -125,7 +125,13 @@ jobs:
     name: Analyze (swift)
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
-    runs-on: xcode-27
+    # An Xcode 26 exception (Issue #360): CodeQL's Swift build tracer does
+    # not support macOS 27 / Xcode 27 (Swift 6.4), whose toolchains ship no
+    # Intel slices the tracer relies on; a traced `swift build` there fails
+    # with "Bad CPU type in executable" (github/codeql#22742). Keep macos-26
+    # with Xcode 26 until CodeQL supports Swift on Xcode 27
+    # (docs/ci-toolchains.md, "Xcode 26 exceptions").
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
@@ -133,12 +139,11 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The stable 27-series Xcode, as the 27-series lane of ci.yml
-      # apple_adapters selects on the same image (Issue #360). The packaging
-      # step's iOS flow runs on the image's newest iOS 27.x runtime.
+      # The stable 26-series Xcode, as the iOS 18 lane of ci.yml
+      # apple_adapters selects on the same image.
       - uses: $/.github/actions/setup-xcode
         with:
-          version: '27'
+          version: '26'
       - uses: $/.github/actions/setup-rust-toolchain
       # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
       - uses: $/.github/actions/setup-cargo-tools
