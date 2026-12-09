@@ -57,7 +57,7 @@ change cannot affect it. Every job runs when:
 | `coverage` | Coverage |
 | `licenses` | Dependency licenses |
 | `spm_manifest` | Swift package manifest is consistent |
-| `apple` | Apple package and adapters validation (Xcode 26 with iOS 18 and iOS latest, Xcode 27 with iOS latest), and the required `Apple validation` check that collects them |
+| `apple` | Apple package and adapters validation (Xcode 26 with iOS 18, Xcode 27 with iOS latest), and the required `Apple validation` check that collects them |
 | `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
 | `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
 
@@ -214,6 +214,7 @@ always describe what they run.
 | `release.yml` `android` | `Build Android release package and run its tests` (was `Build Android release package`) | Renamed | Also runs the unit tests, the emulator callback tests, the AAR checks, and the local bundle check |
 | `release.yml` `release_docs` | `Build and validate the release documentation set` (was `Build release documentation set`) | Renamed | Builds the set and validates it with `scripts/check-release-docs.py` |
 | `release.yml` `windows` | `Build Windows release package and run its tests` (was `Build Windows desktop package`) | Renamed | Also runs the MSVC `cargo test`; named like the other two package jobs |
+| `release.yml` `apple_minimum_ios` | `Validate Apple release package on the iOS 18 minimum` | Added ([#360](https://github.com/ProjectFlora/NativeOIDC/issues/360)) | On `macos-26` with Xcode 26.6: `scripts/check-ios-authorization-flow.sh` and `scripts/check-apple-release-consumer.sh` on the archive the `apple` job built; `publish` needs it |
 | `release.yml` `apple_consumer` | `Validate Apple release consumer` | Kept | `scripts/check-apple-release-consumer.sh` on the built archive |
 | `release.yml` `android_consumer` | `Validate Android release consumer` | Kept | `scripts/check-android-release-consumer.sh` on an emulator |
 | `release.yml` `windows_consumer` | `Validate Windows release consumers` | Kept | `scripts/check-windows-release-consumer.ps1` |
@@ -262,8 +263,10 @@ out part of what it runs; every other step was kept.
 | `release.yml` `validate_version` | `Match SemVer release version to Cargo package version` | Kept | The version format and `Cargo.toml` match; for publishing, the `main` and tag checks |
 | `release.yml` `validate_version` | `Find the previous release for the release notes` | Kept | Picks the highest published release below the version |
 | `release.yml` `keyserver` | `Check signing key resolves at keys.openpgp.org` | Kept | `check-gpg-keyserver.sh` |
-| `release.yml` `apple`, `apple_consumer`, `spm_manifest`; `release-consumer.yml` `apple`, `spm`, `legacy_spm` | `Record toolchain versions` | Kept | Writes the Rust, Xcode, or Swift versions to the summary |
-| `release.yml` `apple` | `Install iOS 18 simulator runtime` | Kept | `install-ios-simulator-runtime.sh 18.6` |
+| `release.yml` `apple`, `apple_minimum_ios`, `apple_consumer`, `spm_manifest`; `release-consumer.yml` `apple`, `spm`, `legacy_spm` | `Record toolchain versions` | Kept | Writes the Rust, Xcode, or Swift versions to the summary |
+| `release.yml` `apple_minimum_ios` (was `apple`) | `Install iOS 18 simulator runtime` | Moved ([#360](https://github.com/ProjectFlora/NativeOIDC/issues/360)) | `install-ios-simulator-runtime.sh 18.6` |
+| `release.yml` `apple_minimum_ios` | `Run the iOS authorization flow on the release archive` | Added ([#360](https://github.com/ProjectFlora/NativeOIDC/issues/360)) | `check-ios-authorization-flow.sh` with the archive argument |
+| `release.yml` `apple_minimum_ios` | `Validate the Apple release consumer with Xcode 26` | Added ([#360](https://github.com/ProjectFlora/NativeOIDC/issues/360)) | `check-apple-release-consumer.sh` on the archive |
 | `release.yml` `apple` | `Remove cached XCFramework package output` | Kept | `rm -rf target/apple/release-package` |
 | `release.yml` `android` | `Run Android callback tests on an emulator` | Kept | `connectedDebugAndroidTest` on API 28 |
 | `release.yml` `android` | `Verify and stage Android AAR` | Kept | Requires both ABI libraries, then copies the AAR to `dist/` |

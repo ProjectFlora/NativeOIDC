@@ -11,7 +11,7 @@ The jobs that call the actions:
 |---|---|---|---|---|
 | `setup-rust-toolchain` | `msrv`, `test`, `licenses`, `apple_adapters`, `spm_bindings`, `windows_core`, `android_adapters`, `lint`, `coverage` | `validate_version`, `apple`, `android`, `release_docs`, `windows`, `publish_maven`, `dry_run_maven` | — | `analyze_kotlin`, `analyze_swift` |
 | `setup-android` | `android_adapters` | `android`, `android_consumer`, `publish_maven`, `dry_run_maven` | `android`, `android_maven` | `analyze_kotlin` |
-| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` | `analyze_swift` |
+| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_minimum_ios`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` | `analyze_swift` |
 | `setup-cargo-tools` | `licenses`, `apple_adapters`, `windows_core`, `android_adapters`, `coverage` | `validate_version`, `apple`, `android`, `windows` | — | `analyze_swift` |
 
 The actions request no secrets and no permissions; they only install tools
@@ -58,10 +58,9 @@ The Apple lanes of `ci.yml`'s `apple_adapters` job pass
 share the job's automatic key because `rust-cache` does not hash the Xcode
 selected by `setup-xcode`, while `ring`'s C build script sees a different
 compiler and SDK on the 27 lane and rebuilds itself and its dependents from
-that shared cache (#255). The two `xcode: '26'` configurations share one cache,
-since they use the same toolchain; only the simulator differs. The `apple` job
-of `release.yml` passes no key: it uses one pinned Xcode on one runner, and its
-distinct job id already separates its cache from the CI lanes.
+that shared cache (#255). The `apple` job of `release.yml` passes no key: it
+uses one pinned Xcode on one runner, and its distinct job id already separates
+its cache from the CI lanes.
 
 The automatic key also hashes the job's Rust environment: the installed
 toolchain versions, the lockfiles, and the environment variables that start
@@ -75,9 +74,10 @@ never change a `rust-cache` key.
 
 | Version | Where it lives | Intent |
 |---|---|---|
-| `26.6` (the action's `version` default) | every Apple job of `release.yml` and `release-consumer.yml` calls the action without a `version` input | App Store Connect requires apps built with Xcode 26 or later (Issue #135), so the archive is built and validated with a stable Xcode 26.x — the one the `macos-26` image ships as its default, so no extra download |
-| `26` | the 26-series lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on `macos-latest`) | the stable 26-series Xcode (26.6 today). A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image — the tripwire that re-selects the lane's runner when, e.g., `macos-latest` moves to a 27-series host image (Issue #284) |
-| `27` | the 27-series lane of `ci.yml` `apple_adapters` (on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the image is generally available (2026-10-15) and the lane validates the latest generation in CI, because Xcode 27's `-downloadPlatform` CLI finds no runtime older than iOS 26 (a known issue; the GUI installs them, but CI runs headless), so the iOS 18 minimum is validated by the 26-series lane instead (Issue #284) |
+| `27.2` (the action's `version` default) | `release.yml` `apple`, `apple_consumer`, `spm_manifest` and every Apple job of `release-consumer.yml` (`apple`, `spm`, `legacy_spm`), all on the `xcode-27` image, call the action without a `version` input | the release archive is built and validated with a stable Xcode 27.x, which the `xcode-27` image ships (installed; the image default is 27.1), so no extra download. App Store Connect requires apps built with Xcode 26 or later (Issue #135); the release moved from 26.6 on `macos-26` to 27.x in Issue #360 |
+| `26.6` | `release.yml` `apple_minimum_ios` (on `macos-26`) | an Xcode 26 exception, see below: runs the iOS 18.6 flow and the Apple consumer check against the archive the `apple` job built. `publish` needs this job, so a candidate whose iOS 18 minimum was not validated cannot be published (Issue #360) |
+| `26` | the iOS 18 lane of `ci.yml` `apple_adapters` (on `macos-26`) | an Xcode 26 exception, see below: the stable 26-series Xcode (26.6 today) with an installed iOS 18.6 runtime. A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image (Issue #284) |
+| `27` | the latest lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the lane runs the iOS flow on the newest iOS 27.x runtime the image ships (Issues #284, #360) |
 
 The `version` input is a semver version or range (maxim-lobanov
 setup-xcode): an exact version matches itself, a bare major the newest
@@ -85,10 +85,35 @@ installed stable of that series. The step fails when no installed Xcode
 matches; it never downloads one, so a missing series is a visible CI
 failure by design.
 
+### Xcode 26 exceptions
+
+Two jobs stay on the 26 series on purpose: the iOS 18 lane of `ci.yml`
+`apple_adapters` and `release.yml` `apple_minimum_ios`. Both run the iOS
+authorization flow on an iOS 18.6 simulator, the deployment minimum, and an
+Xcode 27 image cannot install that runtime headlessly. The former Xcode 26
+lane on the latest 26.x runtime was removed in Issue #360: the iOS 18 lane
+and the Xcode 27 lane cover the minimum and the latest generation, and no
+support claim rests on iOS 26.x execution.
+
+- **Constraint:** Xcode 27's `xcodebuild -downloadPlatform iOS -buildVersion
+  18.6` finds no runtime older than iOS 26 (a known issue, Apple developer
+  forums thread 847134; Xcode's Settings > Components GUI installs them, but
+  CI runs headless). The `xcode-27` image ships iOS 27.x runtimes only.
+  The Xcode 26 CLI on `macos-26` installs iOS 18.6.
+- **Evidence:** reproduced on Xcode 27.2 on 2026-11-28 (#284); the
+  `xcode-27` image `20261123.0387.2` lists only the iOS 27.0, 27.1 and 27.2
+  simulator runtimes (checked 2026-12-10, Issue #360).
+- **Re-evaluate when:** an Xcode 27.x release or a `xcode-27` image update
+  lets `scripts/install-ios-simulator-runtime.sh 18.6` succeed, or the image
+  ships an iOS 18 runtime; when `macos-26` no longer ships Xcode 26.6 (the
+  steps fail, by design); or when the iOS deployment minimum moves past 18.
+  Then move both jobs to the 27 series (folding `apple_minimum_ios` back into
+  `apple`), or raise the minimum, and update this section.
+
 **Bumping the release Xcode:** change the `version` input default in
 `.github/actions/setup-xcode/action.yml` — the single source used by every
-release call site — and update the runner label together, after checking
-the
+release call site except `apple_minimum_ios` — and update the runner label
+together, after checking the
 [runner-images README](https://github.com/actions/runner-images/tree/main/images/macos)
 for the image's installed Xcode versions and simulator runtimes. A newer
 Swift then reaches the release pipeline and the consumer audit only through
@@ -221,7 +246,7 @@ default setup is enabled.
 |---|---|---|---|---|
 | `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used). The `csharp` leg first runs `native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1` with `pwsh` to write the `csharp` blocks of `docs/windows-dotnet-guide.md` into `target/codeql-dotnet-guide/`: the .NET guide fixtures generate that code in an MSBuild target, which `build-mode: none` does not run, so without it the guide's `MyApp` types stay unresolved and C# analysis quality drops (#352) |
 | `analyze_kotlin` | `java-kotlin` | `manual` | `ubuntu-latest` | `setup-android` (no NDK) and `setup-rust-toolchain`; the bindings are generated before CodeQL starts tracing, then `gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache` compiles `native/android/src/main`. `--no-build-cache` keeps the Gradle cache that `setup-gradle` restores from skipping the compile CodeQL must observe |
-| `analyze_swift` | `swift` | `manual` | `macos-latest` (Xcode 26) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
+| `analyze_swift` | `swift` | `manual` | `xcode-27` (Xcode 27) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
 
 The Swift build runs in the checkout, not in the temporary package copy that
 `scripts/check-spm-package.sh` uses, because CodeQL analyzes only files under
@@ -283,7 +308,7 @@ The first two attempts on that PR were cancelled after 20 and 15 minutes in
 the queue without a runner ("The job was not acquired by Runner of type
 hosted even after multiple attempts"; GitHub noted capacity constraints on
 macOS arm64 runners), while the three `apple_adapters` lanes of the same
-change ran. At about 40 minutes of a shared macOS runner per run, the Swift
+change ran (two lanes since Issue #360). At about 40 minutes of a shared macOS runner per run, the Swift
 pull request trigger was narrowed as above (the
 [successful job](https://github.com/ProjectFlora/NativeOIDC/actions/runs/47909843866/job/146969008720)).
 If the selection proves too narrow (a Swift finding first seen on `main`),
