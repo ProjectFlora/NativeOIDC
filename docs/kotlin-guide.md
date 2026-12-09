@@ -690,6 +690,29 @@ Other cancellation rules:
 Treat provider descriptions as untrusted diagnostic text. The cross-language
 categories are in the [shared error guide](user-guide.md#cancellation-timeouts-and-errors).
 
+### Logging
+
+The library writes no logs, but two kinds of generated values print secrets
+or provider text:
+
+- `FfiTokenResponse` and `FfiEndSessionOptions` are `data class`es, so
+  `toString()`, string templates, and loggers that call it print every field,
+  including the access, refresh, and ID tokens and the ID Token hint.
+- `FfiException.AuthorizationServer.message` and
+  `FfiException.ClientRegistrationServer.message` are
+  `code=…, description=…` with the provider text unchanged. The other
+  cases' `message` carries their detail text, such as a transport message.
+  Logging the exception, or passing it to `Log.e` as the throwable, prints
+  that message.
+
+Do not log these values, state JSON, or a custom transport's request and
+response bodies. Log the exception class instead, the `status` of
+`HttpStatus`, and if needed the provider's `code` as escaped,
+length-limited untrusted text. UniFFI can generate `toString()` from a Rust
+`Display` or `Debug` implementation exported with
+`#[uniffi::export(Debug, Display)]`, but this crate does not export one. See
+[Logging](user-guide.md#logging) for every surface.
+
 ### Activity and process lifecycle
 
 - The adapter holds the `Activity` it was created with. Create it for the
