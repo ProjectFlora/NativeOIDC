@@ -2,22 +2,25 @@ name: Setup Xcode
 description: |-
   Selects the Xcode a job builds with, via maxim-lobanov/setup-xcode. The
   `version` input is a semver version or range: an exact version (the
-  release pipeline's 26.6 pin) or a bare major (the ci.yml Apple lanes pass
-  their series — 26, 27 — to select the newest installed stable of that
-  series, #284). The step fails when no installed Xcode matches; nothing is
+  release pipeline's 27.2 pin, or the 26.6 of its minimum-iOS job) or a
+  bare major (the ci.yml Apple lanes and Swift CodeQL pass their series —
+  26, 27 — to select the newest installed stable of that series, #284). The step fails when no installed Xcode matches; nothing is
   downloaded. Where the pins live and how to change them:
   docs/ci-toolchains.md.
 inputs:
   version:
     description: |-
-      The Xcode version to select. App Store Connect requires apps built
-      with Xcode 26 or later (Issue #135), so the release pipeline builds
-      and validates with a stable Xcode 26.x — the one the macos-26 image
-      ships as its default, so no extra download. `release.yml` and
+      The Xcode version to select. The release pipeline builds and
+      validates with a stable Xcode 27.x (App Store Connect requires Xcode
+      26 or later, Issue #135; the release moved to 27 in Issue #360) — the
+      one the xcode-27 image ships, so no extra download. `release.yml` and
       `release-consumer.yml` use this same default, so the pin lives in
-      this one place. The ci.yml Apple lanes pass their stable major
-      (#284).
-    default: '26.6'
+      this one place. The ci.yml Apple lanes and Swift CodeQL pass their
+      stable major (#284), and release.yml's minimum-iOS job passes the
+      Xcode 26.x that can still install the iOS 18 runtime headlessly;
+      Swift CodeQL stays on 26 because its build tracer does not support
+      Xcode 27 (#360).
+    default: '27.2'
 runs:
   using: composite
   steps:

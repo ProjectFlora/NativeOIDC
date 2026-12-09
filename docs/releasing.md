@@ -90,14 +90,26 @@ generated notes will start from and links the comparison; it must be the
 previous release (see [Release notes range](#release-notes-range)).
 
 The Apple jobs build and validate with the Xcode the `setup-xcode`
-composite action selects (a stable Xcode 26.x, since App Store Connect
-requires Xcode 26 or later), the same version in `release.yml` and
-`release-consumer.yml`. In the **Build Apple release package and run its
+composite action selects (a stable Xcode 27.x on the `xcode-27` image; App
+Store Connect requires Xcode 26 or later), the same version in `release.yml`
+and `release-consumer.yml`. In the **Build Apple release package and run its
 tests** job, the **Record toolchain versions** step summary records the
 Rust and Xcode versions, and the `scripts/package-apple-xcframework.sh`
-step summary records the iOS simulator runtime the iOS flow ran on. To
-change the Xcode version, update the runner label and the action's `version` input together, after checking
-the
+step summary records the iOS simulator runtime the iOS flow ran on (the
+newest iOS 27.x on the image).
+
+The iOS 18 deployment minimum is validated by **Validate Apple release
+package on the iOS 18 minimum** (`apple_minimum_ios`), because the
+`xcode-27` image cannot install an iOS 18 runtime headlessly. It runs on
+`macos-26` with Xcode 26.6, installs the iOS 18.6 runtime, and runs the
+iOS authorization flow and the Apple consumer check against the archive
+the Apple build job uploaded, so the candidate is also checked with an
+Xcode 26 consumer toolchain. Its step summary records the Xcode and the
+iOS runtime. `publish` needs this job, so a candidate whose minimum was not
+validated cannot be published.
+
+To change the release Xcode, update the runner label and the action's
+`version` input together, after checking the
 [runner-images README](https://github.com/actions/runner-images/tree/main/images/macos)
 for the image's installed Xcode versions and simulator runtimes.
 [docs/ci-toolchains.md](ci-toolchains.md) records where the pin lives
