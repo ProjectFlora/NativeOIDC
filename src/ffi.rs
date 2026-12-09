@@ -1209,25 +1209,68 @@ mod tests {
             r#"a\"b"#,     // quote
             r#"a\\b"#,     // backslash
         ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain. These are JSON source fragments
+        // too, so that each body decodes and the shared parser rejects it.
+        let uri_invalid_values = [
+            "uri with spaces", // space
+            r#"a\nb"#,         // newline
+            r#"a\u001bb"#,     // ESC
+            "aéb",             // non-ASCII
+            r#"a\"b"#,         // quote
+            r#"a\\b"#,         // backslash
+        ];
         // One invalid character class at a time, in one field at a time,
-        // with the other field valid, so each rejection depends on the
+        // with the other fields valid, so each rejection depends on the
         // field under test.
-        for (field_index, field) in ["error", "error_description"].into_iter().enumerate() {
-            for value in invalid_values {
-                let error = if field_index == 0 {
-                    value
-                } else {
-                    "access_denied"
-                };
-                let description = if field_index == 1 { value } else { "Denied" };
-                let body =
-                    format!("{{\"error\":\"{error}\",\"error_description\":\"{description}\"}}");
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", "access_denied"),
+                    ("error_description", "Denied"),
+                    ("error_uri", "https://issuer.example/help"),
+                ];
+                case[field_index] = (field, value);
+                let body = format!(
+                    "{{\"{}\":\"{}\",\"{}\":\"{}\",\"{}\":\"{}\"}}",
+                    case[0].0, case[0].1, case[1].0, case[1].1, case[2].0, case[2].1
+                );
                 let result = register(&body).await;
                 assert!(
                     matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
                     "{field}={value} must be rejected"
                 );
             }
+        }
+        // Like the token and callback surfaces, a body is unusable when its
+        // code is absent, empty, or of the wrong JSON type, or when
+        // `error_description` or `error_uri` is present but not a string.
+        for body in [
+            "{}",
+            r#"{"error":null}"#,
+            r#"{"error":""}"#,
+            r#"{"error":1}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":"access_denied","error_description":null}"#,
+            r#"{"error":"access_denied","error_description":1}"#,
+            r#"{"error":"access_denied","error_description":{}}"#,
+            r#"{"error":"access_denied","error_uri":null}"#,
+            r#"{"error":"access_denied","error_uri":1}"#,
+            r#"{"error":"access_denied","error_uri":{}}"#,
+        ] {
+            let result = register(body).await;
+            assert!(
+                matches!(result, Err(FfiError::HttpStatus { status }) if status == 400),
+                "accepted {body}"
+            );
         }
         // Valid printable-ASCII error text is still surfaced as a client
         // registration server error.

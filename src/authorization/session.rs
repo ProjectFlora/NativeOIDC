@@ -8,7 +8,7 @@ use url::Url;
 use super::{
     http::{send_token_request, serialize_token_form},
     validation::{
-        is_valid_oauth_error_text, parse_callback_query,
+        parse_callback_query, parse_oauth_error_fields,
         reject_reserved_authorization_endpoint_parameters, validate_additional_token_parameter,
         validate_redirect_uri, validate_redirect_uri_match, validate_scope, CallbackQueryError,
         RESERVED_AUTHORIZATION_PARAMETERS,
@@ -337,25 +337,25 @@ impl AuthorizationSession {
                     "authorization error must not be empty",
                 ));
             }
-            let description = parameters.remove("error_description");
-            if !is_valid_oauth_error_text(&code)
-                || description
-                    .as_deref()
-                    .is_some_and(|description| !is_valid_oauth_error_text(description))
-                || parameters
-                    .get("error_uri")
-                    .is_some_and(|uri| !is_valid_oauth_error_text(uri) || uri.contains(' '))
-            {
-                // Like token errors, limit error text to the RFC 6749
-                // character set: newline and other control characters or
-                // non-ASCII text from the provider could otherwise reach an
-                // error message on any surface. Invalid text makes the whole
-                // response invalid instead of surfacing part of it.
-                return Err(AuthError::InvalidAuthorizationResponse(
-                    "authorization response error text contains invalid characters",
-                ));
-            }
-            return Err(AuthError::AuthorizationServer { code, description });
+            // Like token and registration error bodies, the callback error is
+            // limited to the RFC 6749 character set: newline and other control
+            // characters or non-ASCII text from the provider could otherwise
+            // reach an error message on any surface. Invalid text makes the
+            // whole response invalid instead of surfacing part of it.
+            let fields = parse_oauth_error_fields(|name| {
+                if name == "error" {
+                    Some(Some(code.clone()))
+                } else {
+                    parameters.get(name).map(|value| Some(value.to_owned()))
+                }
+            })
+            .ok_or(AuthError::InvalidAuthorizationResponse(
+                "authorization response error text contains invalid characters",
+            ))?;
+            return Err(AuthError::AuthorizationServer {
+                code,
+                description: fields.description,
+            });
         }
 
         Err(AuthError::InvalidAuthorizationResponse(

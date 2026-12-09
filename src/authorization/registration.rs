@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use super::{
-    validation::{is_valid_oauth_error_text, validate_bearer_token, validate_redirect_uri},
+    validation::{parse_oauth_error_fields, validate_bearer_token, validate_redirect_uri},
     ServiceConfiguration,
 };
 use crate::{AuthError, CancellationHandle, HttpRequest, HttpTransport, Result};
@@ -132,23 +132,21 @@ impl ClientRegistrationRequest {
 /// [`AuthError::ClientRegistrationServer`].
 ///
 /// RFC 7591 section 3.2.2 uses the same `error` and `error_description`
-/// fields as OAuth error responses, and like token errors they are limited
-/// to the RFC 6749 character set. A body whose text fails the check is
-/// unusable, so `None` is returned and the caller reports the HTTP status
-/// instead of the provider text.
+/// fields as OAuth error responses, so the body is parsed by the shared
+/// helper: a non-empty code plus string-typed optional fields limited to the
+/// RFC 6749 character set. A body that fails the rules is unusable, so
+/// `None` is returned and the caller reports the HTTP status instead of the
+/// provider text.
 fn parse_registration_error(body: &[u8]) -> Option<AuthError> {
     let value = serde_json::from_slice::<Value>(body).ok()?;
-    let code = value.get("error")?.as_str()?;
-    if !is_valid_oauth_error_text(code) {
-        return None;
-    }
-    let description = value.get("error_description").and_then(Value::as_str);
-    if description.is_some_and(|description| !is_valid_oauth_error_text(description)) {
-        return None;
-    }
+    let fields = parse_oauth_error_fields(|name| {
+        value
+            .get(name)
+            .map(|value| value.as_str().map(str::to_owned))
+    })?;
     Some(AuthError::ClientRegistrationServer {
-        code: code.to_owned(),
-        description: description.map(str::to_owned),
+        code: fields.code,
+        description: fields.description,
     })
 }
 
@@ -368,19 +366,40 @@ mod tests {
             r#"a\"b"#,     // quote
             r#"a\\b"#,     // backslash
         ];
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain. These are JSON source fragments
+        // too, so that each body decodes and the shared parser rejects it.
+        let uri_invalid_values = [
+            "uri with spaces", // space
+            r#"a\nb"#,         // newline
+            r#"a\u001bb"#,     // ESC
+            "aéb",             // non-ASCII
+            r#"a\"b"#,         // quote
+            r#"a\\b"#,         // backslash
+        ];
         // One invalid character class at a time, in one field at a time,
-        // with the other field valid, so each rejection depends on the
+        // with the other fields valid, so each rejection depends on the
         // field under test.
-        for (field_index, field) in ["error", "error_description"].into_iter().enumerate() {
-            for value in invalid_values {
-                let error = if field_index == 0 {
-                    value
-                } else {
-                    "access_denied"
-                };
-                let description = if field_index == 1 { value } else { "Denied" };
-                let body =
-                    format!("{{\"error\":\"{error}\",\"error_description\":\"{description}\"}}");
+        for (field_index, field) in ["error", "error_description", "error_uri"]
+            .into_iter()
+            .enumerate()
+        {
+            let values: &[&str] = if field == "error_uri" {
+                &uri_invalid_values
+            } else {
+                &invalid_values
+            };
+            for value in values {
+                let mut case = [
+                    ("error", "access_denied"),
+                    ("error_description", "Denied"),
+                    ("error_uri", "https://issuer.example/help"),
+                ];
+                case[field_index] = (field, value);
+                let body = format!(
+                    "{{\"{}\":\"{}\",\"{}\":\"{}\",\"{}\":\"{}\"}}",
+                    case[0].0, case[0].1, case[1].0, case[1].1, case[2].0, case[2].1
+                );
                 let transport = test_transport(StatusCode::BAD_REQUEST, body.as_bytes());
                 let result = request()
                     .register(&transport, CancellationHandle::new())
@@ -391,6 +410,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn client_registration_error_bodies_are_unusable_unless_the_field_is_a_string() {
+        let configuration = service_configuration()
+            .with_registration_endpoint(Url::parse("https://issuer.example/register").unwrap())
+            .unwrap();
+        // Like the token and callback surfaces, a body is unusable when its
+        // code is absent, empty, or of the wrong JSON type, or when
+        // `error_description` or `error_uri` is present but not a string:
+        // the registration endpoint reports the HTTP status instead of the
+        // provider text.
+        let malformed = [
+            "{}",
+            r#"{"error":null}"#,
+            r#"{"error":""}"#,
+            r#"{"error":1}"#,
+            r#"{"error":{}}"#,
+            r#"{"error":[]}"#,
+            r#"{"error":true}"#,
+            r#"{"error":"access_denied","error_description":null}"#,
+            r#"{"error":"access_denied","error_description":1}"#,
+            r#"{"error":"access_denied","error_description":{}}"#,
+            r#"{"error":"access_denied","error_description":[]}"#,
+            r#"{"error":"access_denied","error_uri":null}"#,
+            r#"{"error":"access_denied","error_uri":1}"#,
+            r#"{"error":"access_denied","error_uri":{}}"#,
+            r#"{"error":"access_denied","error_uri":true}"#,
+        ];
+        for body in malformed {
+            let transport = test_transport(StatusCode::BAD_REQUEST, body.as_bytes());
+            let result = ClientRegistrationRequest::new(
+                &configuration,
+                vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+            )
+            .unwrap()
+            .register(&transport, CancellationHandle::new())
+            .await;
+            assert!(
+                matches!(result, Err(AuthError::HttpStatus(StatusCode::BAD_REQUEST))),
+                "accepted {body}"
+            );
+        }
+
+        // The JSON types a body may use for the error fields, as measured by
+        // the token and callback surfaces, are shared here.
+        let valid = r#"{"error":"invalid_client_metadata","error_description":"request rejected","error_uri":"https://issuer.example/help"}"#;
+        let transport = test_transport(StatusCode::BAD_REQUEST, valid.as_bytes());
+        let result = ClientRegistrationRequest::new(
+            &configuration,
+            vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+        )
+        .unwrap()
+        .register(&transport, CancellationHandle::new())
+        .await;
+        assert!(matches!(
+            result,
+            Err(AuthError::ClientRegistrationServer {
+                code,
+                description: Some(description),
+            }) if code == "invalid_client_metadata" && description == "request rejected"
+        ));
     }
 
     #[test]

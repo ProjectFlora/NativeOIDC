@@ -7,7 +7,7 @@ use super::{
     json::UniqueJsonObject,
     state::parse_token_response,
     validation::{
-        is_valid_oauth_error_text, RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS,
+        parse_oauth_error_fields, RESERVED_REVOCATION_PARAMETERS, RESERVED_TOKEN_PARAMETERS,
     },
     TokenResponse,
 };
@@ -125,29 +125,14 @@ fn parse_oauth_error(body: &[u8]) -> Option<AuthError> {
     {
         return None;
     }
-    let code = object.get("error")?.as_str()?;
-    if code.is_empty() || !is_valid_oauth_error_text(code) {
-        return None;
-    }
-    let description = match object.get("error_description") {
-        None => None,
-        Some(value) => {
-            let description = value.as_str()?;
-            if !is_valid_oauth_error_text(description) {
-                return None;
-            }
-            Some(description.to_owned())
-        }
-    };
-    if let Some(value) = object.get("error_uri") {
-        let uri = value.as_str()?;
-        if !is_valid_oauth_error_text(uri) || uri.contains(' ') {
-            return None;
-        }
-    }
+    let fields = parse_oauth_error_fields(|name| {
+        object
+            .get(name)
+            .map(|value| value.as_str().map(str::to_owned))
+    })?;
     Some(AuthError::AuthorizationServer {
-        code: code.to_owned(),
-        description,
+        code: fields.code,
+        description: fields.description,
     })
 }
 

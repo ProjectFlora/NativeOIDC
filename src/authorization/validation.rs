@@ -262,6 +262,56 @@ pub(super) fn is_valid_oauth_error_text(value: &str) -> bool {
     })
 }
 
+/// The `error` and `error_description` fields of an OAuth error response,
+/// shared by the token, callback, and client registration error bodies.
+pub(super) struct OAuthErrorFields {
+    pub(super) code: String,
+    pub(super) description: Option<String>,
+}
+
+/// Parses the `error`, `error_description`, and `error_uri` triple of an OAuth
+/// error response body with the rules shared by all three surfaces that read
+/// provider error bodies: the token and revocation responses, the authorization
+/// callback query, and the client registration error body.
+///
+/// `get` reads one parameter from the underlying representation and returns
+/// `None` when the parameter is absent, `Some(None)` when it is present but not
+/// a JSON string, and `Some(Some(value))` when it is a string. A body is
+/// unusable when `error` is absent, empty, or of the wrong type, when
+/// `error_description` is present but of the wrong type, or when its text or
+/// `error_uri`'s fails the RFC 6749 character set (with `error_uri`
+/// additionally rejecting spaces, as URIs cannot contain them). `None` signals
+/// an unusable body; each caller maps it to its own fallback error.
+pub(super) fn parse_oauth_error_fields(
+    get: impl Fn(&str) -> Option<Option<String>>,
+) -> Option<OAuthErrorFields> {
+    let Some(Some(code)) = get("error") else {
+        return None;
+    };
+    if code.is_empty() || !is_valid_oauth_error_text(&code) {
+        return None;
+    }
+    let description = match get("error_description") {
+        Some(Some(description)) => {
+            if !is_valid_oauth_error_text(&description) {
+                return None;
+            }
+            Some(description)
+        }
+        // A description that is present but not a string makes the body
+        // unusable, matching the token and callback surfaces.
+        Some(None) => return None,
+        None => None,
+    };
+    if get("error_uri").is_some_and(|uri| match uri {
+        Some(uri) => !is_valid_oauth_error_text(&uri) || uri.contains(' '),
+        None => true,
+    }) {
+        return None;
+    }
+    Some(OAuthErrorFields { code, description })
+}
+
 pub(super) fn reject_reserved_authorization_endpoint_parameters(endpoint: &Url) -> Result<()> {
     if endpoint
         .query_pairs()
@@ -461,13 +511,77 @@ mod tests {
             "a\"b",
             "a\\b",
             "a\u{7f}b",
-            "caf\u{e}",
+            "caf\u{e9}",
+            "a\u{4e2d}\u{6587}b",
+            "\u{ff}a",
         ] {
             assert!(
                 !is_valid_oauth_error_text(invalid),
                 "{invalid:?} must be rejected"
             );
         }
+    }
+
+    /// Builds an error body the way each surface reads one: a parameter map
+    /// whose values are the JSON type the surface sees, where a non-string
+    /// value is `Some(None)`.
+    fn error_body(entries: &[(&str, Option<Option<&str>>)]) -> Option<OAuthErrorFields> {
+        let owned: Vec<(&str, Option<Option<String>>)> = entries
+            .iter()
+            .copied()
+            .map(|(name, value)| (name, value.map(|value| value.map(str::to_owned))))
+            .collect();
+        parse_oauth_error_fields(
+            |name| match owned.iter().find(|(entry, _)| *entry == name) {
+                Some((_, value)) => value.clone(),
+                None => None,
+            },
+        )
+    }
+
+    #[test]
+    fn oauth_error_fields_apply_the_same_rules_at_every_surface() {
+        let valid = error_body(&[
+            ("error", Some(Some("access_denied"))),
+            ("error_description", Some(Some("Denied"))),
+            ("error_uri", Some(Some("https://issuer.example/help"))),
+        ]);
+        assert!(matches!(valid, Some(fields)
+            if fields.code == "access_denied"
+                && fields.description.as_deref() == Some("Denied")));
+
+        // The code is required and must be a non-empty string.
+        for missing in [None, Some(None)] {
+            assert!(error_body(&[("error", missing)]).is_none());
+        }
+        for invalid in ["", "a\nb", "a\u{e9}b", "a\u{4e2d}b"] {
+            assert!(
+                error_body(&[("error", Some(Some(invalid)))]).is_none(),
+                "{invalid:?} must be rejected"
+            );
+        }
+
+        // An optional field that is present but not a string, or whose text is
+        // invalid, makes the whole body unusable at every surface.
+        for field in ["error_description", "error_uri"] {
+            for wrong in [
+                Some(None),
+                Some(Some("line\nbreak")),
+                Some(Some("caf\u{e9}")),
+                Some(Some("a\"b")),
+            ] {
+                let entries = [("error", Some(Some("access_denied"))), (field, wrong)];
+                assert!(error_body(&entries).is_none());
+            }
+        }
+
+        // `error_uri` additionally rejects spaces, which the character set
+        // allows but a URI cannot contain.
+        assert!(error_body(&[
+            ("error", Some(Some("access_denied"))),
+            ("error_uri", Some(Some("uri with spaces"))),
+        ])
+        .is_none());
     }
 
     #[test]
