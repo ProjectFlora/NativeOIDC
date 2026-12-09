@@ -128,26 +128,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The 26-series lane (#284): `macos-latest` currently supplies the
-          # macOS 26 Arm64 image, which ships the 26.x Xcodes and 26.x iOS
-          # runtimes (no iOS 18, so the 18 configuration installs one).
-          # When GitHub moves `macos-latest` to a 27-series host image, the
-          # explicit 26 selection below fails: re-select the runner that
-          # supplies the 26 series.
-          - xcode: '26'
-            runner: macos-latest
-            ios_simulator: '18'
-          - xcode: '26'
-            runner: macos-latest
-            ios_simulator: latest
-          # The 27-series lane (#284): the GA xcode-27 image (macOS 27)
-          # ships the 27.x Xcodes and iOS 27.x runtimes only. Xcode 27's
+          # The minimum lane (#284): the macOS 26 Arm64 image ships the 26.x
+          # Xcodes and 26.x iOS runtimes, and its Xcode 26 CLI installs the
+          # iOS 18.6 runtime. It stays on the 26 series because Xcode 27's
           # -downloadPlatform CLI finds no runtime older than iOS 26 (a
           # known issue, Apple developer forums thread 847134; the Settings
-          # > Components GUI installs them, but this lane runs headless),
-          # so the 27 series validates the latest generation only; the
-          # minimum (iOS 18) is validated by the 26-series lane, whose CLI
-          # installs 18.6.
+          # > Components GUI installs them, but this lane runs headless).
+          # Move it to the 27 series once an Xcode 27 image installs iOS 18
+          # headlessly (docs/ci-toolchains.md, Issue #360).
+          - xcode: '26'
+            runner: macos-26
+            ios_simulator: '18'
+          # The latest lane (#284): the GA xcode-27 image (macOS 27) ships
+          # the 27.x Xcodes and iOS 27.x runtimes only. A separate Xcode 26
+          # lane on the latest 26.x runtime was dropped in Issue #360: the
+          # minimum and the latest generation are covered by these two
+          # lanes, and no support claim rests on iOS 26.x execution.
           - xcode: '27'
             runner: xcode-27
             ios_simulator: latest
@@ -177,7 +173,8 @@ jobs:
           fi
       # The 26-series image ships no iOS 18 runtime (its runtimes are 26.x
       # only), so the 18 configuration installs one, as the release
-      # workflow does on `macos-26`. The 27 series has no 18 configuration.
+      # workflow's apple_minimum_ios job does on `macos-26`. The 27 series
+      # has no 18 configuration.
       - name: Install the iOS 18 simulator runtime
         if: matrix.xcode == '26' && matrix.ios_simulator == '18'
         run: scripts/install-ios-simulator-runtime.sh 18.6
