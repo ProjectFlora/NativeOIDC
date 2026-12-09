@@ -705,8 +705,10 @@ or provider text:
   Logging the exception, or passing it to `Log.e` as the throwable, prints
   that message.
 
-Do not log these values, state JSON, or a custom transport's request and
-response bodies. Log the exception class instead, the `status` of
+The URL returned by `endSessionUrl()` carries the ID Token hint as the
+`id_token_hint` query parameter, so do not log the logout URL either. Do not
+log these values, state JSON, or a custom transport's request and response
+bodies. Log the exception class instead, the `status` of
 `HttpStatus`, and if needed the provider's `code` as escaped,
 length-limited untrusted text. UniFFI can generate `toString()` from a Rust
 `Display` or `Debug` implementation exported with

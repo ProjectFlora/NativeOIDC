@@ -700,8 +700,10 @@ or provider text:
   `localizedDescription` built from it, includes the provider's error code and
   description and any transport text.
 
-Do not log these values, state JSON, or a custom transport's request and
-response bodies. Log the `FfiError` case or the adapter error instead, the
+The URL returned by `endSessionUrl()` carries the ID Token hint as the
+`id_token_hint` query parameter, so do not log the logout URL either. Do not
+log these values, state JSON, or a custom transport's request and response
+bodies. Log the `FfiError` case or the adapter error instead, the
 `status` of `HttpStatus`, and if needed the provider's `code` as escaped,
 length-limited untrusted text. UniFFI can generate `description` from a Rust
 `Display` or `Debug` implementation exported with
