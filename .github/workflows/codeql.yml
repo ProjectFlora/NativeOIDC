@@ -58,6 +58,17 @@ jobs:
         language: [actions, c-cpp, csharp, python, rust]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # C#: the .NET guide fixtures compile code that MSBuild extracts from
+      # docs/windows-dotnet-guide.md at build time (GuideSources.targets).
+      # `build-mode: none` runs no MSBuild targets, so generate those sources
+      # into the ignored `target/` directory for the extractor to find (#352).
+      - name: Extract .NET guide code for CodeQL
+        if: matrix.language == 'csharp'
+        shell: pwsh
+        run: >-
+          ./native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1
+          -Guide docs/windows-dotnet-guide.md
+          -OutputDirectory target/codeql-dotnet-guide
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
