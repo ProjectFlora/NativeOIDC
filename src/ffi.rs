@@ -1817,6 +1817,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_authorization_sends_max_age_and_checks_auth_time_on_code_exchange() {
+        use crate::id_token::tests::{jwks, TestKey};
+
+        const ISSUER: &str = "https://idp.example";
+        let key = TestKey::rs256();
+        let configuration = FfiServiceConfiguration::new(
+            "https://idp.example/authorize".into(),
+            "https://idp.example/token".into(),
+        )
+        .unwrap()
+        .with_id_token_validation(ISSUER.into(), "https://idp.example/keys".into())
+        .unwrap();
+
+        // Exchanges a code for an ID Token with the given auth_time, through
+        // a session begun from options with the given max_age. The auth_time
+        // values stay far from the window's edge, because the check reads the
+        // real clock.
+        let exchange = |max_age: Option<u64>, auth_time: Option<u64>| {
+            let configuration = configuration.clone();
+            let key = &key;
+            async move {
+                let mut options = authorization_options();
+                options.scopes = vec!["openid".into()];
+                options.max_age = max_age;
+                let transport = Arc::new(QueuedTransport {
+                    bodies: Mutex::new(Default::default()),
+                });
+                let session =
+                    begin_authorization(configuration, options, transport.clone()).unwrap();
+                let url = Url::parse(&session.authorization_url()).unwrap();
+                let sent_max_age = url
+                    .query_pairs()
+                    .find(|(name, _)| name == "max_age")
+                    .map(|(_, value)| value.into_owned());
+                assert_eq!(sent_max_age, max_age.map(|max_age| max_age.to_string()));
+                let state = url
+                    .query_pairs()
+                    .find(|(name, _)| name == "state")
+                    .unwrap()
+                    .1
+                    .into_owned();
+
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs();
+                let mut claims = serde_json::json!({
+                    "iss": ISSUER,
+                    "sub": "user-123",
+                    "aud": "native-client",
+                    "exp": now + 300,
+                    "iat": now,
+                    "nonce": session.nonce().unwrap(),
+                });
+                if let Some(auth_time) = auth_time {
+                    claims["auth_time"] = auth_time.into();
+                }
+                transport.bodies.lock().unwrap().extend(
+                    [
+                        serde_json::json!({
+                            "access_token": "access",
+                            "token_type": "Bearer",
+                            "id_token": key.sign(claims),
+                        }),
+                        jwks(&[key]),
+                    ]
+                    .iter()
+                    .map(|body| serde_json::to_vec(body).unwrap()),
+                );
+                let response = session
+                    .parse_redirect(format!("com.example.app:/callback?code=code&state={state}"))
+                    .unwrap();
+                session
+                    .exchange_code(response, FfiCancellationHandle::new())
+                    .await
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let rejected = |result: std::result::Result<Arc<FfiAuthenticationState>, FfiError>,
+                        expected: &str| matches!(result, Err(FfiError::InvalidResponse(message)) if message == expected);
+
+        // Leaving max_age unset sends no parameter and skips the check.
+        exchange(None, None).await.unwrap();
+        // A fresh auth_time is accepted.
+        exchange(Some(300), Some(now)).await.unwrap();
+        // A missing or stale auth_time is rejected.
+        assert!(rejected(
+            exchange(Some(300), None).await,
+            "ID Token is missing the auth_time claim"
+        ));
+        assert!(rejected(
+            exchange(Some(300), Some(now - 1_000)).await,
+            "ID Token's auth_time is too old"
+        ));
+    }
+
+    #[tokio::test]
     async fn id_token_claims_follow_code_exchange_refresh_and_restore() {
         use crate::id_token::tests::{jwks, TestKey};
 

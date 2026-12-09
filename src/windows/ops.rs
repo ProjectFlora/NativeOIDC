@@ -495,6 +495,81 @@ mod tests {
         assert_eq!(state.token_response().access_token, "access");
     }
 
+    /// `max_age_seconds` must reach the core request: the authorization URL
+    /// carries `max_age`, and the code exchange applies the `auth_time` check.
+    ///
+    /// A signed ID Token cannot come from a local test provider here (see
+    /// `authorize_applies_the_requests_trusted_audiences_to_the_configuration`),
+    /// so the provider returns a token response without an ID Token, which a
+    /// requested `max_age` rejects. The core tests in `authorization::session`
+    /// cover signed tokens with a missing, stale, or fresh `auth_time`.
+    #[tokio::test]
+    async fn integrated_authorize_sends_max_age_and_requires_an_id_token_on_exchange() {
+        let provider = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let provider_port = provider.local_addr().unwrap().port();
+        let issuer = format!("http://127.0.0.1:{provider_port}");
+        let provider_task = tokio::spawn(async move {
+            let (mut stream, _) = provider.accept().await.unwrap();
+            read_http_request(&mut stream).await;
+            write_http_response(
+                &mut stream,
+                r#"{"access_token":"access","token_type":"Bearer"}"#,
+            )
+            .await;
+        });
+
+        let request = WindowsAuthorizationRequest {
+            issuer: None,
+            authorization_endpoint: Some(format!("{issuer}/authorize")),
+            token_endpoint: Some(format!("{issuer}/token")),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            max_age_seconds: Some(120),
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
+        };
+        let runtime = tokio::runtime::Handle::current();
+        let sent_max_age = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let recorded_max_age = sent_max_age.clone();
+        let result = authorize_with_browser(request, CancellationHandle::new(), move |url| {
+            let parameter = |wanted: &str| {
+                url.query_pairs()
+                    .find_map(|(name, value)| (name == wanted).then_some(value.into_owned()))
+            };
+            *recorded_max_age.lock().unwrap() = parameter("max_age");
+            let mut callback = Url::parse(&parameter("redirect_uri").unwrap()).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", "authorization-code")
+                .append_pair("state", &parameter("state").unwrap());
+            runtime.spawn(async move {
+                let target = format!(
+                    "{}?{}",
+                    callback.path(),
+                    callback.query().expect("callback has query parameters")
+                );
+                let _ = send_request(callback.port().unwrap(), &target).await;
+            });
+            Ok(())
+        })
+        .await;
+        provider_task.await.unwrap();
+
+        assert_eq!(sent_max_age.lock().unwrap().as_deref(), Some("120"));
+        assert!(matches!(
+            result,
+            Err(WindowsOperationError::Core(AuthError::InvalidIdToken(
+                "max_age was requested but the token response has no ID Token"
+            )))
+        ));
+    }
+
     #[tokio::test]
     async fn integrated_authorize_rejects_a_callback_with_a_mismatched_iss() {
         // Explicit endpoints with an issuer (and JWKS) enable the iss check.
