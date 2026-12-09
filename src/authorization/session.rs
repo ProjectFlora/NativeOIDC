@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use url::Url;
 
@@ -13,7 +16,7 @@ use super::{
     AuthenticationState, ServiceConfiguration, TokenResponse,
 };
 use crate::{
-    id_token::{validate_id_token_if_present, JwksCache},
+    id_token::{auth_time_within_max_age, validate_id_token_if_present, JwksCache},
     pkce::{random_token, PkcePair},
     AuthError, CancellationHandle, HttpTransport, Result,
 };
@@ -48,6 +51,7 @@ pub struct AuthorizationRequest {
     scopes: Vec<String>,
     additional_parameters: BTreeMap<String, String>,
     additional_token_parameters: BTreeMap<String, String>,
+    max_age: Option<u64>,
 }
 
 impl AuthorizationRequest {
@@ -94,6 +98,7 @@ impl AuthorizationRequest {
             scopes,
             additional_parameters: BTreeMap::new(),
             additional_token_parameters: BTreeMap::new(),
+            max_age: None,
         })
     }
 
@@ -112,6 +117,18 @@ impl AuthorizationRequest {
 
         self.additional_parameters.insert(name, value.into());
         Ok(self)
+    }
+
+    /// Sets the `max_age` authorization request parameter, in seconds.
+    ///
+    /// When set, the returned ID Token must contain an `auth_time` claim, and
+    /// the code exchange is rejected when that claim shows the end-user was
+    /// authenticated more than `max_age` seconds ago, plus the library's
+    /// clock-skew leeway. Calling this method again replaces the previous
+    /// value.
+    pub fn with_max_age(mut self, seconds: u64) -> Self {
+        self.max_age = Some(seconds);
+        self
     }
 
     /// Adds a provider-specific parameter to the token exchange request.
@@ -151,6 +168,9 @@ impl AuthorizationRequest {
             if let Some(nonce) = &nonce {
                 query.append_pair("nonce", nonce);
             }
+            if let Some(max_age) = self.max_age {
+                query.append_pair("max_age", &max_age.to_string());
+            }
             query.append_pair("code_challenge", pkce.challenge());
             query.append_pair("code_challenge_method", "S256");
             for (name, value) in self.additional_parameters {
@@ -174,6 +194,7 @@ impl AuthorizationRequest {
             authorization_response_iss_parameter_supported: self
                 .configuration
                 .authorization_response_iss_parameter_supported,
+            max_age: self.max_age,
         })
     }
 }
@@ -196,6 +217,10 @@ pub struct AuthorizationSession {
     /// provides `iss` in authorization responses, as read from the discovery
     /// metadata or required by the host.
     authorization_response_iss_parameter_supported: bool,
+    /// The `max_age` authorization request parameter in seconds, or `None` when
+    /// the host did not set it. When set, the code exchange rejects an ID Token
+    /// whose `auth_time` is missing or too old.
+    max_age: Option<u64>,
 }
 
 impl AuthorizationSession {
@@ -373,7 +398,7 @@ impl AuthorizationSession {
                 "openid token response is missing an ID Token",
             ));
         }
-        validate_id_token_if_present(
+        let claims = validate_id_token_if_present(
             token_response.id_token.as_deref(),
             self.oidc_issuer.as_deref(),
             self.jwks_uri.as_ref(),
@@ -386,6 +411,13 @@ impl AuthorizationSession {
             cancellation,
         )
         .await?;
+        if let Some(max_age) = self.max_age {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .map_err(|_| AuthError::Clock)?;
+            auth_time_within_max_age(claims.as_ref(), max_age, now)?;
+        }
         Ok(token_response)
     }
 }
@@ -1299,6 +1331,196 @@ mod tests {
         exchange(&trusted, additional, &base_claims, &key, &jwks_body)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn code_exchange_checks_auth_time_against_max_age() {
+        use crate::id_token::tests::{jwks, ScriptedTransport, TestKey};
+        use crate::HttpResponse;
+        use serde_json::json;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let key = TestKey::rs256();
+        let configuration = ServiceConfiguration::new(
+            Url::parse("https://issuer.example/authorize").unwrap(),
+            Url::parse("https://issuer.example/token").unwrap(),
+        )
+        .unwrap()
+        .with_id_token_validation(
+            "https://issuer.example/",
+            Url::parse("https://issuer.example/keys").unwrap(),
+        )
+        .unwrap();
+
+        // Signs a token for the session's nonce with the given `auth_time`
+        // claim, and exchanges the code against the queued responses.
+        async fn exchange(
+            configuration: &ServiceConfiguration,
+            max_age: Option<u64>,
+            auth_time: Option<u64>,
+            key: &TestKey,
+        ) -> Result<TokenResponse> {
+            let mut builder = AuthorizationRequest::new(
+                configuration.clone(),
+                "native-client",
+                Url::parse("com.example.app:/oauth2redirect").unwrap(),
+                vec!["openid".to_owned()],
+            )
+            .unwrap();
+            if let Some(max_age) = max_age {
+                builder = builder.with_max_age(max_age);
+            }
+            let session = builder.begin().unwrap();
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let mut claims = json!({
+                "iss": "https://issuer.example/",
+                "sub": "user-123",
+                "aud": "native-client",
+                "exp": now + 300,
+                "iat": now,
+                "nonce": session.nonce().unwrap(),
+            });
+            match auth_time {
+                Some(auth_time) => claims["auth_time"] = json!(auth_time),
+                None => {
+                    claims.as_object_mut().unwrap().remove("auth_time");
+                }
+            }
+            let id_token = key.sign(claims);
+            let response_body = serde_json::to_vec(&json!({
+                "access_token": "access",
+                "token_type": "Bearer",
+                "id_token": id_token,
+            }))
+            .unwrap();
+            let redirect = Url::parse(&format!(
+                "com.example.app:/oauth2redirect?code=auth-code&state={}",
+                session.state
+            ))
+            .unwrap();
+            let response = session.parse_redirect(&redirect).unwrap();
+            let responses = vec![
+                Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                    body: response_body,
+                }),
+                Ok(HttpResponse {
+                    status: StatusCode::OK,
+                    headers: http::HeaderMap::new(),
+                    body: serde_json::to_vec(&jwks(&[key])).unwrap(),
+                }),
+            ];
+            let transport = ScriptedTransport::new(responses, false);
+            session
+                .exchange_code(&transport, &response, CancellationHandle::new())
+                .await
+        }
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+
+        // Without max_age, an old auth_time is irrelevant and the exchange
+        // keeps its previous behavior.
+        exchange(&configuration, None, Some(now - 10_000), &key)
+            .await
+            .unwrap();
+
+        // Setting max_age rejects the response when the ID Token has no
+        // auth_time claim.
+        assert!(matches!(
+            exchange(&configuration, Some(300), None, &key).await,
+            Err(AuthError::InvalidIdToken(
+                "ID Token is missing the auth_time claim"
+            ))
+        ));
+
+        // An auth_time within max_age plus the leeway is accepted.
+        exchange(&configuration, Some(300), Some(now), &key)
+            .await
+            .unwrap();
+
+        // The max_age boundary itself: auth_time + max_age + the 60-second
+        // leeway equals now, which is not older than the window.
+        exchange(&configuration, Some(300), Some(now - 360), &key)
+            .await
+            .unwrap();
+
+        // One second more compared to the leeway is rejected.
+        assert!(matches!(
+            exchange(&configuration, Some(300), Some(now - 361), &key).await,
+            Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
+        ));
+
+        // max_age = 0 rejects an auth_time older than the leeway, and accepts
+        // one within it.
+        assert!(matches!(
+            exchange(&configuration, Some(0), Some(now - 61), &key).await,
+            Err(AuthError::InvalidIdToken("ID Token's auth_time is too old"))
+        ));
+        exchange(&configuration, Some(0), Some(now), &key)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn code_exchange_rejects_max_age_without_an_id_token() {
+        // A non-openid request has no nonce and no ID Token in the response,
+        // so a requested max_age cannot be satisfied.
+        use crate::HttpResponse;
+        let session = request(&[]).with_max_age(60).begin().unwrap();
+        let response_body = serde_json::to_vec(
+            &serde_json::json!({"access_token": "access", "token_type": "Bearer"}),
+        )
+        .unwrap();
+        let redirect = Url::parse(&format!(
+            "com.example.app:/oauth2redirect?code=auth-code&state={}",
+            session.state
+        ))
+        .unwrap();
+        let response = session.parse_redirect(&redirect).unwrap();
+        let transport = crate::id_token::tests::ScriptedTransport::new(
+            vec![Ok(HttpResponse {
+                status: StatusCode::OK,
+                headers: http::HeaderMap::new(),
+                body: response_body,
+            })],
+            false,
+        );
+        assert!(matches!(
+            session
+                .exchange_code(&transport, &response, CancellationHandle::new())
+                .await,
+            Err(AuthError::InvalidIdToken(
+                "max_age was requested but the token response has no ID Token"
+            ))
+        ));
+    }
+
+    #[test]
+    fn authorization_request_sends_max_age_in_the_query() {
+        let session = request(&["openid"]).with_max_age(60).begin().unwrap();
+        let parameters: BTreeMap<_, _> = session
+            .authorization_url()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert_eq!(parameters["max_age"], "60");
+
+        // Without the option, the parameter is absent and the rest of the
+        // request is unchanged.
+        let session = request(&["openid"]).begin().unwrap();
+        let parameters: BTreeMap<_, _> = session
+            .authorization_url()
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert!(!parameters.contains_key("max_age"));
     }
 
     #[tokio::test]
