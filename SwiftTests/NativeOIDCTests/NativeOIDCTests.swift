@@ -1221,4 +1221,59 @@ final class NativeOIDCTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - String forms (#353)
+
+    /// Every string form Swift builds from a value: `print` and
+    /// interpolation use `description`, `debugPrint` and `String(reflecting:)`
+    /// use `debugDescription`.
+    private func stringForms<T>(_ value: T) -> [String] {
+        [String(describing: value), String(reflecting: value), "\(value)"]
+    }
+
+    private func assertRedacted(_ forms: [String], secrets: [String], expected: [String], file: StaticString = #filePath, line: UInt = #line) {
+        for form in forms {
+            for secret in secrets {
+                XCTAssertFalse(form.contains(secret), "\(form) contains \(secret)", file: file, line: line)
+            }
+            for part in expected {
+                XCTAssertTrue(form.contains(part), "\(form) does not contain \(part)", file: file, line: line)
+            }
+        }
+    }
+
+    func testTokenResponseStringFormsRedactTokens() {
+        let response = FfiTokenResponse(
+            accessToken: "secret-access",
+            tokenType: "Bearer",
+            expiresIn: 3600,
+            refreshToken: "secret-refresh",
+            scope: "openid profile",
+            idToken: "secret.id.token",
+            additionalParameters: [FfiJsonParameter(name: "extra", valueJson: #""secret-extra""#)]
+        )
+        assertRedacted(
+            stringForms(response),
+            secrets: ["secret-access", "secret-refresh", "secret.id.token", "secret-extra"],
+            expected: ["access_token: <redacted, 13 chars>", "token_type: \"Bearer\"", "additional_parameters: [\"extra\"]"]
+        )
+    }
+
+    func testEndSessionOptionsStringFormsRedactIdTokenHint() {
+        let options = FfiEndSessionOptions(clientId: "c1", idTokenHint: "secret.id.token", postLogoutRedirectUri: nil)
+        assertRedacted(
+            stringForms(options),
+            secrets: ["secret.id.token"],
+            expected: ["id_token_hint: Some(<redacted, 15 chars>)", "client_id: \"c1\""]
+        )
+    }
+
+    func testRegistrationOptionsStringFormsRedactInitialAccessToken() {
+        let options = FfiRegistrationOptions(redirectUris: ["https://app.example/callback"], clientName: nil, initialAccessToken: "secret-initial")
+        assertRedacted(
+            stringForms(options),
+            secrets: ["secret-initial"],
+            expected: ["initial_access_token: Some(<redacted, 14 chars>)"]
+        )
+    }
 }

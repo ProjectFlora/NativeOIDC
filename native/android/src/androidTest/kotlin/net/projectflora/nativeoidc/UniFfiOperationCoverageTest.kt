@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -20,8 +21,10 @@ import uniffi.native_oidc.FfiEndSessionOptions
 import uniffi.native_oidc.FfiException
 import uniffi.native_oidc.FfiHttpRequest
 import uniffi.native_oidc.FfiHttpResponse
+import uniffi.native_oidc.FfiJsonParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiTokenResponse
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginEndSession
 import uniffi.native_oidc.registerPublicClient
@@ -1093,6 +1096,87 @@ class UniFfiOperationCoverageTest {
         assertTrue(
             "S2: expected FfiException.InvalidInput, got $error",
             error is FfiException.InvalidInput,
+        )
+    }
+
+    // MARK: - String forms (#353)
+
+    private fun assertRedacted(
+        text: String,
+        secrets: List<String>,
+        expected: List<String>,
+    ) {
+        for (secret in secrets) {
+            assertFalse("$text contains $secret", text.contains(secret))
+        }
+        for (part in expected) {
+            assertTrue("$text does not contain $part", text.contains(part))
+        }
+    }
+
+    @Test
+    fun testTokenResponseStringFormsRedactTokens() {
+        val response =
+            FfiTokenResponse(
+                accessToken = "secret-access",
+                tokenType = "Bearer",
+                expiresIn = 3600.toULong(),
+                refreshToken = "secret-refresh",
+                scope = "openid profile",
+                idToken = "secret.id.token",
+                additionalParameters = listOf(FfiJsonParameter(name = "extra", valueJson = "\"secret-extra\"")),
+            )
+        val secrets = listOf("secret-access", "secret-refresh", "secret.id.token", "secret-extra")
+        val expected =
+            listOf(
+                "access_token: <redacted, 13 chars>",
+                "token_type: \"Bearer\"",
+                "additional_parameters: [\"extra\"]",
+            )
+        assertRedacted(response.toString(), secrets, expected)
+        assertRedacted("$response", secrets, expected)
+    }
+
+    @Test
+    fun testEndSessionOptionsStringFormsRedactIdTokenHint() {
+        val options = FfiEndSessionOptions(clientId = "c1", idTokenHint = "secret.id.token", postLogoutRedirectUri = null)
+        assertRedacted(
+            options.toString(),
+            listOf("secret.id.token"),
+            listOf("id_token_hint: Some(<redacted, 15 chars>)", "client_id: \"c1\""),
+        )
+    }
+
+    @Test
+    fun testRegistrationOptionsStringFormsRedactInitialAccessToken() {
+        val options =
+            FfiRegistrationOptions(
+                redirectUris = listOf("https://app.example/callback"),
+                clientName = null,
+                initialAccessToken = "secret-initial",
+            )
+        assertRedacted(
+            options.toString(),
+            listOf("secret-initial"),
+            listOf("initial_access_token: Some(<redacted, 14 chars>)"),
+        )
+    }
+
+    @Test
+    fun testFfiExceptionToStringLeavesOutProviderDescription() {
+        val errors =
+            listOf(
+                FfiException.AuthorizationServer(code = "invalid_grant", description = "secret provider text"),
+                FfiException.ClientRegistrationServer(code = "invalid_redirect_uri", description = "secret provider text"),
+            )
+        for (error in errors) {
+            assertRedacted(error.toString(), listOf("secret provider text"), emptyList())
+            // UniFFI generates `message` from every field; the guides say so.
+            assertTrue(error.message!!.contains("secret provider text"))
+        }
+        assertEquals(
+            "authorization server returned error: invalid_grant",
+            errors[0].toString(),
         )
     }
 
