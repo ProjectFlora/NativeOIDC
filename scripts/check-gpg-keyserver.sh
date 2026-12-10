@@ -88,7 +88,7 @@ chmod 600 "$key_file"
 # (type 5) embeds the public key packet, so its public part is recovered by
 # parsing the algorithm-specific material (section 5.5.5) and validating the
 # secret tail (section 5.5.3); the fingerprint then uses that public part.
-script_dir="$(cd "$(dirname "$0")" && pwd)"
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 fprs_file="$workdir/fprs"
 python3 "$script_dir/openpgp_key.py" fprs "$key_file" > "$fprs_file" || exit 1
