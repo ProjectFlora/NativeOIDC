@@ -28,7 +28,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mock_oauth_provider_common import single, parse_form_body, s256, check_authorization, check_token
+from mock_oauth_provider_common import single, parse_form_body, parse_query, check_authorization, check_token
 
 
 CLIENT_ID = "real-browser-check"
@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, b"")
             return
 
-        parameters = parse_form_body(request.query)
+        parameters = parse_query(request.query)
         ok, error = check_authorization(
             parameters,
             CLIENT_ID,
@@ -176,6 +176,11 @@ class Handler(BaseHTTPRequestHandler):
             authorization = self.server.authorization
             already_served = self.server.token_served
         if authorization is None:
+            self.server.record_error("invalid token request")
+            self.respond(400, b"Invalid token request")
+            return
+
+        if already_served:
             self.server.record_error("invalid token request")
             self.respond(400, b"Invalid token request")
             return

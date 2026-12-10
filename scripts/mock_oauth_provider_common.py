@@ -32,6 +32,15 @@ def parse_form_body(body):
     return parse_qs(body.decode("ascii"), keep_blank_values=True, strict_parsing=True)
 
 
+def parse_query(query):
+    """Parse a URL query string leniently.
+
+    Unlike the token-body parser, this keeps blank values and tolerates
+    fields without a value separator, matching the original behavior.
+    """
+    return parse_qs(query, keep_blank_values=True)
+
+
 def s256(verifier):
     """Return the S256 challenge for a PKCE verifier."""
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
@@ -80,6 +89,10 @@ def check_token(parameters, authorization, client_id, code, expected_challenge):
     verifier = single(parameters, "code_verifier")
     if not verifier:
         return False, "missing code_verifier"
+    try:
+        verifier.encode("ascii")
+    except UnicodeEncodeError:
+        return False, "invalid code_verifier"
     if s256(verifier) != expected_challenge:
         return False, "invalid code_verifier"
     return True, None

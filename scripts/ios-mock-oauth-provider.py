@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mock_oauth_provider_common import single, parse_form_body, s256, check_authorization, check_token
+from mock_oauth_provider_common import single, parse_form_body, parse_query, check_authorization, check_token
 
 
 class OAuthProvider(ThreadingHTTPServer):
@@ -27,7 +27,7 @@ class OAuthHandler(BaseHTTPRequestHandler):
             self.respond(404, b"")
             return
 
-        parameters = parse_form_body(request.query)
+        parameters = parse_query(request.query)
         ok, error = check_authorization(
             parameters,
             "ios-smoke-client",
