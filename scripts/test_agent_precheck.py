@@ -196,6 +196,42 @@ class AgentPrecheckTestCase(unittest.TestCase):
                       result.stdout)
         self.assertNotIn("work found", result.stdout)
 
+    def test_won_claim_is_an_active_claim(self):
+        # #232: a winner marks its claim claim-won and keeps every field, so
+        # the PR scan still reads its until and leaves the issue to that run.
+        self.scenario(
+            issue_comments=[
+                self.comment(self.AGENT,
+                            "<!-- agent-workflow:claim-won phase=pr flow=split run=r1 until=2999-01-01T00:00:00Z -->\nclaim",
+                            "2026-12-07T06:00:00Z"),
+                self.comment(self.AGENT, "<!-- agent-workflow -->\nreply", "2026-12-07T06:10:00Z"),
+                self.comment(self.OWNER, "please continue", "2026-12-07T06:20:00Z"),
+            ],
+            issue_fields=self.fields(),
+        )
+        result = self.run_precheck()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("PR #%d skipped: issue #%d has an active claim" % (self.PR, self.ISSUE),
+                      result.stdout)
+        self.assertNotIn("work found", result.stdout)
+
+    def test_expired_won_claim_starts_the_run(self):
+        # A won claim whose until has passed holds nothing, so the newer
+        # owner comment wakes the run.
+        self.scenario(
+            issue_comments=[
+                self.comment(self.AGENT,
+                            "<!-- agent-workflow:claim-won phase=pr flow=split run=r1 until=2000-01-01T00:00:00Z -->\nclaim",
+                            "2026-12-07T06:00:00Z"),
+                self.comment(self.AGENT, "<!-- agent-workflow -->\nreply", "2026-12-07T06:10:00Z"),
+                self.comment(self.OWNER, "please continue", "2026-12-07T06:20:00Z"),
+            ],
+            issue_fields=self.fields(),
+        )
+        result = self.run_precheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("work found", result.stdout)
+
     def test_unreadable_claim_starts_the_run(self):
         # A claim that cannot be read counts as no claim, so the issue-reply
         # scan still wakes the run for the newer owner comment.

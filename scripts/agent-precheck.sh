@@ -83,7 +83,7 @@ if ! [[ "$agent_login" =~ ^[A-Za-z0-9-]+$ ]]; then
 fi
 is_agent="((.user.login // \"\") == \"$agent_login\" and ((.body // \"\") | startswith(\"<!-- agent-workflow\")))"
 # Agent posts that end what came before. Claim lifecycle comments (claim,
-# claim-withdrawn, claim-released) are bookkeeping and never mark earlier
+# claim-won, claim-withdrawn, claim-released) are bookkeeping and never mark earlier
 # feedback as seen ("Claim lifecycle comments" in common-rules.md).
 is_agent_post="($is_agent and ((.body // \"\") | startswith(\"<!-- agent-workflow:claim\") | not))"
 
@@ -206,7 +206,9 @@ orca_open_threads() {
 
 # active_claim <issue>: succeeds when the latest claim on the issue (agent
 # post, not withdrawn) is neither released nor expired, so another run is
-# working on it ("Claiming an issue" in issue-to-pr.md). Any read failure
+# working on it ("Claiming an issue" in issue-to-pr.md). A won claim
+# (claim-won) keeps its until, and an unmarked claim may be a run still in
+# its election, so both count as active until they expire. Any read failure
 # or unreadable claim counts as no claim, so that it never skips the run.
 active_claim() {
   local issue="$1" claims latest until now
