@@ -226,6 +226,16 @@ per job, and `release-consumer.yml` changed 32 times.
 | Generalize `download-release-aar.sh` into a script for any asset, used by the bash jobs; give the Windows step the same exactly-once rule | One rule for which line is checked | One more script reference per job; `select_ci_jobs.py` mapping |
 | Keep | No work | Five rules for one check |
 
+**Historical checkout constraint:** The Docs consumer job checks out the
+selected release tag, detaches at the commit the release was built from, and
+then downloads and verifies the archive. If #367 replaces that inline step with
+a call to a new script in the working tree, any applicable release built before
+that script was added will fail before its checksum is checked. #367 must keep
+the shared checksum helper available from the workflow revision (for example via
+a separate checkout) while running the documentation checker against the release
+build commit, and must include a dispatch against a release that predates the
+helper in its verification steps.
+
 **Independence:** `SHA256SUMS` is written by `release.yml:476-481` with
 `shasum`. The checker shared among consumer jobs is not shared with the
 generator, so a generator mistake is still caught.
