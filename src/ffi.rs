@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use async_trait::async_trait;
 use http::{header::HeaderName, HeaderMap, HeaderValue, StatusCode};
@@ -12,7 +12,11 @@ use crate::{
 };
 
 /// Errors exposed to Swift and Kotlin callers.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+///
+/// The exported `Debug` and `Display` forms leave out the provider
+/// description of `AuthorizationServer` and `ClientRegistrationServer`.
+#[derive(thiserror::Error, uniffi::Error)]
+#[uniffi::export(Debug, Display)]
 pub enum FfiError {
     /// A caller-supplied value was invalid: a call argument, saved state,
     /// or configuration.
@@ -60,6 +64,56 @@ pub enum FfiError {
     /// An unexpected internal or serialization error occurred.
     #[error("internal error: {0}")]
     Internal(String),
+}
+
+/// Formats a secret string by its length only, never its value.
+struct Redacted<'a>(&'a str);
+
+impl fmt::Debug for Redacted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<redacted, {} chars>", self.0.chars().count())
+    }
+}
+
+fn redacted_option(value: &Option<String>) -> Option<Redacted<'_>> {
+    value.as_deref().map(Redacted)
+}
+
+/// Formats named values by their names only, never their values.
+fn parameter_names<'a, T>(parameters: &'a [T], name: impl Fn(&'a T) -> &'a str) -> Vec<&'a str> {
+    parameters.iter().map(name).collect()
+}
+
+impl fmt::Debug for FfiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput(message) => f.debug_tuple("InvalidInput").field(message).finish(),
+            Self::InvalidResponse(message) => {
+                f.debug_tuple("InvalidResponse").field(message).finish()
+            }
+            Self::AuthorizationServer { code, description } => f
+                .debug_struct("AuthorizationServer")
+                .field("code", code)
+                .field("description", &redacted_option(description))
+                .finish(),
+            Self::ClientRegistrationServer { code, description } => f
+                .debug_struct("ClientRegistrationServer")
+                .field("code", code)
+                .field("description", &redacted_option(description))
+                .finish(),
+            Self::HttpStatus { status } => f
+                .debug_struct("HttpStatus")
+                .field("status", status)
+                .finish(),
+            Self::TransportFailure(message) => {
+                f.debug_tuple("TransportFailure").field(message).finish()
+            }
+            Self::Cancelled => f.write_str("Cancelled"),
+            Self::Clock => f.write_str("Clock"),
+            Self::Randomness => f.write_str("Randomness"),
+            Self::Internal(message) => f.debug_tuple("Internal").field(message).finish(),
+        }
+    }
 }
 
 impl From<AuthError> for FfiError {
@@ -607,7 +661,11 @@ impl FfiAuthorizationSession {
 }
 
 /// Token values returned by an OAuth token endpoint.
+///
+/// The exported `Debug` and `Display` forms print each token's length, not
+/// its value, and the names of `additional_parameters` without their values.
 #[derive(uniffi::Record)]
+#[uniffi::export(Debug, Display)]
 pub struct FfiTokenResponse {
     /// The access token.
     pub access_token: String,
@@ -623,6 +681,29 @@ pub struct FfiTokenResponse {
     pub id_token: Option<String>,
     /// Unrecognized token response values serialized as JSON text.
     pub additional_parameters: Vec<FfiJsonParameter>,
+}
+
+impl fmt::Debug for FfiTokenResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiTokenResponse")
+            .field("access_token", &Redacted(&self.access_token))
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("refresh_token", &redacted_option(&self.refresh_token))
+            .field("scope", &self.scope)
+            .field("id_token", &redacted_option(&self.id_token))
+            .field(
+                "additional_parameters",
+                &parameter_names(&self.additional_parameters, |parameter| &parameter.name),
+            )
+            .finish()
+    }
+}
+
+impl fmt::Display for FfiTokenResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
 }
 
 impl From<&TokenResponse> for FfiTokenResponse {
@@ -789,7 +870,11 @@ impl FfiAuthenticationState {
 }
 
 /// Inputs for dynamic registration of a native public client.
+///
+/// The exported `Debug` and `Display` forms print the length of
+/// `initial_access_token`, not its value.
 #[derive(uniffi::Record)]
+#[uniffi::export(Debug, Display)]
 pub struct FfiRegistrationOptions {
     /// Registered redirect URIs.
     pub redirect_uris: Vec<String>,
@@ -797,6 +882,25 @@ pub struct FfiRegistrationOptions {
     pub client_name: Option<String>,
     /// Optional per-request bearer token for a protected registration endpoint.
     pub initial_access_token: Option<String>,
+}
+
+impl fmt::Debug for FfiRegistrationOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiRegistrationOptions")
+            .field("redirect_uris", &self.redirect_uris)
+            .field("client_name", &self.client_name)
+            .field(
+                "initial_access_token",
+                &redacted_option(&self.initial_access_token),
+            )
+            .finish()
+    }
+}
+
+impl fmt::Display for FfiRegistrationOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
 }
 
 /// Public client identifier returned by dynamic registration.
@@ -836,7 +940,11 @@ pub async fn register_public_client(
 }
 
 /// Inputs for an OpenID Connect RP-Initiated Logout request.
+///
+/// The exported `Debug` and `Display` forms print the length of
+/// `id_token_hint`, not its value.
 #[derive(uniffi::Record)]
+#[uniffi::export(Debug, Display)]
 pub struct FfiEndSessionOptions {
     /// Public client identifier.
     pub client_id: String,
@@ -844,6 +952,22 @@ pub struct FfiEndSessionOptions {
     pub id_token_hint: Option<String>,
     /// Optional callback URI; when set, a random state is validated on return.
     pub post_logout_redirect_uri: Option<String>,
+}
+
+impl fmt::Debug for FfiEndSessionOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiEndSessionOptions")
+            .field("client_id", &self.client_id)
+            .field("id_token_hint", &redacted_option(&self.id_token_hint))
+            .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .finish()
+    }
+}
+
+impl fmt::Display for FfiEndSessionOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
 }
 
 /// A validated end-session callback.
@@ -2181,5 +2305,132 @@ mod tests {
                 .await,
             Err(AuthError::Cancelled)
         ));
+    }
+
+    fn assert_redacted(text: &str, secrets: &[&str], expected: &[&str]) {
+        for secret in secrets {
+            assert!(!text.contains(secret), "{text:?} contains {secret:?}");
+        }
+        for part in expected {
+            assert!(text.contains(part), "{text:?} does not contain {part:?}");
+        }
+    }
+
+    #[test]
+    fn token_response_string_forms_redact_tokens() {
+        let response = FfiTokenResponse {
+            access_token: "secret-access".into(),
+            token_type: "Bearer".into(),
+            expires_in: Some(3600),
+            refresh_token: Some("secret-refresh".into()),
+            scope: Some("openid profile".into()),
+            id_token: Some("secret.id.token".into()),
+            additional_parameters: vec![FfiJsonParameter {
+                name: "extra".into(),
+                value_json: "\"secret-extra\"".into(),
+            }],
+        };
+        let secrets = [
+            "secret-access",
+            "secret-refresh",
+            "secret.id.token",
+            "secret-extra",
+        ];
+        let expected = [
+            "access_token: <redacted, 13 chars>",
+            "refresh_token: Some(<redacted, 14 chars>)",
+            "id_token: Some(<redacted, 15 chars>)",
+            "token_type: \"Bearer\"",
+            "expires_in: Some(3600)",
+            "scope: Some(\"openid profile\")",
+            "additional_parameters: [\"extra\"]",
+        ];
+        assert_redacted(&format!("{response:?}"), &secrets, &expected);
+        assert_eq!(response.to_string(), format!("{response:?}"));
+
+        let response = FfiTokenResponse {
+            refresh_token: None,
+            id_token: None,
+            ..response
+        };
+        assert_redacted(
+            &response.to_string(),
+            &secrets,
+            &["refresh_token: None", "id_token: None"],
+        );
+    }
+
+    #[test]
+    fn end_session_options_string_forms_redact_id_token_hint() {
+        let options = FfiEndSessionOptions {
+            client_id: "native-client".into(),
+            id_token_hint: Some("secret.id.token".into()),
+            post_logout_redirect_uri: Some("com.example.app:/logout".into()),
+        };
+        let expected = [
+            "client_id: \"native-client\"",
+            "id_token_hint: Some(<redacted, 15 chars>)",
+            "post_logout_redirect_uri: Some(\"com.example.app:/logout\")",
+        ];
+        assert_redacted(&format!("{options:?}"), &["secret.id.token"], &expected);
+        assert_eq!(options.to_string(), format!("{options:?}"));
+    }
+
+    #[test]
+    fn registration_options_string_forms_redact_initial_access_token() {
+        let options = FfiRegistrationOptions {
+            redirect_uris: vec!["com.example.app:/callback".into()],
+            client_name: Some("Example".into()),
+            initial_access_token: Some("secret-initial".into()),
+        };
+        let expected = [
+            "redirect_uris: [\"com.example.app:/callback\"]",
+            "client_name: Some(\"Example\")",
+            "initial_access_token: Some(<redacted, 14 chars>)",
+        ];
+        assert_redacted(&format!("{options:?}"), &["secret-initial"], &expected);
+        assert_eq!(options.to_string(), format!("{options:?}"));
+    }
+
+    #[test]
+    fn error_string_forms_redact_provider_description() {
+        let errors = [
+            FfiError::AuthorizationServer {
+                code: "invalid_grant".into(),
+                description: Some("secret provider text".into()),
+            },
+            FfiError::ClientRegistrationServer {
+                code: "invalid_redirect_uri".into(),
+                description: Some("secret provider text".into()),
+            },
+        ];
+        for error in errors {
+            let debug = format!("{error:?}");
+            assert_redacted(
+                &debug,
+                &["secret provider text"],
+                &["description: Some(<redacted, 20 chars>)"],
+            );
+            assert_redacted(&error.to_string(), &["secret provider text"], &[]);
+        }
+        assert_eq!(
+            format!(
+                "{:?}",
+                FfiError::AuthorizationServer {
+                    code: "invalid_grant".into(),
+                    description: None,
+                }
+            ),
+            "AuthorizationServer { code: \"invalid_grant\", description: None }"
+        );
+        assert_eq!(
+            format!("{:?}", FfiError::TransportFailure("offline".into())),
+            "TransportFailure(\"offline\")"
+        );
+        assert_eq!(
+            format!("{:?}", FfiError::HttpStatus { status: 503 }),
+            "HttpStatus { status: 503 }"
+        );
+        assert_eq!(format!("{:?}", FfiError::Cancelled), "Cancelled");
     }
 }
