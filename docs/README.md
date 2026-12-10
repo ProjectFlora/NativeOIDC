@@ -106,7 +106,10 @@ the feature coverage per environment, the differences from the
 specifications, the release each follow-up belongs to, and which of them
 v0.10.0 closed. The
 [naming audit](naming-audit.md) records the names that did not match their
-behavior and the release each public rename belongs to.
+behavior and the release each public rename belongs to. The
+[duplication and script responsibility audit](responsibility-audit.md)
+records which duplicated code and script responsibilities to change, keep,
+or defer, and the issues for the changes.
 
 ## Implementation specifications
 
