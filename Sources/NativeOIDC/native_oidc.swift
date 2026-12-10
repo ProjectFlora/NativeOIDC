@@ -2398,8 +2398,11 @@ public func FfiConverterTypeFfiClientRegistrationResponse_lift(_ buf: RustBuffer
 
 /**
  * Inputs for an OpenID Connect RP-Initiated Logout request.
+ *
+ * The exported `Debug` and `Display` forms print the length of
+ * `id_token_hint`, not its value.
  */
-public struct FfiEndSessionOptions: Equatable, Hashable {
+public struct FfiEndSessionOptions: Equatable, Hashable, CustomDebugStringConvertible, CustomStringConvertible {
     /**
      * Public client identifier.
      */
@@ -2433,6 +2436,28 @@ public struct FfiEndSessionOptions: Equatable, Hashable {
     
 
     
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiendsessionoptions_uniffi_trait_debug(
+            FfiConverterTypeFfiEndSessionOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiendsessionoptions_uniffi_trait_display(
+            FfiConverterTypeFfiEndSessionOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
 }
 
 #if compiler(>=6)
@@ -3075,8 +3100,11 @@ public func FfiConverterTypeFfiParameter_lift(_ buf: RustBuffer) throws -> FfiPa
 
 /**
  * Inputs for dynamic registration of a native public client.
+ *
+ * The exported `Debug` and `Display` forms print the length of
+ * `initial_access_token`, not its value.
  */
-public struct FfiRegistrationOptions: Equatable, Hashable {
+public struct FfiRegistrationOptions: Equatable, Hashable, CustomDebugStringConvertible, CustomStringConvertible {
     /**
      * Registered redirect URIs.
      */
@@ -3110,6 +3138,28 @@ public struct FfiRegistrationOptions: Equatable, Hashable {
     
 
     
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiregistrationoptions_uniffi_trait_debug(
+            FfiConverterTypeFfiRegistrationOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffiregistrationoptions_uniffi_trait_display(
+            FfiConverterTypeFfiRegistrationOptions_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
 }
 
 #if compiler(>=6)
@@ -3154,8 +3204,11 @@ public func FfiConverterTypeFfiRegistrationOptions_lift(_ buf: RustBuffer) throw
 
 /**
  * Token values returned by an OAuth token endpoint.
+ *
+ * The exported `Debug` and `Display` forms print each token's length, not
+ * its value, and the names of `additional_parameters` without their values.
  */
-public struct FfiTokenResponse: Equatable, Hashable {
+public struct FfiTokenResponse: Equatable, Hashable, CustomDebugStringConvertible, CustomStringConvertible {
     /**
      * The access token.
      */
@@ -3221,6 +3274,28 @@ public struct FfiTokenResponse: Equatable, Hashable {
     
 
     
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffitokenresponse_uniffi_trait_debug(
+            FfiConverterTypeFfiTokenResponse_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffitokenresponse_uniffi_trait_display(
+            FfiConverterTypeFfiTokenResponse_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
 }
 
 #if compiler(>=6)
@@ -3273,6 +3348,9 @@ public func FfiConverterTypeFfiTokenResponse_lift(_ buf: RustBuffer) throws -> F
 
 /**
  * Errors exposed to Swift and Kotlin callers.
+ *
+ * The exported `Debug` and `Display` forms leave out the provider
+ * description of `AuthorizationServer` and `ClientRegistrationServer`.
  */
 public 
 enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
@@ -3348,6 +3426,28 @@ enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
     
 
     
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffierror_uniffi_trait_debug(
+            FfiConverterTypeFfiError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffierror_uniffi_trait_display(
+            FfiConverterTypeFfiError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
 
     
     public var errorDescription: String? {
