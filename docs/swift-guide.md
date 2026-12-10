@@ -695,26 +695,29 @@ errors.
 
 ### Logging
 
-The library writes no logs, but two kinds of generated values print secrets
-or provider text:
+The library writes no logs. The string forms of the generated values that
+carry secrets or provider text are redacted:
 
-- `FfiTokenResponse` and `FfiEndSessionOptions` are structs. `print`, `dump`,
-  and string interpolation show every field, including the access, refresh,
-  and ID tokens and the ID Token hint.
-- `FfiError.errorDescription` is `String(reflecting: self)`, so it, and the
-  `localizedDescription` built from it, includes the provider's error code and
-  description and any transport text.
+- `FfiTokenResponse`, `FfiEndSessionOptions`, and `FfiRegistrationOptions`:
+  `print`, `debugPrint`, string interpolation, `description`, and
+  `debugDescription` show each token, the ID Token hint, and the initial
+  access token as its length (`<redacted, N chars>`), and `additional_parameters`
+  by name only.
+- `FfiError`: `description`, `debugDescription`, `errorDescription`, and
+  `localizedDescription` include the provider's error `code` and any
+  transport text, but not the provider `description`. The conformances
+  come from `FfiErrorStringForms.swift`, which ships with the package.
+
+`dump` and `Mirror` still reflect over the stored fields and print every
+value, and the fields themselves hold the values.
 
 The URL returned by `endSessionUrl()` carries the ID Token hint as the
 `id_token_hint` query parameter, so do not log the logout URL either. Do not
 log these values, state JSON, or a custom transport's request and response
 bodies. Log the `FfiError` case or the adapter error instead, the
 `status` of `HttpStatus`, and if needed the provider's `code` as escaped,
-length-limited untrusted text. UniFFI can generate `description` from a Rust
-`Display` or `Debug` implementation exported with
-`#[uniffi::export(Debug, Display)]`, but this crate does not export one, and
-`dump` uses reflection in any case. See
-[Logging](user-guide.md#logging) for every surface.
+length-limited untrusted text. See [Logging](user-guide.md#logging) for every
+surface.
 
 ## Objective-C interoperability
 

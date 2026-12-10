@@ -533,17 +533,17 @@ blind retries. See the [Windows contract](windows-api.md) for exact statuses.
 ### Logging
 
 The library writes no logs, but some values it returns or accepts contain
-tokens or provider text, and their default string forms print them:
+tokens or provider text, and some of their string forms print them:
 
 | Value | Contains | What prints it |
 | --- | --- | --- |
-| UniFFI `FfiTokenResponse` | Access, refresh, and ID tokens | Kotlin `toString()`; Swift `print`, `dump`, and string interpolation |
-| UniFFI `FfiEndSessionOptions` | ID Token hint | Same as `FfiTokenResponse` |
+| UniFFI `FfiTokenResponse` | Access, refresh, and ID tokens | Field access; Swift `dump` and `Mirror`; Kotlin `componentN()`. `toString()`, `description`, and `debugDescription` are redacted (see below) |
+| UniFFI `FfiEndSessionOptions`, `FfiRegistrationOptions` | ID Token hint, initial access token | Same as `FfiTokenResponse` |
 | End-session URL (Rust and UniFFI `end_session_url`) | ID Token hint, as the `id_token_hint` query parameter | The URL itself |
 | State JSON (`to_json`, Windows authorization and refresh results, the Windows refresh request) | Tokens and nonce | The JSON itself |
 | Windows revocation and end-session request JSON | The token to revoke, the ID Token hint | The JSON itself |
 | Request and response bodies in a host HTTP transport | Authorization code, PKCE verifier, tokens | The bytes themselves |
-| UniFFI `FfiError` | Provider error code and description, transport text | Kotlin `FfiException.message`; Swift `errorDescription` and `localizedDescription` |
+| UniFFI `FfiError` | Provider error code and description, transport text | Kotlin `FfiException.message`; Swift `dump` and `Mirror`. The other string forms print the code and transport text but not the description (see below) |
 | Rust `AuthError` | Provider error code and description, transport text | `Debug` (`{:?}`) prints all of them; `Display` leaves out the provider description but prints the error code and transport text |
 | Windows error text and .NET `InvalidOperationException.Message` | Provider error code, system and transport text | The text itself |
 
@@ -555,12 +555,26 @@ Treat provider descriptions the same way, and never show them as trusted
 text. Rust `TokenResponse` and `AuthenticationState` do not implement
 `Debug`.
 
-UniFFI can generate Kotlin `toString()` and Swift `description` from Rust
-`Debug` and `Display` implementations exported with
-`#[uniffi::export(Debug, Display)]`. This crate does not export them, so the
-generated types print every field. Swift `dump` uses reflection and prints
-every field in any case. Redacting string forms are tracked in
-[#353](https://github.com/ProjectFlora/NativeOIDC/issues/353).
+`FfiTokenResponse`, `FfiEndSessionOptions`, `FfiRegistrationOptions`, and
+`FfiError` export redacting Rust `Debug` and `Display` implementations, which
+UniFFI turns into Kotlin `toString()` and Swift `description` and
+`debugDescription`. Swift `print`, `debugPrint`, string interpolation,
+`String(reflecting:)`, and `FfiError.errorDescription` and
+`localizedDescription` use them, as do Kotlin string templates and loggers
+that call `toString()`. A token prints as its length, for example
+`access_token: <redacted, 1043 chars>`, `additional_parameters` print their
+names only, and an `FfiError` prints its `code` but not its `description`.
+Each of these calls copies the value across the FFI.
+
+These forms do not cover everything:
+
+- Swift `dump` and `Mirror` reflect over the stored fields and print every
+  value.
+- Kotlin `FfiException.message` is generated from every field, so for
+  `AuthorizationServer` and `ClientRegistrationServer` it includes the
+  provider description.
+- Field access, Kotlin `componentN()` and `copy()`, and serialization of the
+  fields by the host return the values themselves.
 
 ## Migrating from v0.9.0
 

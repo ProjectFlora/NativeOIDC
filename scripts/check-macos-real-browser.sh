@@ -47,6 +47,7 @@ swiftc \
     "$swift_file" \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
     Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift \
     native/apple/MacOSRealBrowserCheck.swift
 
 {

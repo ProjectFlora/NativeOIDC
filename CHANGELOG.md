@@ -40,6 +40,21 @@ interoperability testing and support policies are still evolving. Each release r
   invalid-input error. `authorization_response_iss_required` reports it on
   the Rust and UniFFI configurations. The default is unchanged
   ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
+- The Swift and Kotlin string forms of `FfiTokenResponse`,
+  `FfiEndSessionOptions`, `FfiRegistrationOptions`, and `FfiError` no
+  longer print secrets. Kotlin `toString()` and Swift `description`,
+  `debugDescription`, `errorDescription`, and `localizedDescription` (and so
+  `print`, string interpolation, and `String(reflecting:)`) show each
+  token, ID Token hint, and initial access token as its length
+  (`<redacted, N chars>`), `additional_parameters` by name only, and an
+  error's provider `code` without its `description`. The record forms
+  change from the generated field list to
+  `FfiTokenResponse { access_token: <redacted, N chars>, … }`. The Apple
+  package and release archive add `FfiErrorStringForms.swift`; apps that
+  add the archive's Swift sources by hand add it too. Swift `dump` and
+  `Mirror`, Kotlin `componentN()` and `copy()`, and Kotlin
+  `FfiException.message` still show the values
+  ([#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
 
 ### Changed
 
