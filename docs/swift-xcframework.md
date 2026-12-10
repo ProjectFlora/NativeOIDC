@@ -45,8 +45,9 @@ For each iOS/iPadOS or macOS app target:
 2. Add every Swift source in `NativeOIDC-Apple/Swift/` to the project and
    make sure the app target is selected under **Target Membership**:
    `native_oidc.swift` (the generated bindings),
-   `IOSAuthorizationAdapter.swift`, `MacOSAuthorizationAdapter.swift`, and
-   `URLSessionNativeHttpTransport.swift`. Each adapter compiles only on its
+   `IOSAuthorizationAdapter.swift`, `MacOSAuthorizationAdapter.swift`,
+   `URLSessionNativeHttpTransport.swift`, and `FfiErrorStringForms.swift`
+   (redacted `FfiError` string forms). Each adapter compiles only on its
    own platform, so the same set works for iOS/iPadOS and macOS targets. The
    Swift sources and XCFramework must come from the same release archive.
 3. Set the target's minimum deployment version to iOS/iPadOS 18 or macOS 15,

@@ -1276,4 +1276,20 @@ final class NativeOIDCTests: XCTestCase {
             expected: ["initial_access_token: Some(<redacted, 14 chars>)"]
         )
     }
+
+    func testFfiErrorStringFormsLeaveOutProviderDescription() {
+        let errors: [FfiError] = [
+            .AuthorizationServer(code: "invalid_grant", description: "secret provider text"),
+            .ClientRegistrationServer(code: "invalid_redirect_uri", description: "secret provider text"),
+        ]
+        for error in errors {
+            assertRedacted(
+                stringForms(error) + [error.errorDescription ?? "", (error as Error).localizedDescription],
+                secrets: ["secret provider text"],
+                expected: []
+            )
+            XCTAssertTrue(String(reflecting: error).contains("description: Some(<redacted, 20 chars>)"))
+        }
+        XCTAssertEqual(String(describing: errors[0]), "authorization server returned error: invalid_grant")
+    }
 }

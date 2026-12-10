@@ -12,6 +12,7 @@ xcrun swift-format lint --strict \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
     SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift \
     Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift \
     native/apple/MacOSAuthorizationFlowSmoke.swift \
     SwiftTests/NativeOIDCTests/MacOSAuthorizationAdapterTests.swift \
     native/apple/MacOSRealBrowserCheck.swift
@@ -27,7 +28,8 @@ swiftc \
     Sources/NativeOIDC/IOSAuthorizationAdapter.swift \
     SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
-    Sources/NativeOIDC/URLSessionNativeHttpTransport.swift
+    Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift
 
 swiftc \
     -target arm64-apple-macosx15.0 \
@@ -38,7 +40,8 @@ swiftc \
     Sources/NativeOIDC/IOSAuthorizationAdapter.swift \
     SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
-    Sources/NativeOIDC/URLSessionNativeHttpTransport.swift
+    Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift
 
 # The real system-browser check (docs/real-browser-verification.md) runs
 # manually; type-check it here so that it keeps building.
@@ -51,6 +54,7 @@ swiftc \
     "$swift_file" \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
     Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift \
     native/apple/MacOSRealBrowserCheck.swift
 
 mkdir -p target/apple
@@ -77,5 +81,6 @@ swiftc \
     SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift \
     Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
     Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    Sources/NativeOIDC/FfiErrorStringForms.swift \
     native/apple/MacOSAuthorizationFlowSmoke.swift
 target/apple/mac-authorization-flow-smoke

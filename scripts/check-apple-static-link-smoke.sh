@@ -47,5 +47,6 @@ xcrun swiftc \
     "$repo_root/SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift" \
     "$repo_root/Sources/NativeOIDC/MacOSAuthorizationAdapter.swift" \
     "$repo_root/Sources/NativeOIDC/URLSessionNativeHttpTransport.swift" \
+    "$repo_root/Sources/NativeOIDC/FfiErrorStringForms.swift" \
     "$repo_root/native/apple/MacOSAuthorizationFlowSmoke.swift"
 "$repo_root/target/apple/mac-authorization-flow-smoke-static"

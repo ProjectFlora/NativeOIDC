@@ -48,6 +48,13 @@ for file in "${source_files[@]}"; do
     fi
 done
 
+# Archives built after #353 add FfiErrorStringForms.swift. Older published
+# archives, which this script also validates, do not have it.
+optional_sources=()
+if [[ -f "$package_root/Swift/FfiErrorStringForms.swift" ]]; then
+    optional_sources+=("$package_root/Swift/FfiErrorStringForms.swift")
+fi
+
 for file in LICENSE THIRD_PARTY_LICENSES.txt RUST_STANDARD_LIBRARY_COPYRIGHT.html; do
     if [[ ! -s "$package_root/$file" ]]; then
         echo "Apple release archive is missing $file" >&2
@@ -80,6 +87,7 @@ xcrun swiftc \
     -Xcc "-fmodule-map-file=$macos_slice/Headers/module.modulemap" \
     "$bindings" \
     "$package_root/Swift/URLSessionNativeHttpTransport.swift" \
+    ${optional_sources[@]+"${optional_sources[@]}"} \
     "$package_root/Swift/IOSAuthorizationAdapter.swift" \
     "$package_root/Swift/MacOSAuthorizationAdapter.swift" \
     "$fixture/GuideExamplesCommon.swift" \
@@ -96,6 +104,7 @@ xcrun swiftc \
     -emit-library \
     "$bindings" \
     "$package_root/Swift/URLSessionNativeHttpTransport.swift" \
+    ${optional_sources[@]+"${optional_sources[@]}"} \
     "$package_root/Swift/IOSAuthorizationAdapter.swift" \
     "$package_root/Swift/MacOSAuthorizationAdapter.swift" \
     "$fixture/GuideExamplesCommon.swift" \

@@ -36,6 +36,7 @@ swift_sources=(
     "$repo_root/target/uniffi/swift/native_oidc.swift"
     "$repo_root/Sources/NativeOIDC/IOSAuthorizationAdapter.swift"
     "$repo_root/Sources/NativeOIDC/URLSessionNativeHttpTransport.swift"
+    "$repo_root/Sources/NativeOIDC/FfiErrorStringForms.swift"
 )
 unpack_dir=""
 provider_port_file="$repo_root/target/apple/ios-mock-provider.port"
@@ -160,6 +161,7 @@ if [[ -n "$archive" ]]; then
         "$package_root/Swift/native_oidc.swift"
         "$package_root/Swift/IOSAuthorizationAdapter.swift"
         "$package_root/Swift/URLSessionNativeHttpTransport.swift"
+        "$package_root/Swift/FfiErrorStringForms.swift"
     )
     echo "iOS flow package: $archive"
 fi

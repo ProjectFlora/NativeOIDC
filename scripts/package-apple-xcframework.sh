@@ -126,6 +126,7 @@ cp "$generated/swift/native_oidc.swift" "$package_root/Swift/"
 cp "$repo_root"/Sources/NativeOIDC/IOSAuthorizationAdapter.swift \
     "$repo_root"/Sources/NativeOIDC/MacOSAuthorizationAdapter.swift \
     "$repo_root"/Sources/NativeOIDC/URLSessionNativeHttpTransport.swift \
+    "$repo_root"/Sources/NativeOIDC/FfiErrorStringForms.swift \
     "$package_root/Swift/"
 cp "$repo_root/LICENSE" "$package_root/"
 scripts/generate-third-party-licenses.sh "$package_root/THIRD_PARTY_LICENSES.txt"
