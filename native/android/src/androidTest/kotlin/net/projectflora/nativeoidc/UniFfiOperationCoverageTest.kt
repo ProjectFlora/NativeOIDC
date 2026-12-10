@@ -1106,8 +1106,9 @@ class UniFfiOperationCoverageTest {
         secrets: List<String>,
         expected: List<String>,
     ) {
-        for (secret in secrets) {
-            assertFalse("$text contains $secret", text.contains(secret))
+        // Name the secret by its index only, so a failure does not print it.
+        for ((index, secret) in secrets.withIndex()) {
+            assertFalse("string form contains secret number $index", text.contains(secret))
         }
         for (part in expected) {
             assertTrue("$text does not contain $part", text.contains(part))

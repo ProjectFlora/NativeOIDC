@@ -1233,8 +1233,9 @@ final class NativeOIDCTests: XCTestCase {
 
     private func assertRedacted(_ forms: [String], secrets: [String], expected: [String], file: StaticString = #filePath, line: UInt = #line) {
         for form in forms {
-            for secret in secrets {
-                XCTAssertFalse(form.contains(secret), "\(form) contains \(secret)", file: file, line: line)
+            // Name the secret by its index only, so a failure does not print it.
+            for (index, secret) in secrets.enumerated() {
+                XCTAssertFalse(form.contains(secret), "string form contains secret number \(index)", file: file, line: line)
             }
             for part in expected {
                 XCTAssertTrue(form.contains(part), "\(form) does not contain \(part)", file: file, line: line)

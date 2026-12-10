@@ -2308,8 +2308,13 @@ mod tests {
     }
 
     fn assert_redacted(text: &str, secrets: &[&str], expected: &[&str]) {
-        for secret in secrets {
-            assert!(!text.contains(secret), "{text:?} contains {secret:?}");
+        // The failure message names the secret by its index only, so a
+        // failing test does not print the value it found.
+        for (index, secret) in secrets.iter().enumerate() {
+            assert!(
+                !text.contains(secret),
+                "string form contains secret number {index}"
+            );
         }
         for part in expected {
             assert!(text.contains(part), "{text:?} does not contain {part:?}");
