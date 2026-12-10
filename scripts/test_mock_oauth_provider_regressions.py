@@ -141,7 +141,7 @@ class DesktopProviderRegressionTestCase(RegressionMixin, unittest.TestCase):
         )
         body = self.token_fields() + "&" + urlencode({"code_verifier": VERIFIER})
         self.assertEqual(self.token(body)[0], 200)
-        self.assertTrue(self.provider.completed.is_set())
+        self.assertTrue(self.provider.completed.wait(timeout=5))
 
         status, _, _ = self.token(body)
         self.assertEqual(status, 400)

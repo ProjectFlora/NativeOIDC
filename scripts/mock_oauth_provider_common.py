@@ -1,4 +1,4 @@
-"""Shared request validation for the Python mock OAuth providers.
+r"""Shared request validation for the Python mock OAuth providers.
 
 Both `ios-mock-oauth-provider.py` and `real_browser_mock_provider.py`
 validate the same authorization and token requests. This module holds the
