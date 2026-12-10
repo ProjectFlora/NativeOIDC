@@ -19,14 +19,17 @@ only when the flow completed. See docs/real-browser-verification.md.
 """
 
 import argparse
-import base64
-import hashlib
 import json
+import os
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mock_oauth_provider_common import single, parse_form_body, s256, check_authorization, check_token
+
 
 CLIENT_ID = "real-browser-check"
 SCOPE = "profile"
@@ -110,11 +113,6 @@ def is_loopback_callback(redirect_uri):
     )
 
 
-def s256(verifier):
-    digest = hashlib.sha256(verifier.encode("ascii")).digest()
-    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-
-
 class Handler(BaseHTTPRequestHandler):
     server: Provider
 
@@ -125,20 +123,14 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404, b"")
             return
 
-        parameters = parse_qs(request.query, keep_blank_values=True)
-        redirect_uri = single(parameters, "redirect_uri")
-        state = single(parameters, "state")
-        challenge = single(parameters, "code_challenge")
-        if (
-            single(parameters, "client_id") != CLIENT_ID
-            or single(parameters, "response_type") != "code"
-            or single(parameters, "scope") != SCOPE
-            or single(parameters, "code_challenge_method") != "S256"
-            or not state
-            or not challenge
-            or not redirect_uri
-            or not is_loopback_callback(redirect_uri)
-        ):
+        parameters = parse_form_body(request.query)
+        ok, error = check_authorization(
+            parameters,
+            CLIENT_ID,
+            SCOPE,
+            redirect_uri_check=is_loopback_callback,
+        )
+        if not ok:
             self.server.record_error(f"invalid authorization request: {self.path}")
             self.respond(400, b"Invalid authorization request")
             return
@@ -149,8 +141,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 duplicate = False
                 self.server.authorization = {
-                    "redirect_uri": redirect_uri,
-                    "challenge": challenge,
+                    "redirect_uri": single(parameters, "redirect_uri"),
+                    "challenge": single(parameters, "code_challenge"),
                 }
                 self.server.authorization_user_agent = self.headers.get("User-Agent")
         if duplicate:
@@ -159,8 +151,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.server.save()
 
-        callback = urlsplit(redirect_uri)._replace(
-            query=urlencode({"code": AUTHORIZATION_CODE, "state": state})
+        callback = urlsplit(single(parameters, "redirect_uri"))._replace(
+            query=urlencode({"code": AUTHORIZATION_CODE, "state": single(parameters, "state")})
         )
         self.respond(302, b"", {"Location": urlunsplit(callback)})
 
@@ -173,27 +165,29 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > MAX_BODY_SIZE:
                 raise ValueError("invalid request size")
-            body = self.rfile.read(length).decode("ascii")
-            parameters = parse_qs(body, keep_blank_values=True, strict_parsing=True)
+            body = self.rfile.read(length)
+            parameters = parse_form_body(body)
         except (UnicodeDecodeError, ValueError):
             self.server.record_error("unreadable token request")
             self.respond(400, b"Invalid token request")
             return
 
-        verifier = single(parameters, "code_verifier")
         with self.server.lock:
             authorization = self.server.authorization
             already_served = self.server.token_served
-        if (
-            authorization is None
-            or already_served
-            or single(parameters, "grant_type") != "authorization_code"
-            or single(parameters, "code") != AUTHORIZATION_CODE
-            or single(parameters, "client_id") != CLIENT_ID
-            or single(parameters, "redirect_uri") != authorization["redirect_uri"]
-            or not verifier
-            or s256(verifier) != authorization["challenge"]
-        ):
+        if authorization is None:
+            self.server.record_error("invalid token request")
+            self.respond(400, b"Invalid token request")
+            return
+
+        ok, error = check_token(
+            parameters,
+            authorization,
+            CLIENT_ID,
+            AUTHORIZATION_CODE,
+            authorization["challenge"],
+        )
+        if not ok:
             self.server.record_error("invalid token request")
             self.respond(400, b"Invalid token request")
             return
@@ -226,11 +220,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format_string, *args):
         print(format_string % args, file=sys.stderr, flush=True)
-
-
-def single(parameters, name):
-    values = parameters.get(name, [])
-    return values[0] if len(values) == 1 else None
 
 
 def main(argv=None):

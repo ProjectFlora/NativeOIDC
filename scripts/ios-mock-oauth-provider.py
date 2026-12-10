@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 import argparse
-import base64
-import hashlib
 import json
+import os
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mock_oauth_provider_common import single, parse_form_body, s256, check_authorization, check_token
 
 
 class OAuthProvider(ThreadingHTTPServer):
@@ -24,36 +27,30 @@ class OAuthHandler(BaseHTTPRequestHandler):
             self.respond(404, b"")
             return
 
-        parameters = parse_qs(request.query, keep_blank_values=True)
-        client_id = self.single(parameters, "client_id")
-        redirect_uri = self.single(parameters, "redirect_uri")
-        state = self.single(parameters, "state")
-        challenge = self.single(parameters, "code_challenge")
-        redirect = urlsplit(redirect_uri) if redirect_uri else None
-        if (
-            client_id != "ios-smoke-client"
-            or self.single(parameters, "response_type") != "code"
-            or self.single(parameters, "scope") != "profile"
-            or self.single(parameters, "code_challenge_method") != "S256"
-            or not state
-            or not challenge
-            or redirect is None
-            or redirect.scheme != "nativeoidc-smoke"
-            or redirect.netloc != "oauth"
-            or redirect.path != "/callback"
-        ):
+        parameters = parse_form_body(request.query)
+        ok, error = check_authorization(
+            parameters,
+            "ios-smoke-client",
+            "profile",
+            redirect_uri_check=lambda uri: (
+                urlsplit(uri).scheme == "nativeoidc-smoke"
+                and urlsplit(uri).netloc == "oauth"
+                and urlsplit(uri).path == "/callback"
+            ),
+        )
+        if not ok:
             self.respond(400, b"Invalid authorization request")
             return
 
         self.server.authorization = {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "state": state,
-            "challenge": challenge,
+            "client_id": single(parameters, "client_id"),
+            "redirect_uri": single(parameters, "redirect_uri"),
+            "state": single(parameters, "state"),
+            "challenge": single(parameters, "code_challenge"),
         }
-        callback = urlsplit(redirect_uri)
+        callback = urlsplit(single(parameters, "redirect_uri"))
         callback = callback._replace(
-            query=urlencode({"code": "mock-authorization-code", "state": state})
+            query=urlencode({"code": "mock-authorization-code", "state": single(parameters, "state")})
         )
         self.respond(
             302,
@@ -69,29 +66,25 @@ class OAuthHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > 16 * 1024:
                 raise ValueError("invalid request size")
-            body = self.rfile.read(length).decode("ascii")
-            parameters = parse_qs(body, keep_blank_values=True, strict_parsing=True)
+            body = self.rfile.read(length)
+            parameters = parse_form_body(body)
         except (UnicodeDecodeError, ValueError):
             self.respond(400, b"Invalid token request")
             return
 
         authorization = self.server.authorization
-        verifier = self.single(parameters, "code_verifier")
-        challenge = (
-            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-            .rstrip(b"=")
-            .decode("ascii")
-            if verifier
-            else None
+        if authorization is None:
+            self.respond(400, b"Invalid token request")
+            return
+
+        ok, error = check_token(
+            parameters,
+            authorization,
+            "ios-smoke-client",
+            "mock-authorization-code",
+            authorization["challenge"],
         )
-        if (
-            authorization is None
-            or self.single(parameters, "grant_type") != "authorization_code"
-            or self.single(parameters, "code") != "mock-authorization-code"
-            or self.single(parameters, "redirect_uri") != authorization["redirect_uri"]
-            or self.single(parameters, "client_id") != authorization["client_id"]
-            or challenge != authorization["challenge"]
-        ):
+        if not ok:
             self.respond(400, b"Invalid token request")
             return
 
@@ -106,13 +99,8 @@ class OAuthHandler(BaseHTTPRequestHandler):
                     "scope": "profile",
                 }
             ).encode(),
-            {"Content-Type": "application/json"},
+            {"Content-Type": "application/json", "Cache-Control": "no-store"},
         )
-
-    @staticmethod
-    def single(parameters, name):
-        values = parameters.get(name, [])
-        return values[0] if len(values) == 1 else None
 
     def respond(self, status, body, headers=None):
         self.send_response(status)

@@ -53,15 +53,16 @@ they are separate on purpose.
 
 | Provider | Callback | Lifecycle and result | Used by | Tests | Changes |
 | --- | --- | --- | --- | --- | --- |
-| `scripts/ios-mock-oauth-provider.py` (144 lines) | Custom scheme `nativeoidc-smoke://oauth/callback` (`:33-43`) | Writes its port to `--port-file`, then `serve_forever()` (`:130-140`); stopped by `kill` from `scripts/check-ios-authorization-flow.sh:33-35`. No result record | `check-ios-authorization-flow.sh:210`; the iOS sample's mock mode (`samples/ios/README.md:125`) | None | 2 |
+| `scripts/ios-mock-oauth-provider.py` (144 lines) | Custom scheme `nativeoidc-smoke://oauth/callback` (`:33-43`) | Writes its port to `--port-file`, then `serve_forever()` (`:130-140`); stopped by `kill` from `scripts/check-ios-authorization-flow.sh:33-35`. No result record | `check-ios-authorization-flow.sh:210`; the iOS sample's mock mode (`samples/ios/README.md:125`) | `scripts/test_ios_mock_oauth_provider.py` | 2 |
 | `scripts/real_browser_mock_provider.py` (261 lines) | Loopback `http://127.0.0.1:<port>/oauth/callback` (`is_loopback_callback`, `:96`) | Prints its base URL, keeps a JSON result in `--result-file`, exits when the token request is answered or after `--timeout`, with exit status 0 only on success | `check-macos-real-browser.sh:61`, `check-windows-real-browser.ps1:93`; the macOS and Windows samples' mock mode (`samples/macos/README.md:109`, `samples/windows/README.md:137`) | `scripts/test_real_browser_mock_provider.py` (277 lines) | 2 |
+| `scripts/mock_oauth_provider_common.py` | Shared request validation | Imported by both providers | Both providers | `scripts/test_ios_mock_oauth_provider.py` | — |
 | `SwiftTests/NativeOIDCTests/MacOSMockOAuthProvider.swift` (311 lines) | Loopback | In process, inside XCTest, on Network.framework | `MacOSAuthorizationAdapterTests.swift` | Is test code | 1 |
 | `native/consumer-smoke/windows/mock-provider/Program.cs` (392 lines) | None: serves refresh (`/token`) and revocation (`/revoke`) only | Exits when both requests arrived or on timeout | `scripts/check-windows-release-consumer.ps1:90-96` | Is test code | — |
 | `samples/android/.../MockOidcProvider.kt` (298 lines) | App Link or custom scheme | In the sample app | The Android sample | — | — |
 
 ### Duplication and differences
 
-The two Python providers share, nearly line for line: the `GET /authorize`
+The two Python providers previously shared, nearly line for line: the `GET /authorize`
 parameter checks (`client_id`, `response_type`, `scope`,
 `code_challenge_method=S256`, `state`, `code_challenge`), the 302 redirect
 to the callback with `code` and `state`, the `POST /token` body reading
@@ -69,7 +70,7 @@ to the callback with `code` and `state`, the `POST /token` body reading
 computation, `single()`, and `respond()`. Compare
 `ios-mock-oauth-provider.py:21-128` with `real_browser_mock_provider.py:118-234`.
 
-They differ where the duplicated part runs:
+They differed where the duplicated part runs:
 
 | Behavior | iOS provider | Real-browser provider |
 | --- | --- | --- |
@@ -80,9 +81,9 @@ They differ where the duplicated part runs:
 | `refresh_token` in the token response | Sent | Not sent |
 | Errors | Logged to stdout only | Recorded in the result file |
 
-Some of these are intentional: the iOS sample runs this provider for several
+Some of these were intentional: the iOS sample runs this provider for several
 sign-ins in a row, so the iOS provider must keep accepting new authorization
-requests. Others are drift: the missing `Cache-Control` and the lack of any
+requests. Others were drift: the missing `Cache-Control` and the lack of any
 test. A fix to the shared checks today must be made twice, and nothing
 catches a mistake in the iOS copy.
 
