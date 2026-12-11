@@ -96,6 +96,24 @@ the response.
 
 - Connections are handled concurrently. A connection that sends nothing, or
   only part of its headers, does not block a later matching callback.
+- A connection that has not sent complete headers 5 seconds after the
+  listener started handling it is closed without a response, and the wait
+  continues (Windows `CALLBACK_REQUEST_TIMEOUT`, macOS
+  `defaultHeaderTimeout`).
+  - Windows applies the timeout to the whole handling of the connection,
+    including writing the response; macOS stops it once the headers are
+    complete or a `400` for incomplete headers has been decided. The
+    response is a few hundred bytes, so this does not change the result for
+    a client that sends complete headers.
+- At most 32 connections are handled at a time (Windows
+  `MAX_CALLBACK_CONNECTIONS`, macOS `defaultMaximumConnections`). Further
+  connections are not refused: they wait in the accept queue until a
+  handled connection finishes (its response is sent, the peer is gone, or
+  the header timeout closes it), so a callback that arrives while every slot
+  is held by a stalled connection is handled within the header timeout.
+  - macOS keeps them waiting with `NWListener.newConnectionLimit`, which the
+    listener gives back one slot at a time. A connection delivered while 32
+    are already handled waits, unstarted, for the next free slot.
 - Exactly one matching request completes the wait. Other connections that
   are still open at that point are closed, and no later connection is
   accepted. Which request wins when matching requests overlap differs (D8):
@@ -166,6 +184,8 @@ Both run on the macOS CI job.
 | Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` |
 | Core validation of the returned URL | `authorize_with_browser` (`parse_redirect`) | `authorization_opens_external_url_and_exchanges_validated_callback`, `integrated_authorize_rejects_a_callback_with_a_mismatched_iss` | `MacOSAuthorizationAdapter.authorize` (`parseRedirect`) | `testStateMismatchIsRejectedAndAdapterCanBeReused` |
 | Slow connection does not block | `wait_for_callback` (`JoinSet`, `CALLBACK_REQUEST_TIMEOUT`) | `stalled_connection_does_not_block_matching_callback` | Independent `NWConnection` per request | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (stalled socket) |
+| Header timeout: closed without a response, keep waiting | `wait_for_callback` (`CALLBACK_REQUEST_TIMEOUT`) | Not covered | `LoopbackHTTPListener.handle`, `headerTimeoutElapsed` (`defaultHeaderTimeout`) | `testStalledConnectionIsClosedAfterHeaderTimeoutAndCallbackStillSucceeds`, `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
+| At most 32 connections handled; further connections wait | `wait_for_callback` (`MAX_CALLBACK_CONNECTIONS`) | Not covered | `LoopbackHTTPListener.init` (`newConnectionLimit`), `accept`, `remove` (`defaultMaximumConnections`) | `testConnectionsPastTheLimitDoNotPreventTheCallback`, `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
 | Duplicate connections: one callback, port released | `wait_for_callback` (`abort_all`, listener dropped on return) | `duplicate_connections_return_one_callback_and_release_the_port`, `stalled_connection_does_not_block_matching_callback` | `LoopbackHTTPListener.completeCallback` | `testCompletedListenerRefusesAnotherCallback` (a second request after the callback fails to connect; overlapping matching requests are not covered) |
 | Cancellation | `wait_for_callback`, `read_request_headers` (`cancellation.cancelled()`) | `cancellation_stops_the_loopback_callback_wait`, `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.cancel`, `MacOSAuthorizationAdapter.cancel`, `authorize` (`onCancel`, `isCancelled()` check) | `testCancelledListenerRefusesToStart`, `testCancellingListenerFailsPendingCallbackWait` |
 | Cancellation isolated per operation | Separate `CancellationHandle` per call | `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | One listener per `authorize` call; one active call per adapter | `testIndependentListenersBindDifferentPortsAndCancelSeparately` (the other listener's pending wait still delivers its callback) |
@@ -185,8 +205,6 @@ operating systems' behavior.
 
 | # | Case | Windows (Rust) | macOS (Swift) |
 | --- | --- | --- | --- |
-| D1 | Connection that stays open without completing its headers | Closed without a response after 5 seconds (`CALLBACK_REQUEST_TIMEOUT`) | No timeout; stays open until the callback arrives or the operation is cancelled |
-| D2 | Number of simultaneous connections | At most 32 being handled (`MAX_CALLBACK_CONNECTIONS`); further connections wait in the accept queue | No limit |
 | D3 | Matching path with a header line that has no `:` | Terminal (`400`) | The line is ignored; the request can succeed |
 | D4 | Request line with more than three tokens, such as `GET /callback HTTP/1.1 extra` | Rejected before routing: `400`, keep waiting | Routed by path: terminal `400` when the path matches |
 | D5 | Request-line separators | Any whitespace (`split_whitespace`) | Space only |
@@ -197,6 +215,10 @@ operating systems' behavior.
 | D10 | Loopback post-logout redirect | Supported: `end_session_with_browser` uses the same listener | Not provided by `MacOSAuthorizationAdapter` |
 | D11 | Template with the explicit default port, such as `http://127.0.0.1:80/callback` | Accepted: `Url::parse` drops the default port, so `redirect.port()` is `None`, and the OS-chosen port replaces it. The tests reject only a non-default port (`:8080`) | Rejected: `URLComponents.port` is `80` |
 | D12 | Template host spelled differently from `127.0.0.1`, such as `127.1` or `0x7f.0.0.1` | Accepted: `Url::parse` canonicalizes the IPv4 address before `parse_redirect_template` compares `host_str()`, and the redirect URI sent uses `127.0.0.1` | Rejected: `URLComponents.host` is compared as written |
+
+D1 (header timeout) and D2 (connection limit) were aligned in
+[#366](https://github.com/ProjectFlora/NativeOIDC/issues/366) and are now
+part of the specification; their numbers are not reused.
 
 Until they are aligned, use redirect URI templates with the host spelled
 `127.0.0.1` and without a port, whose path has no `.` or `..` segments and no characters that need

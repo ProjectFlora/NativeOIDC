@@ -55,6 +55,15 @@ interoperability testing and support policies are still evolving. Each release r
   `Mirror`, Kotlin `componentN()` and `copy()`, and Kotlin
   `FfiException.message` still show the values
   ([#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
+- The macOS loopback callback listener now bounds stalled and simultaneous
+  connections as the Windows listener does. A connection that has not sent
+  complete request headers 5 seconds after the listener started handling it
+  is closed without a response, and at most 32 connections are handled at a
+  time; further connections wait to be accepted instead of being refused.
+  Before, a local process could keep any number of connections open for the
+  whole authorization. The callback, cancellation, and readiness behavior
+  is unchanged
+  ([#366](https://github.com/ProjectFlora/NativeOIDC/issues/366)).
 
 ### Changed
 
