@@ -233,7 +233,18 @@ None.
   feature set or compatibility guarantees are complete. They may be published
   as regular GitHub Releases while known gaps remain; release notes must state
   the status and limitations.
-- v0.10.0 is the current implementation snapshot. It ships the changes
+- v0.11.0 is the current implementation snapshot. It adds `max_age` as a
+  first-class request parameter with the `auth_time` check
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)), lets
+  explicitly configured endpoints require the authorization response `iss`
+  ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)), redacts
+  secrets in the Swift and Kotlin string forms
+  ([#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)), bounds the
+  macOS loopback listener's connections
+  ([#366](https://github.com/ProjectFlora/NativeOIDC/issues/366)), and builds
+  the Swift package in the Swift 6 language mode
+  ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)), on top of
+  v0.10.0, which ships the changes
   that alter the saved state JSON, the public API, or which responses are
   accepted, so they are validated in a published release before the v1.0.0
   candidate: the validated ID Token claims on every surface
