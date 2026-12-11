@@ -6,8 +6,9 @@ revision being read; it is not evidence that all examples were executed.
 Update the inventory when a public operation, record, error or adapter changes.
 The [OIDC platform evaluation](oidc-platform-evaluation.md) rechecked this
 table against v0.9.0 (`b51065e`); it adds the Linux view and the
-specification differences. The table below describes v0.10.0, which adds the
-validated ID Token claims, trusted audiences, and the public renames.
+specification differences. The table below describes v0.11.0: v0.10.0 added
+the validated ID Token claims, trusted audiences, and the public renames, and
+v0.11.0 adds `max_age` and the explicit `iss` requirement.
 
 On Linux, the Rust core column applies, and every "Host" cell also covers
 browser launch and callback capture: there is no Linux adapter or loopback

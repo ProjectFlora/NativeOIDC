@@ -105,7 +105,8 @@ host. v0.9.0 exposed the validated ID Token claims on no surface; v0.10.0
 exposes them on every surface
 ([#262](https://github.com/ProjectFlora/NativeOIDC/issues/262)), and the
 evaluation's [status after v0.10.0](oidc-platform-evaluation.md#status-after-v0100)
-lists the other changes.
+and [status after v0.11.0](oidc-platform-evaluation.md#status-after-v0110)
+list the other changes.
 
 Alignment means that every declared distribution target is built and packaged,
 runtime minimums agree across documentation and build configuration, and tests

@@ -292,6 +292,22 @@ promise a Rust API compatibility surface that #64 chose not to publish.
 Revisit after 1.0.0 together with #64, or earlier if a Linux consumer appears;
 option B is the path then.
 
+## Status after v0.11.0
+
+v0.11.0 closed the follow-ups that [Status after v0.10.0](#status-after-v0100)
+left in v0.11.0:
+
+| Item | Issue | Outcome in v0.11.0 |
+| --- | --- | --- |
+| G4 | [#263](https://github.com/ProjectFlora/NativeOIDC/issues/263) | `max_age` is a first-class request parameter, and code exchange checks the ID Token's `auth_time` against it; a requested `acr` is exposed but not enforced |
+| G5 | [#319](https://github.com/ProjectFlora/NativeOIDC/issues/319) | Explicitly configured endpoints can require the authorization response `iss` |
+| G7 | [#266](https://github.com/ProjectFlora/NativeOIDC/issues/266), [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353) | The string forms that print tokens or provider text are documented, and the Swift and Kotlin string forms redact them |
+| G8 | [#267](https://github.com/ProjectFlora/NativeOIDC/issues/267) | The host's `token_type` check and the UserInfo `sub` comparison are documented |
+
+G9 ([#268](https://github.com/ProjectFlora/NativeOIDC/issues/268)) and G11
+([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) stay open
+after 1.0.0.
+
 ## Status after v0.10.0
 
 v0.10.0 closed every follow-up in the `v0.10.0` bucket below, and the

@@ -576,6 +576,40 @@ These forms do not cover everything:
 - Field access, Kotlin `componentN()` and `copy()`, and serialization of the
   fields by the host return the values themselves.
 
+## Migrating from v0.10.0
+
+v0.11.0 removes and renames no public name, and the authentication-state
+JSON and the Windows C ABI are unchanged. The only signature changes come
+from a new `max_age` argument, with a default, on the Swift and Kotlin
+`FfiAuthorizationOptions` initializer (and the generated Kotlin `copy()`).
+Calls compile unchanged; a Swift reference to the initializer as a
+function, and a Kotlin constructor or `copy` reference inferred without an
+expected function type, need updating (see the language guides). These changes can
+still affect existing callers. Each language guide lists its own: the
+[Swift](swift-guide.md#migrating-from-v0100),
+[Kotlin](kotlin-guide.md#migrating-from-v0100),
+[Windows C++](windows-cpp-guide.md#migrating-from-v0100), and
+[Windows .NET](windows-dotnet-guide.md#migrating-from-v0100) guides. The
+repository's `CHANGELOG.md` lists every change.
+
+- **`max_age`**: a `max_age` entry in the authorization request's
+  additional parameters is rejected as invalid input. Use the first-class
+  option instead (see
+  [Require a recent authentication with `max_age`](#require-a-recent-authentication-with-max_age)).
+  With it, code exchange also rejects an ID Token without a recent enough
+  `auth_time`, which the additional parameter never checked
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
+- **Registration errors**: a registration error response with an empty
+  `error` code, a non-string `error_description`, or an unusable
+  `error_uri` is reported by its HTTP status instead of as the provider's
+  error, as token and callback errors already were
+  ([#322](https://github.com/ProjectFlora/NativeOIDC/issues/322)).
+- **Explicit endpoints and `iss`**: nothing changes by default. If your
+  provider always sends the RFC 9207 `iss` parameter, you can now require it
+  without discovery (see
+  [Configure a native public client](#configure-a-native-public-client),
+  [#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)).
+
 ## Migrating from v0.9.0
 
 v0.10.0 changes the public API, the Windows C ABI names, and which responses
