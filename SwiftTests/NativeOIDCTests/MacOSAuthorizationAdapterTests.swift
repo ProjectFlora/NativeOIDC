@@ -431,14 +431,14 @@
           oversizeResponse.hasPrefix("HTTP/1.1 400"),
           "response was: \(oversizeResponse.prefix(80))")
 
-        // The first part stays below the threshold. After it has been read,
-        // the second part takes the total past 16 KiB and carries the
-        // terminator, so the request must still be parsed.
+        // The first part stays one byte below the threshold. After it has
+        // been read, the second part is only the terminator: a single 4-byte
+        // write arrives in one read, which takes the total past 16 KiB, so
+        // the request must still be parsed.
         let prefix =
           "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nX-Padding: "
-        let firstPartSize = threshold - 384
-        let first = prefix + String(repeating: "b", count: firstPartSize - prefix.utf8.count)
-        let second = String(repeating: "b", count: 496) + "\r\n\r\n"
+        let first = prefix + String(repeating: "b", count: threshold - 1 - prefix.utf8.count)
+        let second = "\r\n\r\n"
         XCTAssertLessThan(first.utf8.count, threshold)
         XCTAssertGreaterThan(first.utf8.count + second.utf8.count, threshold)
         let socket = try Self.openSocket(port: port, request: first)
@@ -464,7 +464,8 @@
       var uris: [String] = []
     }
 
-    private static let options = authorizationOptions(redirectURI: "http://127.0.0.1/oauth/callback")
+    private static let options = authorizationOptions(
+      redirectURI: "http://127.0.0.1/oauth/callback")
 
     private static func authorizationOptions(redirectURI: String) -> FfiAuthorizationOptions {
       FfiAuthorizationOptions(

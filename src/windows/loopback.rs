@@ -292,11 +292,14 @@ mod tests {
             CancellationHandle::new(),
         ));
 
+        // The documented threshold, kept independent of `MAX_REQUEST_SIZE` so
+        // that changing the constant fails this test.
+        let threshold = 16 * 1024;
         // Exactly the threshold, so the listener reads every byte sent and
         // closing after the response does not reset the connection.
         let mut oversize =
             b"GET /oauth/callback?code=oversize&state=s HTTP/1.1\r\nX-Padding: ".to_vec();
-        oversize.resize(MAX_REQUEST_SIZE, b'a');
+        oversize.resize(threshold, b'a');
         assert!(!oversize.windows(4).any(|window| window == b"\r\n\r\n"));
         let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
             .await
@@ -312,23 +315,23 @@ mod tests {
             .starts_with("HTTP/1.1 400"));
         assert!(!callback_task.is_finished(), "the wait must continue");
 
-        // The first part stays below the threshold. After it has been read,
-        // the second part takes the total past 16 KiB and carries the
-        // terminator, so the request must still be parsed.
+        // The first part stays one byte below the threshold. After it has
+        // been read, the second part is only the terminator: a single 4-byte
+        // write arrives in one read, which takes the total past 16 KiB, so
+        // the request must still be parsed.
         let mut first = format!(
             "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Padding: "
         )
         .into_bytes();
-        first.resize(MAX_REQUEST_SIZE - 384, b'b');
-        let mut second = vec![b'b'; 496];
-        second.extend_from_slice(b"\r\n\r\n");
-        assert!(first.len() + second.len() > MAX_REQUEST_SIZE);
+        first.resize(threshold - 1, b'b');
+        let second = b"\r\n\r\n";
+        assert!(first.len() + second.len() > threshold);
         let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
             .await
             .unwrap();
         stream.write_all(&first).await.unwrap();
         tokio::time::sleep(Duration::from_secs(1)).await;
-        stream.write_all(&second).await.unwrap();
+        stream.write_all(second).await.unwrap();
         let mut response = Vec::new();
         tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
             .await
