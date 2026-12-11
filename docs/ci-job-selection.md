@@ -99,6 +99,7 @@ package.
 | Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`, `real_browser_mock_provider.py`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
 | `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
 | `scripts/agent-precheck.sh`, `scripts/agent-claim.sh` | `test` | Precheck and claim script for the agent workflow automations. Only Orca runs them, and no build or package reads them; the `test` job runs their fake-GitHub tests (`scripts/test_agent_*.py`). |
+| `scripts/ci_runner_retry.py` | `test` | Only `ci-runner-retry.yml` runs it, from the default branch after a CI run fails, so no job of the pull request's own run executes it; the `test` job runs its unit tests (`scripts/test_ci_runner_retry.py`). |
 | Any other file under `scripts/` | all | Unclassified. |
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
 | `AGENTS.md` | none | Instructions that coding agents load; the documentation index does not link it, so it is not in the release documentation set. |
@@ -359,6 +360,7 @@ kept; `test_check_android_maven_publication_status.py` tests
 | `test_build_release_docs.py` | `build-release-docs.py` |
 | `test_check_android_maven_publication_status.py` | `check-android-maven-publication-status.sh` |
 | `test_check_gpg_keyserver.py` | `check-gpg-keyserver.sh` |
+| `test_ci_runner_retry.py` | The retry decision of `ci_runner_retry.py` (see `docs/ci-simulator-performance.md`, "Runner allocation") |
 | `test_check_release_docs.py` | `check-release-docs.py` |
 | `test_normalize_xcframework_plist.py` | `normalize_xcframework_plist.py` |
 | `test_normalize_zip.py` | `normalize_zip.py`; its real-`ditto` cases run in the Apple matrix job |
