@@ -46,13 +46,12 @@ For issue/PR work, follow [docs/agent-workflows/issue-to-pr.md](docs/agent-workf
 
 ## When you get stuck
 
-These rules apply in every session, not only in the issue workflow. In the issue workflow, the "Repetition Limit" in [common-rules.md](docs/agent-workflows/common-rules.md) also applies.
-
-- If you repeat the same command, edit, or reasoning without new information (3 times for reasoning, 5 for actions), stop. Do not try a variation of the same thing
+- In the issue workflow, the "Repetition Limit" in [common-rules.md](docs/agent-workflows/common-rules.md) decides when to stop, when to take a documented default, and when to continue with a different approach. Follow it instead of the threshold below
+- Outside the issue workflow: if you repeat the same command, edit, or reasoning without new information (3 times for reasoning, 5 for actions), stop. Do not try a variation of the same thing
 - A truncated tool result or file read is not a reason to stop: read it again in smaller chunks first
 - If your output was cut off, or the user tells you that you were looping, do not resume the previous line of thought
 - When you stop:
-  - In a scheduled run of the issue workflow, follow "Pausing for input" in [issue-to-pr.md](docs/agent-workflows/issue-to-pr.md), so that the pause is recorded on GitHub and the issue is not picked up again without a decision. Put the summary below in the pause comment
+  - In a scheduled run of the issue workflow, when its rules say to pause, follow "Pausing for input" in [issue-to-pr.md](docs/agent-workflows/issue-to-pr.md), so that the pause is recorded on GitHub and the issue is not picked up again without a decision. Put the summary below in the pause comment
   - In any other session, output only the summary below and wait for the user's decision. Do not start new work in the same message
 - Summary (keep it short):
   1. **Current state**: what you tried, in order, and the result of each
