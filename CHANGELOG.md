@@ -106,10 +106,11 @@ interoperability testing and support policies are still evolving. Each release r
   the initializer as a function
   (`FfiAuthorizationOptions.init(clientId:redirectUri:scopes:additionalParameters:additionalTokenParameters:)`,
   or one stored as a five-argument function type) must be updated. In
-  Kotlin, `::FfiAuthorizationOptions` passed where a five-argument factory
-  is expected still compiles, but a standalone reference now infers six
-  arguments. Behavior changes for
-  existing callers: `max_age` passed through
+  Kotlin, the constructor and the generated `copy()` gain the parameter
+  too: `::FfiAuthorizationOptions` or `options::copy` passed where a
+  five-argument function is expected still compiles, but a standalone
+  reference now infers six arguments. Behavior changes for existing
+  callers: `max_age` passed through
   `additional_parameters` is rejected, the Swift and Kotlin string forms of
   the generated types redact secrets, and the Swift package target builds in
   the Swift 6 language mode. The
