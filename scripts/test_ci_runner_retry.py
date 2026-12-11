@@ -1,6 +1,9 @@
+import io
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
-from ci_runner_retry import decide
+from ci_runner_retry import decide, main, newest_run_id
 
 # Job and annotation shapes from real CI runs: 47413549478 (runner not
 # acquired on main) and 48410103370 (superseded by a newer push).
@@ -97,6 +100,141 @@ class DecideTests(unittest.TestCase):
         for event in ("workflow_dispatch", "schedule", "pull_request_target"):
             with self.subTest(event=event):
                 self.assertFalse(decide(run(event=event), jobs, annotations, 100)[0])
+
+
+    def test_skips_when_supersession_is_unknown(self):
+        jobs, annotations = stuck_apple_run()
+        retry, reason = decide(run(), jobs, annotations, newest_run_id=None)
+        self.assertFalse(retry)
+        self.assertIn("could not establish", reason)
+
+
+REPO = "owner/repo"
+OWN = {"id": 1, "full_name": "owner/repo"}
+
+
+def listed_run(run_id, run_number, head_repo):
+    return {"id": run_id, "run_number": run_number, "head_repository": head_repo}
+
+
+def fork(n):
+    return {"id": 1000 + n, "full_name": f"fork{n}/repo"}
+
+
+class FakeApi:
+    """Answers the gh api paths ci_runner_retry.py reads, and records posts.
+
+    runs: the successive answers for the inspected run (the last one
+    repeats); pages: the pages of the run list, newest first.
+    """
+
+    def __init__(self, runs, pages, jobs=None, annotations=None):
+        self.runs = list(runs)
+        self.pages = pages
+        self.jobs = jobs if jobs is not None else stuck_apple_run()[0]
+        self.annotations = annotations if annotations is not None else stuck_apple_run()[1]
+        self.calls = []
+
+    def __call__(self, path, method="GET"):
+        self.calls.append((method, path))
+        if method == "POST":
+            return None
+        if "/workflows/" in path:
+            page = int(path.rsplit("page=", 1)[1])
+            return {"workflow_runs": self.pages[page - 1] if page <= len(self.pages) else []}
+        if "/attempts/" in path:
+            return {"jobs": self.jobs}
+        if "/check-runs/" in path:
+            job_id = int(path.split("/check-runs/")[1].split("/")[0])
+            return [{"message": m} for m in self.annotations.get(job_id, [])]
+        return self.runs.pop(0) if len(self.runs) > 1 else self.runs[0]
+
+    def posts(self):
+        return [path for method, path in self.calls if method == "POST"]
+
+
+def api_run(**overrides):
+    base = {
+        "id": 100, "run_number": 50, "event": "pull_request", "conclusion": "failure",
+        "status": "completed", "run_attempt": 1, "workflow_id": 7,
+        "head_branch": "main", "head_repository": OWN, "head_sha": "abc1234",
+    }
+    base.update(overrides)
+    return base
+
+
+def run_main(api, *extra):
+    with redirect_stdout(io.StringIO()) as out, mock.patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}):
+        main(["--repo", REPO, "--run-id", "100", *extra], api=api)
+    return out.getvalue()
+
+
+class NewestRunTests(unittest.TestCase):
+    def test_reads_past_a_first_page_of_other_forks(self):
+        # A newer run from the same head repository sits on page 2, behind
+        # a full page of newer runs from forks with the same branch name.
+        pages = [
+            [listed_run(300 - n, 200 - n, fork(n)) for n in range(100)],
+            [listed_run(150, 60, OWN), listed_run(100, 50, OWN)],
+        ]
+        api = FakeApi([api_run()], pages)
+        self.assertEqual(newest_run_id(REPO, api_run(), api), 150)
+        output = run_main(api)
+        self.assertIn("superseded by run 150", output)
+        self.assertEqual(api.posts(), [])
+
+    def test_finds_the_run_itself_after_other_forks(self):
+        pages = [
+            [listed_run(300 - n, 200 - n, fork(n)) for n in range(100)],
+            [listed_run(100, 50, OWN), listed_run(90, 40, OWN)],
+        ]
+        self.assertEqual(newest_run_id(REPO, api_run(), FakeApi([api_run()], pages)), 100)
+
+    def test_unknown_when_the_run_is_not_listed(self):
+        pages = [[listed_run(300 - n, 200 - n, fork(n)) for n in range(100)], []]
+        api = FakeApi([api_run()], pages)
+        self.assertIsNone(newest_run_id(REPO, api_run(), api))
+        self.assertIn("could not establish", run_main(api))
+        self.assertEqual(api.posts(), [])
+
+
+class MainTests(unittest.TestCase):
+    def test_reruns_a_run_that_only_lacked_a_runner(self):
+        api = FakeApi([api_run()], [[listed_run(100, 50, OWN)]])
+        self.assertIn("re-running failed jobs", run_main(api))
+        self.assertEqual(api.posts(), [f"repos/{REPO}/actions/runs/100/rerun-failed-jobs"])
+        self.assertIn(("GET", f"repos/{REPO}/actions/runs/100/attempts/1/jobs?per_page=100"), api.calls)
+
+    def test_dry_run_posts_nothing(self):
+        api = FakeApi([api_run()], [[listed_run(100, 50, OWN)]])
+        self.assertIn("would re-run failed jobs (dry run)", run_main(api, "--dry-run"))
+        self.assertEqual(api.posts(), [])
+
+    def test_skips_when_the_attempt_changes_before_the_rerun(self):
+        # A maintainer re-ran the run while attempt 1 was being inspected.
+        api = FakeApi(
+            [api_run(), api_run(run_attempt=2, status="in_progress", conclusion=None)],
+            [[listed_run(100, 50, OWN)]],
+        )
+        output = run_main(api)
+        self.assertIn("no retry", output)
+        self.assertIn("run moved to attempt 2 after attempt 1 was inspected", output)
+        self.assertEqual(api.posts(), [])
+
+    def test_skips_when_a_newer_run_starts_before_the_rerun(self):
+        pages = [[listed_run(100, 50, OWN)]]
+        api = FakeApi([api_run()], pages)
+        original = api.__call__
+
+        def call(path, method="GET"):
+            # The newer run appears after the first supersession lookup.
+            if "/workflows/" in path and any("/workflows/" in p for _, p in api.calls):
+                pages[0] = [listed_run(150, 60, OWN), listed_run(100, 50, OWN)]
+            return original(path, method)
+
+        output = run_main(call)
+        self.assertIn("but superseded by run 150", output)
+        self.assertEqual(api.posts(), [])
 
 
 if __name__ == "__main__":

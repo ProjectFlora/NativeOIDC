@@ -233,11 +233,21 @@ checks update in place) only when all of these hold:
   on its first attempt. The re-run's completion arrives as attempt 2 and
   is left alone, so a run is retried at most once
 - it is still the newest `CI` run for its event, head repository and
-  branch. A superseded run is not retried
+  branch. A superseded run is not retried, and neither is a run whose
+  newer runs cannot be established (the run list is read page by page
+  until the run itself appears, skipping forks with the same branch name)
 - at least one job carries the "not acquired" annotation above, and every
   other job passed or was skipped, apart from `CI result` and
   `Apple validation`. A run with any other failure or cancellation is
   left as it is, so real failures stay visible
+
+The jobs are read for the inspected attempt. Right before the re-run
+request, the run is read again: it must still be that attempt, completed
+with `failure`, and still the newest run. Otherwise nothing is re-run, so
+a manual re-run started while the run was inspected does not lead to a
+further attempt. The re-run endpoint takes only the run ID, so a re-run
+started between that last read and the request itself cannot be ruled
+out.
 
 The workflow's step summary records the decision and its reason. It runs
 from the default branch with `actions: write`, never checks out the

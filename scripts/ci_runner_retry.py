@@ -46,7 +46,8 @@ def decide(run, jobs, annotations, newest_run_id):
     run: the workflow run object; jobs: the jobs of its latest attempt;
     annotations: {job id: [annotation messages]} for cancelled jobs without
     a runner; newest_run_id: the newest run of the same workflow for the
-    same event, head repository and head branch.
+    same event, head repository and head branch, or None when the lookup
+    could not establish it.
     """
     if run.get("event") not in EVENTS:
         return False, f"event {run.get('event')!r} is not push or pull_request"
@@ -54,6 +55,8 @@ def decide(run, jobs, annotations, newest_run_id):
         return False, f"run concluded {run.get('conclusion')!r}, not 'failure'"
     if run.get("run_attempt") != 1:
         return False, f"attempt {run.get('run_attempt')} is not the first; only one automatic retry per run"
+    if newest_run_id is None:
+        return False, "could not establish whether a newer run supersedes this one"
     if newest_run_id != run["id"]:
         return False, f"superseded by run {newest_run_id}"
     stuck = [job for job in jobs if not_acquired(job, annotations)]
@@ -81,34 +84,87 @@ def gh_api(path, method="GET"):
     return json.loads(out) if out.strip() else None
 
 
-def newest_run_id(repo, run):
-    """The newest run of the same workflow, event, head repository and branch."""
-    runs = gh_api(
-        f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
-        f"?event={quote(run['event'], safe='')}&branch={quote(run['head_branch'], safe='')}&per_page=50"
-    )["workflow_runs"]
-    head_repo = (run.get("head_repository") or {}).get("full_name")
-    same = [r for r in runs if (r.get("head_repository") or {}).get("full_name") == head_repo]
-    if not same:
-        return run["id"]
-    return max(same, key=lambda r: r["run_number"])["id"]
+RUNS_PER_PAGE = 100
+# Runs of one branch and event older than this many pages are not looked
+# up; a run that is not found within them is not retried.
+MAX_RUN_PAGES = 10
 
 
-def main(argv):
+def newest_run_id(repo, run, api):
+    """The newest run of the same workflow, event, head repository and branch.
+
+    The API filters by event and branch only, and lists runs newest first,
+    so pages are read until the run itself appears: every run listed before
+    it is newer. Runs from other head repositories (forks with the same
+    branch name) are ignored. Returns None when the run is not found, so
+    that a run whose supersession cannot be established is not retried.
+    """
+    head_repo = (run.get("head_repository") or {}).get("id")
+    newest = None
+    for page in range(1, MAX_RUN_PAGES + 1):
+        runs = api(
+            f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
+            f"?event={quote(run['event'], safe='')}&branch={quote(run['head_branch'], safe='')}"
+            f"&per_page={RUNS_PER_PAGE}&page={page}"
+        )["workflow_runs"]
+        for listed in runs:
+            if (listed.get("head_repository") or {}).get("id") == head_repo and (
+                newest is None or listed["run_number"] > newest["run_number"]
+            ):
+                newest = listed
+            if listed["id"] == run["id"]:
+                return newest["id"]
+        if len(runs) < RUNS_PER_PAGE:
+            break
+    return None
+
+
+def inspect(repo, run_id, api):
+    """Read a run, the jobs of its current attempt, and decide on it."""
+    run = api(f"repos/{repo}/actions/runs/{run_id}")
+    attempt = run.get("run_attempt")
+    jobs = api(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
+    annotations = {
+        job["id"]: [a.get("message", "") for a in api(f"repos/{repo}/check-runs/{job['id']}/annotations")]
+        for job in jobs
+        if job.get("conclusion") == "cancelled" and not job.get("runner_name")
+    }
+    return run, decide(run, jobs, annotations, newest_run_id(repo, run, api))
+
+
+def recheck(repo, inspected, api):
+    """Return (still_valid, reason) right before the re-run request.
+
+    A maintainer may start or finish a re-run, or a newer run may start,
+    while the jobs and annotations are read. The re-run endpoint takes only
+    the run ID, so the run must still be the completed, failed attempt that
+    was inspected, and still the newest run.
+    """
+    run = api(f"repos/{repo}/actions/runs/{inspected['id']}")
+    if run.get("run_attempt") != inspected.get("run_attempt"):
+        return False, f"run moved to attempt {run.get('run_attempt')} after attempt {inspected.get('run_attempt')} was inspected"
+    if run.get("status") != "completed" or run.get("conclusion") != "failure":
+        return False, f"run is now {run.get('status')}/{run.get('conclusion')}, not completed/failure"
+    newest = newest_run_id(repo, run, api)
+    if newest is None:
+        return False, "could not establish whether a newer run supersedes this one"
+    if newest != run["id"]:
+        return False, f"superseded by run {newest}"
+    return True, ""
+
+
+def main(argv, api=gh_api):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True, type=int)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    run = gh_api(f"repos/{args.repo}/actions/runs/{args.run_id}")
-    jobs = gh_api(f"repos/{args.repo}/actions/runs/{args.run_id}/jobs?filter=latest&per_page=100")["jobs"]
-    annotations = {
-        job["id"]: [a.get("message", "") for a in gh_api(f"repos/{args.repo}/check-runs/{job['id']}/annotations")]
-        for job in jobs
-        if job.get("conclusion") == "cancelled" and not job.get("runner_name")
-    }
-    retry, reason = decide(run, jobs, annotations, newest_run_id(args.repo, run))
+    run, (retry, reason) = inspect(args.repo, args.run_id, api)
+    if retry and not args.dry_run:
+        still_valid, why = recheck(args.repo, run, api)
+        if not still_valid:
+            retry, reason = False, f"{reason}, but {why}"
 
     action = "re-running failed jobs" if retry else "no retry"
     if retry and args.dry_run:
@@ -120,7 +176,7 @@ def main(argv):
         with open(summary, "a", encoding="utf-8") as f:
             f.write(f"### Runner acquisition retry\n\n[Run {run['id']}]({run.get('html_url', '')}): {action}: {reason}\n")
     if retry and not args.dry_run:
-        gh_api(f"repos/{args.repo}/actions/runs/{run['id']}/rerun-failed-jobs", method="POST")
+        api(f"repos/{args.repo}/actions/runs/{run['id']}/rerun-failed-jobs", method="POST")
     return 0
 
 
