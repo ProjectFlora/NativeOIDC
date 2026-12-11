@@ -103,10 +103,10 @@ guide](user-guide.md#migrating-from-v0100). In Swift code:
   Your app keeps its own language mode, Swift 5 or Swift 6, and no public
   type changes its `Sendable` conformance
   ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
-- `print`, string interpolation, `description`, `debugDescription`,
-  `errorDescription`, and `localizedDescription` of `FfiTokenResponse`,
-  `FfiEndSessionOptions`, `FfiRegistrationOptions`, and `FfiError` redact
-  secrets. Code that parsed these strings must read the fields instead (see
+- `print`, string interpolation, `description`, and `debugDescription` of
+  `FfiTokenResponse`, `FfiEndSessionOptions`, `FfiRegistrationOptions`, and
+  `FfiError` redact secrets, and so do `errorDescription` and
+  `localizedDescription` of `FfiError`. Code that parsed these strings must read the fields instead (see
   [Logging](#logging),
   [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
 - If you add the XCFramework archive's Swift sources to your target by hand,
