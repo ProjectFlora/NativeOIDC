@@ -67,11 +67,11 @@ cd samples/android
 ```
 
 The SDK dependency defaults to the published Maven Central artifact
-(`net.project-flora.nativeoidc:native-oidc-android:0.10.0`). Override it with:
+(`net.project-flora.nativeoidc:native-oidc-android:0.11.0`). Override it with:
 
 ```sh
 # Another published version:
-./gradlew installDebug -PnativeOidcVersion=0.9.0
+./gradlew installDebug -PnativeOidcVersion=0.10.0
 
 # A locally built AAR (for example native/android's assembleRelease output),
 # which also declares the AAR's runtime dependencies for you:
@@ -132,9 +132,10 @@ text: the sample shows them as-is but never acts on them.
 
 ## Verified environment
 
-The sample has not been run with the published NativeOIDC 0.10.0 AAR yet;
+The sample has not been run with the published NativeOIDC 0.11.0 AAR yet;
 only its default version was updated, since its sources needed no change for
-v0.10.0. The last recorded run follows.
+v0.10.0 or v0.11.0. It has not been run with 0.10.0 either. The last recorded
+run follows.
 
 The mock flow was verified with NativeOIDC 0.9.0 (the published Maven Central
 AAR), and the sample also built against a 0.10.0 candidate AAR built from

@@ -48,8 +48,8 @@ production patterns.
 - C++ app: MSVC with a Windows 10/11 SDK (the app uses the C++/WinRT JSON
   parser from the SDK) and CMake 3.20 or later. .NET app: the .NET SDK; the
   app targets .NET 8 and the wrapper targets .NET Standard 2.1.
-- The published `native-oidc-windows` ZIP (v0.10.0) and `SHA256SUMS` from the
-  [v0.10.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.10.0).
+- The published `native-oidc-windows` ZIP (v0.11.0) and `SHA256SUMS` from the
+  [v0.11.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.11.0).
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "your own provider" mode: a **public client** registration at that
@@ -81,11 +81,11 @@ the app's `third_party` directory (the ZIP has no top-level directory, so the
 extracted directory is the package root):
 
 ```powershell
-$asset = 'native-oidc-windows-0.10.0.zip'
+$asset = 'native-oidc-windows-0.11.0.zip'
 $expected = ((Select-String SHA256SUMS -Pattern "  $([regex]::Escape($asset))$").Line -split '\s+')[0]
 $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
-Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.10.0
+Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.11.0
 ```
 
 Run this from `samples/windows/cpp` or `samples/windows/dotnet`. To build
@@ -200,14 +200,15 @@ describe the categories and the process constraints.
 
 ## Verified environment
 
-Both apps were verified with NativeOIDC 0.10.0 (the published
-`native-oidc-windows-0.10.0.zip`, checked against `SHA256SUMS`), built in
+Both apps were verified with NativeOIDC 0.11.0 (the published
+`native-oidc-windows-0.11.0.zip`, checked against `SHA256SUMS`), built in
 Release on Windows x64 build 26300 with MSVC 19.52, Windows SDK 10.0.26100.0,
-and the .NET 8.0.34 runtime. The C++ app uses the v0.10.0 result API names
-and built without deprecation warnings. Each app ran against a fresh instance
-of the local mock provider: Chrome 158 opened the authorization endpoint, the
-app received the loopback callback and exchanged the code, and both apps
-printed `Signed in.` and exited with 0.
+and the .NET 8.0.34 runtime. The sources needed no change for v0.11.0. The
+C++ app uses the result API names introduced in v0.10.0 and built without
+compiler warnings, and the .NET app built with no warnings. Each app ran
+against a fresh instance of the local mock provider: Chrome 158 opened the
+authorization endpoint, the app received the loopback callback and exchanged
+the code, and both apps printed `Signed in.` and exited with 0.
 
 ## Security notes
 
