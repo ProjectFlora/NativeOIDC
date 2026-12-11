@@ -216,12 +216,12 @@
 
     /// With every slot held by a stalled connection, further connections
     /// wait to be handled instead of being refused, and the callback is
-    /// handled once the header timeout frees a slot.
+    /// handled only after the header timeout has freed a slot.
     func testConnectionsPastTheLimitDoNotPreventTheCallback() async throws {
       let limit = LoopbackHTTPListener.defaultMaximumConnections
       let listener = try LoopbackHTTPListener(
         callbackPath: "/oauth/callback",
-        headerTimeout: .seconds(1)
+        headerTimeout: .seconds(2)
       )
       let port = try await listener.start()
       let callbackTask = Task {
@@ -245,18 +245,24 @@
           stalled.append(
             try Self.openSocket(port: port, request: "GET /oauth/callback HTTP/1.1\r\n"))
         }
+        // Every slot fills, and the connections past the limit are not
+        // handled.
+        let deadline = Date().addingTimeInterval(5)
+        while await listener.handledConnectionCount < limit {
+          XCTAssertLessThan(Date(), deadline, "the listener did not fill its slots")
+          guard Date() < deadline else { break }
+          try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let handled = await listener.handledConnectionCount
+        XCTAssertEqual(handled, limit)
         let socket = try Self.openSocket(
           port: port,
           request:
             "GET /oauth/callback?code=past-limit&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
         )
         defer { Darwin.close(socket) }
-        let started = Date()
         let response = try Self.readResponse(from: socket, timeoutSeconds: 10)
         XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
-        // The callback waited behind the stalled connections until the
-        // header timeout freed their slots.
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.8)
       } catch {
         await listener.cancel()
         throw error
@@ -264,6 +270,10 @@
 
       let callback = URLComponents(string: try await callbackTask.value)
       XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "past-limit")
+      // The callback was queued behind stalled connections, so it could only
+      // be handled after the header timeout freed a slot.
+      let timedOut = await listener.headerTimeoutCount
+      XCTAssertGreaterThan(timedOut, 0)
       try await Self.assertPortReleased(port)
     }
 

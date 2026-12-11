@@ -190,6 +190,8 @@
     /// complete yet.
     private var headerTimers: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var isStopped = false
+    /// Connections closed by the header timeout. Only tests read it.
+    private(set) var headerTimeoutCount = 0
 
     init(
       callbackPath: String,
@@ -247,6 +249,11 @@
     /// callback. Only tests read it, to act once a wait is pending.
     var isWaitingForCallback: Bool {
       callbackContinuation != nil
+    }
+
+    /// The number of connections being handled. Only tests read it.
+    var handledConnectionCount: Int {
+      activeConnections.count
     }
 
     func cancel() {
@@ -310,6 +317,7 @@
       guard !isStopped, headerTimers[ObjectIdentifier(connection)] != nil else {
         return
       }
+      headerTimeoutCount += 1
       connection.cancel()
       remove(connection)
     }

@@ -96,9 +96,9 @@ the response.
 
 - Connections are handled concurrently. A connection that sends nothing, or
   only part of its headers, does not block a later matching callback.
-- A connection that has not sent complete headers 5 seconds after the
-  listener started handling it is closed without a response, and the wait
-  continues (Windows `CALLBACK_REQUEST_TIMEOUT`, macOS
+- Each handled connection has its own header timeout: a connection that
+  has not sent complete headers 5 seconds after the listener started
+  handling it is closed without a response, and the wait continues (Windows `CALLBACK_REQUEST_TIMEOUT`, macOS
   `defaultHeaderTimeout`).
   - Windows applies the timeout to the whole handling of the connection,
     including writing the response; macOS stops it once the headers are
@@ -109,8 +109,10 @@ the response.
   `MAX_CALLBACK_CONNECTIONS`, macOS `defaultMaximumConnections`). Further
   connections are not refused: they wait in the accept queue until a
   handled connection finishes (its response is sent, the peer is gone, or
-  the header timeout closes it), so a callback that arrives while every slot
-  is held by a stalled connection is handled within the header timeout.
+  the header timeout closes it). The timeout is per connection, not a bound
+  on the callback: a callback queued behind more incomplete connections
+  than there are slots can wait for more than one timeout, because the
+  connections ahead of it take the freed slots first.
   - macOS keeps them waiting with `NWListener.newConnectionLimit`, which the
     listener gives back one slot at a time. A connection delivered while 32
     are already handled waits, unstarted, for the next free slot.
@@ -185,7 +187,7 @@ Both run on the macOS CI job.
 | Core validation of the returned URL | `authorize_with_browser` (`parse_redirect`) | `authorization_opens_external_url_and_exchanges_validated_callback`, `integrated_authorize_rejects_a_callback_with_a_mismatched_iss` | `MacOSAuthorizationAdapter.authorize` (`parseRedirect`) | `testStateMismatchIsRejectedAndAdapterCanBeReused` |
 | Slow connection does not block | `wait_for_callback` (`JoinSet`, `CALLBACK_REQUEST_TIMEOUT`) | `stalled_connection_does_not_block_matching_callback` | Independent `NWConnection` per request | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (stalled socket) |
 | Header timeout: closed without a response, keep waiting | `wait_for_callback` (`CALLBACK_REQUEST_TIMEOUT`) | Not covered | `LoopbackHTTPListener.handle`, `headerTimeoutElapsed` (`defaultHeaderTimeout`) | `testStalledConnectionIsClosedAfterHeaderTimeoutAndCallbackStillSucceeds`, `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
-| At most 32 connections handled; further connections wait | `wait_for_callback` (`MAX_CALLBACK_CONNECTIONS`) | Not covered | `LoopbackHTTPListener.init` (`newConnectionLimit`), `accept`, `remove` (`defaultMaximumConnections`) | `testConnectionsPastTheLimitDoNotPreventTheCallback`, `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
+| At most 32 connections handled; further connections wait | `wait_for_callback` (`MAX_CALLBACK_CONNECTIONS`) | Not covered | `LoopbackHTTPListener.init` (`newConnectionLimit`), `accept`, `remove` (`defaultMaximumConnections`) | `testConnectionsPastTheLimitDoNotPreventTheCallback` (slots fill to 32; the callback is handled only after a header timeout), `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
 | Duplicate connections: one callback, port released | `wait_for_callback` (`abort_all`, listener dropped on return) | `duplicate_connections_return_one_callback_and_release_the_port`, `stalled_connection_does_not_block_matching_callback` | `LoopbackHTTPListener.completeCallback` | `testCompletedListenerRefusesAnotherCallback` (a second request after the callback fails to connect; overlapping matching requests are not covered) |
 | Cancellation | `wait_for_callback`, `read_request_headers` (`cancellation.cancelled()`) | `cancellation_stops_the_loopback_callback_wait`, `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.cancel`, `MacOSAuthorizationAdapter.cancel`, `authorize` (`onCancel`, `isCancelled()` check) | `testCancelledListenerRefusesToStart`, `testCancellingListenerFailsPendingCallbackWait` |
 | Cancellation isolated per operation | Separate `CancellationHandle` per call | `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | One listener per `authorize` call; one active call per adapter | `testIndependentListenersBindDifferentPortsAndCancelSeparately` (the other listener's pending wait still delivers its callback) |
