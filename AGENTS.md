@@ -30,7 +30,7 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace --all-targets --all-features
 cargo doc --locked --no-deps
 python3 -m unittest discover -s scripts -p 'test_*.py'   # scripts/ changes
-scripts/check-spm-bindings.sh                              # FFI changes (macOS)
+scripts/check-spm-bindings.sh                              # FFI changes
 ./native/android/gradlew -p native/android testDebugUnitTest   # Android changes
 ```
 
