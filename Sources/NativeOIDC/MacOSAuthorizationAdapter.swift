@@ -183,8 +183,9 @@
     /// Connections being handled, at most `maximumConnections`.
     private var activeConnections: [NWConnection] = []
     /// Connections delivered while `maximumConnections` were already being
-    /// handled. `newConnectionLimit` normally keeps them in the accept queue;
-    /// this only absorbs a delivery that races with a slot being returned.
+    /// handled, at most `maximumConnections`. `newConnectionLimit` normally
+    /// keeps them in the accept queue; this only absorbs deliveries that race
+    /// with `updateConnectionLimit()`.
     private var waitingConnections: [NWConnection] = []
     /// Header timeout of each handled connection whose headers are not
     /// complete yet.
@@ -211,7 +212,7 @@
       parameters.acceptLocalOnly = true
       listener = try NWListener(using: parameters, on: .any)
       // Network.framework decrements the limit for each delivered connection
-      // and stops delivering at zero; `remove` returns the slot.
+      // and stops delivering at zero; `remove` gives the slots back.
       listener.newConnectionLimit = maximumConnections
       listener.newConnectionHandler = { [weak self] connection in
         Task {
@@ -256,6 +257,12 @@
       activeConnections.count
     }
 
+    /// The number of delivered connections waiting for a slot. Only tests
+    /// read it.
+    var waitingConnectionCount: Int {
+      waitingConnections.count
+    }
+
     func cancel() {
       guard !isStopped else {
         return
@@ -293,6 +300,11 @@
         return
       }
       guard activeConnections.count < maximumConnections else {
+        guard waitingConnections.count < maximumConnections else {
+          // Unreachable while the limit holds; never let the queue grow.
+          connection.cancel()
+          return
+        }
         waitingConnections.append(connection)
         return
       }
@@ -530,11 +542,19 @@
       guard !isStopped else {
         return
       }
-      if waitingConnections.isEmpty {
-        listener.newConnectionLimit += 1
-      } else {
+      if !waitingConnections.isEmpty {
         handle(waitingConnections.removeFirst())
       }
+      updateConnectionLimit()
+    }
+
+    /// Sets the listener's remaining deliveries from the actor's own count.
+    /// Writing an absolute value, rather than incrementing, means a delivery
+    /// that races with this write can leave at most that one extra credit,
+    /// which the next update takes back; credits never accumulate.
+    private func updateConnectionLimit() {
+      listener.newConnectionLimit = max(
+        0, maximumConnections - activeConnections.count - waitingConnections.count)
     }
   }
 #endif

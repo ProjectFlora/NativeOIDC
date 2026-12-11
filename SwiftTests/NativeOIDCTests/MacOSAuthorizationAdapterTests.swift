@@ -277,6 +277,67 @@
       try await Self.assertPortReleased(port)
     }
 
+    /// Many connections that are accepted and finish concurrently leave no
+    /// extra delivery credit behind: once the listener is saturated
+    /// afterwards, it still handles exactly the limit and queues no more
+    /// than the limit.
+    func testRepeatedAcceptAndFinishDoesNotLetConnectionsPastTheLimit() async throws {
+      let limit = LoopbackHTTPListener.defaultMaximumConnections
+      let listener = try LoopbackHTTPListener(
+        callbackPath: "/oauth/callback",
+        headerTimeout: .seconds(10)
+      )
+      let port = try await listener.start()
+      var stalled: [Int32] = []
+      defer {
+        for socket in stalled {
+          Darwin.close(socket)
+        }
+      }
+      // URLSession keeps the requests off the cooperative thread pool, which
+      // blocking socket reads would exhaust before the listener could run.
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.httpMaximumConnectionsPerHost = limit
+      configuration.timeoutIntervalForRequest = 5
+      let session = URLSession(configuration: configuration)
+      defer { session.invalidateAndCancel() }
+      let unrelatedURL = URL(string: "http://127.0.0.1:\(port)/favicon.ico")!
+      do {
+        for _ in 0..<20 {
+          try await withThrowingTaskGroup(of: Int?.self) { group in
+            for _ in 0..<limit {
+              group.addTask {
+                let (_, response) = try await session.data(from: unrelatedURL)
+                return (response as? HTTPURLResponse)?.statusCode
+              }
+            }
+            for try await status in group {
+              XCTAssertEqual(status, 404)
+            }
+          }
+        }
+
+        for _ in 0..<(limit + 8) {
+          stalled.append(
+            try Self.openSocket(port: port, request: "GET /oauth/callback HTTP/1.1\r\n"))
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while await listener.handledConnectionCount < limit, Date() < deadline {
+          try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // Give any extra credit time to deliver more connections.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let handled = await listener.handledConnectionCount
+        let waiting = await listener.waitingConnectionCount
+        XCTAssertEqual(handled, limit)
+        XCTAssertLessThanOrEqual(waiting, limit)
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+      await listener.cancel()
+    }
+
     // MARK: - URLSessionNativeHttpTransport
 
     func testTransportDoesNotFollowRedirects() async throws {

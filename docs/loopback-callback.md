@@ -114,8 +114,12 @@ the response.
   than there are slots can wait for more than one timeout, because the
   connections ahead of it take the freed slots first.
   - macOS keeps them waiting with `NWListener.newConnectionLimit`, which the
-    listener gives back one slot at a time. A connection delivered while 32
-    are already handled waits, unstarted, for the next free slot.
+    listener sets from its own count of handled and waiting connections
+    whenever a connection finishes, rather than incrementing it, so that a
+    delivery racing with that write cannot leave extra credits behind. A
+    connection delivered while 32 are already handled waits, unstarted, for
+    the next free slot; at most 32 wait this way, and any further one is
+    closed without a response.
 - Exactly one matching request completes the wait. Other connections that
   are still open at that point are closed, and no later connection is
   accepted. Which request wins when matching requests overlap differs (D8):
