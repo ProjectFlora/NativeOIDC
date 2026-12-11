@@ -12,11 +12,11 @@ confirmation.
 | Authorization Code + PKCE | Supported | Supported | Initial — agreed |
 | Authorization server configuration and OIDC discovery | Supported | Supported | Initial — agreed |
 | External browser authorization | System authentication session; WebViews unsupported | Custom Tabs preferred; WebViews unsupported | Initial — agreed; platform adapters handle browser/UI |
-| Redirect capture and authorization response | iOS HTTPS redirects or custom scheme; macOS loopback or custom scheme | Custom scheme or HTTPS App Links | Initial — agreed: iOS HTTPS preferred/custom fallback; Android App Links preferred/custom fallback; macOS/Windows loopback; the RFC 9207 `iss` parameter is checked against the configured issuer ([#264](https://github.com/ProjectFlora/NativeOIDC/issues/264)) |
+| Redirect capture and authorization response | iOS HTTPS redirects or custom scheme; macOS loopback or custom scheme | Custom scheme or HTTPS App Links | Initial — agreed: iOS HTTPS preferred/custom fallback; Android App Links preferred/custom fallback; macOS/Windows loopback; the RFC 9207 `iss` parameter is checked against the configured issuer ([#264](https://github.com/ProjectFlora/NativeOIDC/issues/264)), and explicitly configured endpoints can require it ([#319](https://github.com/ProjectFlora/NativeOIDC/issues/319)) |
 | Code exchange, token responses, and refresh | Supported | Supported | Initial — agreed |
 | Authorization state and fresh-token convenience | `OIDAuthState` tracks requests/responses and supports refresh | `AuthState` supports JSON persistence and fresh-token action | Initial — agreed; serialize state in core, host app owns persistence and encryption |
 | Operation cancellation | Platform/browser cancellation is represented in flow results | Completion and cancellation use separate intents | Initial — agreed; expose explicit cancel handle and distinct cancellation result |
-| OIDC ID Token | Parses claims; explicitly does not verify JWT signatures | Validates selected claims; does not verify JWT signatures | Initial — agreed; RS256/ES256 signatures, required claims, and JWKS rotation; additional audiences only when the host trusts them ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)); refreshed ID Tokens checked against the original claims ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)) |
+| OIDC ID Token | Parses claims; explicitly does not verify JWT signatures | Validates selected claims; does not verify JWT signatures | Initial — agreed; RS256/ES256 signatures, required claims, and JWKS rotation; additional audiences only when the host trusts them ([#272](https://github.com/ProjectFlora/NativeOIDC/issues/272)); refreshed ID Tokens checked against the original claims ([#260](https://github.com/ProjectFlora/NativeOIDC/issues/260)); `auth_time` checked against a requested `max_age` ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)) |
 | Additional authorization and token request parameters | Supported | Supported | Initial — agreed; constrain reserved/security-sensitive parameters |
 | Additional response parameters | Exposed by token response models | Exposed by token response models | Initial — agreed; preserve unrecognized values opaquely without interpreting them |
 | OIDC end-session / logout | Supported | Supported | Initial — agreed |
@@ -109,8 +109,11 @@ replaces the API reference asset with the version-matched documentation set
 `NativeOIDC-Docs-0.9.0.zip`. The published
 [v0.10.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.10.0)
 ships the pre-1.0 protocol and API changes, including the validated ID Token
-claims on every surface. See
-[Download and verify v0.10.0](README.md#download-and-verify-v0100) for exact asset
+claims on every surface. The published
+[v0.11.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.11.0)
+adds `max_age` with the `auth_time` check and the explicit `iss`
+requirement. See
+[Download and verify v0.11.0](README.md#download-and-verify-v0110) for exact asset
 names, download links, and checksum verification using the same release's
 `SHA256SUMS`. The XCFramework contains the generated Swift API and Rust
 library; the AAR contains the generated Kotlin API and Android Rust libraries;
