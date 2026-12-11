@@ -101,6 +101,7 @@ package.
 | `scripts/agent-precheck.sh` | none | Precheck for the agent workflow automations; only Orca runs it, and no build, package or check reads it. |
 | Any other file under `scripts/` | all | Unclassified. |
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
+| `AGENTS.md` | none | Instructions that coding agents load; the documentation index does not link it, so it is not in the release documentation set. |
 | `samples/**/README.md` | `test` | A platform guide links the sample README, so the release documentation set ships it and the `test` job builds and checks the set. |
 | `samples/**` (except the rule above) | none | Sample app sources; no CI job builds or runs them (the sample README documents how to build them locally). |
 | `README.md`, `ROADMAP.md`, `FEATURE_MATRIX.md`, `docs/**` (except the rules above) | `test` | The release documentation set: the `test` job builds it and checks every link. |
