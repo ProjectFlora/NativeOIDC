@@ -148,11 +148,13 @@ guide](user-guide.md#migrating-from-v0100). In Kotlin code:
   `copy()`, and `FfiException.message` still return the values (see
   [Logging](#logging),
   [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
-- The `FfiAuthorizationOptions` constructor has a sixth parameter, `maxAge`,
-  with a default of `null`. Existing calls, and references passed directly
-  to a parameter that expects a five-argument factory, still compile: Kotlin
-  supplies the default. A standalone `val factory = ::FfiAuthorizationOptions`
-  now infers a six-argument reference; use a lambda if you need to keep its
+- The `FfiAuthorizationOptions` constructor and its generated `copy()` have
+  a sixth parameter, `maxAge`. Existing calls still compile: the constructor
+  defaults it to `null`, and `copy()` keeps the original value. So do
+  references passed directly to a parameter that expects a five-argument
+  function, because Kotlin supplies the default. A standalone reference,
+  `val factory = ::FfiAuthorizationOptions` or `val copy = options::copy`,
+  now infers six arguments; use a lambda if you need to keep its
   five-argument shape
   ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
 - New: the `maxAge` property of `FfiAuthorizationOptions` (default `null`)
