@@ -31,14 +31,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          mkdir dist
-          gh release download "v$RELEASE_VERSION" \
-            --pattern "NativeOIDC-Apple-$RELEASE_VERSION.zip" \
-            --pattern SHA256SUMS \
-            --dir dist
-          cd dist
-          grep -F "  NativeOIDC-Apple-$RELEASE_VERSION.zip" SHA256SUMS | shasum -a 256 -c -
+        run: scripts/download-release-asset.sh "$RELEASE_VERSION" "NativeOIDC-Apple-$RELEASE_VERSION.zip" dist
       - name: Validate the published Apple consumer package
         env:
           RELEASE_VERSION: ${{ inputs.version }}
@@ -327,14 +320,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          mkdir dist
-          gh release download "v$RELEASE_VERSION" \
-            --pattern "native-oidc-android-$RELEASE_VERSION.aar" \
-            --pattern SHA256SUMS \
-            --dir dist
-          cd dist
-          grep -F "  native-oidc-android-$RELEASE_VERSION.aar" SHA256SUMS | shasum -a 256 -c -
+        run: scripts/download-release-asset.sh "$RELEASE_VERSION" "native-oidc-android-$RELEASE_VERSION.aar" dist
       # On the minSdk: the level the setup-android action exports, so a
       # documented minSdk bump also updates this consumer test.
       - name: Run Android release consumer on an emulator
@@ -399,6 +385,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: v${{ inputs.version }}
+      # The rule of scripts/download-release-asset.sh, in PowerShell: the
+      # release tag checked out above may predate that script. Exactly one
+      # SHA256SUMS line whose file name field equals the asset name, a
+      # 64-character lowercase hexadecimal digest, and an equal SHA-256.
       - name: Download and verify Windows release archive
         shell: pwsh
         env:
@@ -406,16 +396,30 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
+          $asset = "native-oidc-windows-$env:RELEASE_VERSION.zip"
           gh release download "v$env:RELEASE_VERSION" `
-            --pattern "native-oidc-windows-$env:RELEASE_VERSION.zip" `
+            --pattern $asset `
             --pattern SHA256SUMS `
             --dir dist
-          $asset = "native-oidc-windows-$env:RELEASE_VERSION.zip"
-          $expected = ((Select-String "dist/SHA256SUMS" -Pattern "  $([regex]::Escape($asset))$").Line -split '\s+')[0]
-          $actual = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "SHA-256 mismatch for $asset"
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release download failed for v$env:RELEASE_VERSION"
           }
+          $lines = @(Get-Content "dist/SHA256SUMS" | Where-Object {
+            $fields = -split $_
+            $fields.Count -ge 2 -and $fields[1] -ceq $asset
+          })
+          if ($lines.Count -ne 1) {
+            throw "SHA256SUMS of v$env:RELEASE_VERSION must list $asset exactly once"
+          }
+          $expected = (-split $lines[0])[0]
+          if ($expected -cnotmatch '^[0-9a-f]{64}$') {
+            throw "SHA256SUMS of v$env:RELEASE_VERSION has a malformed digest for ${asset}: $expected"
+          }
+          $actual = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) {
+            throw "$asset has SHA-256 $actual, but SHA256SUMS of v$env:RELEASE_VERSION lists $expected"
+          }
+          "The GitHub Release asset $asset matches SHA256SUMS: $actual"
       - name: Validate the published Windows consumer package
         shell: pwsh
         env:
@@ -456,19 +460,28 @@ jobs:
           git checkout -q --detach "$build_commit"
           echo "sha=$build_commit" >> "$GITHUB_OUTPUT"
           echo "applicable=true" >> "$GITHUB_OUTPUT"
+      # The working tree is the release build commit, which may predate
+      # scripts/download-release-asset.sh (Issue #367), so the checksum
+      # script comes from this workflow's revision. Checked out after the
+      # release tag, whose checkout cleans the workspace;
+      # check-release-docs.py reads only the files the set lists, so this
+      # directory does not affect it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.commit.outputs.applicable == 'true'
+        with:
+          ref: ${{ github.sha }}
+          path: .workflow-revision
+          persist-credentials: false
+          sparse-checkout: scripts/download-release-asset.sh
+          sparse-checkout-cone-mode: false
       - name: Download and verify the documentation set
         if: steps.commit.outputs.applicable == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          mkdir dist
-          gh release download "v$RELEASE_VERSION" \
-            --pattern "NativeOIDC-Docs-$RELEASE_VERSION.zip" \
-            --pattern SHA256SUMS \
-            --dir dist
-          cd dist
-          grep -F "  NativeOIDC-Docs-$RELEASE_VERSION.zip" SHA256SUMS | shasum -a 256 -c -
+          .workflow-revision/scripts/download-release-asset.sh \
+            "$RELEASE_VERSION" "NativeOIDC-Docs-$RELEASE_VERSION.zip" dist
       - name: Validate the published documentation set
         if: steps.commit.outputs.applicable == 'true'
         env:
