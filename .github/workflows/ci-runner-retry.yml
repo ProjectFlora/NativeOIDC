@@ -1,0 +1,43 @@
+name: CI runner retry
+
+# Re-runs the failed jobs of a CI run once when the run failed only because
+# GitHub never acquired a hosted runner for a job (macOS arm64 capacity, the
+# "not acquired by Runner" annotation, about 15 minutes after the job was
+# queued). The decision rule and the measurements behind it are in
+# docs/ci-simulator-performance.md ("Runner allocation"). Release workflows
+# are never re-run automatically (docs/releasing.md).
+#
+# workflow_run always runs this file from the default branch with a token of
+# the base repository. It must never check out or run code of the run it
+# inspects: the checkout below is the default branch, and the run's values
+# reach the script only through environment variables.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Retry jobs that never got a runner
+    # One automatic retry per run: the re-run's own completion arrives with
+    # run_attempt 2 and is skipped here.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Re-run failed jobs if no runner was acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ci_runner_retry.py --repo "$REPO" --run-id "$RUN_ID"
