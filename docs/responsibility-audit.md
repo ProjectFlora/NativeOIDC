@@ -114,7 +114,7 @@ README commands and each provider's CLI and output must stay the same.
 
 | Script | Embedded Python | Purpose | Tests | Changes | Decision |
 | --- | --- | --- | --- | --- | --- |
-| `scripts/check-gpg-keyserver.sh` (663 lines) | One 470-line program written to `$workdir/parse_key.py` from a heredoc (`:91-561`) and run twice (`:564`, `:588`) | OpenPGP packet parsing: fingerprints (RFC 9580) and self-signature checks | `scripts/test_check_gpg_keyserver.py` (583 lines) drives the shell script end to end | 6 | Split |
+| `scripts/check-gpg-keyserver.sh` (193 lines) | None; the 470-line parser moved to `scripts/openpgp_key.py` and is called from the script (`:94`, `:118`) | OpenPGP packet parsing: fingerprints (RFC 9580) and self-signature checks | `scripts/test_check_gpg_keyserver.py` (583 lines) drives the shell script end to end; `scripts/test_openpgp_key.py` (141 lines) drives the parser directly | 6 | Split |
 | `scripts/check-android-maven-publication-status.sh` (464 lines) | Seven `python3 -c` or `python3 -` snippets (`:175`, `:198`, `:255`, `:272`, `:287`, `:308`, `:349`) | Reading GitHub API JSON: tag, workflow run, job states | `scripts/test_check_android_maven_publication_status.py` (553 lines) | 7 | Defer |
 | `scripts/check-android-maven-bundle.sh` | Two (`:88`, `:169`) | Gradle module metadata | — | 1 | Keep |
 | `scripts/check-spm-manifest.sh` | One (`:67`) | Package manifest check | — | 9 | Keep |

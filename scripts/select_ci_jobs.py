@@ -114,7 +114,7 @@ RULES = (
       "scripts/verify-android-maven-consumer.sh", "scripts/check-gpg-keyserver.sh",
       "scripts/check-macos-real-browser.sh", "scripts/check-windows-real-browser.ps1",
       "scripts/mock_oauth_provider_common.py", "scripts/real_browser_mock_provider.py",
-      "scripts/test_*.py"),
+      "scripts/openpgp_key.py", "scripts/test_*.py"),
      {"test"}, "release-only or manual script, or script unit test"),
     (("scripts/build-release-docs.py", "scripts/check-release-docs.py"), {"test"},
      "release documentation set scripts (run by the test job)"),

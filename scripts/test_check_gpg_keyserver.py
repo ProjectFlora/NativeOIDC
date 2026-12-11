@@ -303,7 +303,8 @@ class KeyserverCheckTests(unittest.TestCase):
     # on material without secret key packets, so tests of the lookup path
     # feed it (same RFC key, same fingerprint as the public fixture).
     def run_script(self, routes, key=A1_SECRET_KEY, attempts="3", delay="0",
-                   with_secret=True, summary=None):
+                   with_secret=True, summary=None, script=SCRIPT, cwd=None,
+                   extra_env=None):
         self.server.routes = routes
         self.server.requests.clear()
         self.server.counts.clear()
@@ -320,8 +321,10 @@ class KeyserverCheckTests(unittest.TestCase):
         env.pop("GITHUB_STEP_SUMMARY", None)
         if summary is not None:
             env["GITHUB_STEP_SUMMARY"] = summary
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
-            ["bash", SCRIPT], env=env,
+            ["bash", script], env=env, cwd=cwd,
             capture_output=True, text=True, timeout=60)
 
     def test_resolved(self):
@@ -342,6 +345,17 @@ class KeyserverCheckTests(unittest.TestCase):
         finally:
             if os.path.exists(summary):
                 os.unlink(summary)
+
+    def test_relative_invocation_with_cdpath(self):
+        # With CDPATH set, a bare `cd` prints the directory it selects, so
+        # the parser lookup must ignore CDPATH or it gets a two-line path.
+        root = os.path.dirname(os.path.dirname(SCRIPT))
+        r = self.run_script({route(RFC_ED25519_FPR): block(RFC_ED25519_KEY)},
+                            script=os.path.join("scripts",
+                                                os.path.basename(SCRIPT)),
+                            cwd=root, extra_env={"CDPATH": "."})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Resolved %s" % RFC_ED25519_FPR, r.stdout)
 
     def test_not_resolved(self):
         summary = os.path.join(tempfile.gettempdir(),
