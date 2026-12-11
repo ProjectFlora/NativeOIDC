@@ -536,6 +536,19 @@ Each verification script also runs on its own against an existing staging.
   (unsupported version, truncated or malformed packet); the log names the
   reason. In the latter cases, fix the repository secret
   (`gpg --armor --export-secret-keys <fpr>`) and dispatch the run again.
+- **A job never got a runner**: a job is `cancelled` about 15 minutes
+  after it was queued, with no runner, and its annotations say
+  `The job was not acquired by Runner of type hosted even after multiple attempts`.
+  This is GitHub's macOS arm64 capacity, not a failure of the release; it
+  usually hits `apple_minimum_ios` on `macos-26` (see "Runner allocation"
+  in [ci-simulator-performance.md](ci-simulator-performance.md)). Use
+  **Re-run failed jobs** on the same run. It validates the same dispatched
+  commit and the archive the run already built, and `publish` still runs
+  only after the iOS 18.6 job passes. Do not dispatch a new run for it: a
+  new candidate builds a new archive, and a new publish dispatch can
+  cancel a pending one (see the `concurrency` note in `release.yml`).
+  Release runs are never re-run automatically. A job cancelled without
+  that annotation (by hand, or superseded) is not this case.
 
 A publish run moves through these states. Find the state from the failed
 job and the evidence it names, then follow its procedure. **Re-run failed

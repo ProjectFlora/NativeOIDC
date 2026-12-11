@@ -127,6 +127,8 @@ RULES = (
     (("AGENTS.md",), frozenset(), "instructions for coding agents (not in the release documentation set)"),
     (("scripts/agent-precheck.sh", "scripts/agent-claim.sh"), {"test"},
      "agent workflow precheck and claim script (run only by Orca automations; the test job runs their fake-GitHub tests)"),
+    (("scripts/ci_runner_retry.py",), {"test"},
+     "runner-acquisition retry script (run only by ci-runner-retry.yml from the default branch; the test job runs its unit tests)"),
     (("samples/**/README.md",), {"test"}, "sample README, linked from a platform guide (release documentation set)"),
     (("samples/**",), frozenset(), "sample app sources (no CI job builds them)"),
     (("README.md", "ROADMAP.md", "FEATURE_MATRIX.md", "docs/**"), {"test"}, "release documentation set"),
