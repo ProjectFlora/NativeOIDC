@@ -235,7 +235,11 @@
       defer { watchdog.cancel() }
 
       var stalled: [Int32] = []
-      defer { stalled.forEach { Darwin.close($0) } }
+      defer {
+        for socket in stalled {
+          Darwin.close(socket)
+        }
+      }
       do {
         for _ in 0..<(limit + 4) {
           stalled.append(
