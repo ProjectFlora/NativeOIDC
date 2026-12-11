@@ -4,7 +4,7 @@
     the system browser and a loopback callback, against the published
     native-oidc-windows package.
 
-    The package directory defaults to third_party\native-oidc-windows-0.10.0
+    The package directory defaults to third_party\native-oidc-windows-0.11.0
     next to this file; pass -p:NativeOidcPackage=<directory> to build against
     another extracted ZIP. See ../README.md.
   -->
@@ -17,7 +17,7 @@
          and loading the DLL then fails with BadImageFormatException. -->
     <PlatformTarget>x64</PlatformTarget>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-    <NativeOidcPackage>$(MSBuildProjectDirectory)\third_party\native-oidc-windows-0.10.0</NativeOidcPackage>
+    <NativeOidcPackage>$(MSBuildProjectDirectory)\third_party\native-oidc-windows-0.11.0</NativeOidcPackage>
   </PropertyGroup>
   <ItemGroup>
     <!-- Keep the package's own files out of the default **/*.cs glob. -->

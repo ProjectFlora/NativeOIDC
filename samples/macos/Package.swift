@@ -4,7 +4,7 @@ import PackageDescription
 // The macOS authorization sample: a standalone SwiftUI app that consumes the
 // published NativeOIDC package through Swift Package Manager and runs the
 // authorization code + PKCE flow with the system browser and a loopback
-// callback. The dependency pins the released 0.10.x line; see the Swift guide's
+// callback. The dependency pins the released 0.11.x line; see the Swift guide's
 // installation section (docs/swift-guide.md) for the version policy. For SDK
 // development, replace the URL dependency with `.package(path: "../..")` to
 // build against a local checkout — but only when that checkout also carries a
@@ -19,7 +19,7 @@ let package = Package(
     dependencies: [
         .package(
             url: "https://github.com/ProjectFlora/NativeOIDC",
-            .upToNextMinor(from: "0.10.0")
+            .upToNextMinor(from: "0.11.0")
         ),
     ],
     targets: [
