@@ -581,8 +581,10 @@ These forms do not cover everything:
 v0.11.0 removes and renames no public name, and the authentication-state
 JSON and the Windows C ABI are unchanged. The one signature change is a new
 `max_age` argument, with a default, on the Swift and Kotlin
-`FfiAuthorizationOptions` initializer: calls compile unchanged, but a
-reference to the initializer as a function does not. These changes can
+`FfiAuthorizationOptions` initializer. Calls compile unchanged; a Swift
+reference to the initializer as a function, and a Kotlin constructor
+reference inferred without an expected function type, need updating (see
+the language guides). These changes can
 still affect existing callers. Each language guide lists its own: the
 [Swift](swift-guide.md#migrating-from-v0100),
 [Kotlin](kotlin-guide.md#migrating-from-v0100),

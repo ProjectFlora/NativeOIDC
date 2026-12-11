@@ -149,9 +149,11 @@ guide](user-guide.md#migrating-from-v0100). In Kotlin code:
   [Logging](#logging),
   [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
 - The `FfiAuthorizationOptions` constructor has a sixth parameter, `maxAge`,
-  with a default of `null`, so calls compile unchanged. A constructor
-  reference (`::FfiAuthorizationOptions`) used as a five-parameter function
-  type does not: use a lambda, or add the parameter to the type
+  with a default of `null`. Existing calls, and references passed directly
+  to a parameter that expects a five-argument factory, still compile: Kotlin
+  supplies the default. A standalone `val factory = ::FfiAuthorizationOptions`
+  now infers a six-argument reference; use a lambda if you need to keep its
+  five-argument shape
   ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
 - New: the `maxAge` property of `FfiAuthorizationOptions` (default `null`)
   and `withAuthorizationResponseIssRequired()` (see

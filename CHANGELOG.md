@@ -102,11 +102,13 @@ interoperability testing and support policies are still evolving. Each release r
 - Compatibility: no public name is removed or renamed, and the
   authentication-state JSON and the Windows C ABI are unchanged. The Swift
   and Kotlin `FfiAuthorizationOptions` initializer gains a `maxAge`
-  argument with a default: calls compile unchanged, but a reference to the
-  initializer as a function (Swift
-  `FfiAuthorizationOptions.init(clientId:redirectUri:scopes:additionalParameters:additionalTokenParameters:)` or a
-  five-argument function type, Kotlin `::FfiAuthorizationOptions` with a
-  five-argument function type) must be updated. Behavior changes for
+  argument with a default. Calls compile unchanged. A Swift reference to
+  the initializer as a function
+  (`FfiAuthorizationOptions.init(clientId:redirectUri:scopes:additionalParameters:additionalTokenParameters:)`,
+  or one stored as a five-argument function type) must be updated. In
+  Kotlin, `::FfiAuthorizationOptions` passed where a five-argument factory
+  is expected still compiles, but a standalone reference now infers six
+  arguments. Behavior changes for
   existing callers: `max_age` passed through
   `additional_parameters` is rejected, the Swift and Kotlin string forms of
   the generated types redact secrets, and the Swift package target builds in
