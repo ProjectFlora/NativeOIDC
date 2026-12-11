@@ -16,6 +16,7 @@ class RepresentativeChangeTests(unittest.TestCase):
     def test_unshipped_documentation_runs_nothing(self):
         self.assertEqual(selected("CHANGELOG.md", "docs/agent-workflows/issue-to-pr.md", ".gitignore"), set())
         self.assertEqual(selected("scripts/agent-precheck.sh"), set())
+        self.assertEqual(selected("scripts/agent-claim.sh"), set())
 
     def test_sample_sources_run_nothing_but_the_readme_runs_tests(self):
         # No CI job builds the sample apps; their READMEs are linked from the
