@@ -163,8 +163,16 @@
   actor LoopbackHTTPListener {
     private static let maximumRequestSize = 16 * 1024
     private static let headerTerminator = Data([13, 10, 13, 10])
+    /// How long a connection may take to send complete headers before it is
+    /// closed without a response (`CALLBACK_REQUEST_TIMEOUT` on Windows).
+    static let defaultHeaderTimeout: Duration = .seconds(5)
+    /// How many connections are handled at a time; further connections wait
+    /// to be accepted (`MAX_CALLBACK_CONNECTIONS` on Windows).
+    static let defaultMaximumConnections = 32
 
     private let callbackPath: String
+    private let headerTimeout: Duration
+    private let maximumConnections: Int
     private let listener: NWListener
     private let queue = DispatchQueue(label: "native-oidc.loopback-listener")
     private var readyContinuation: CheckedContinuation<UInt16, any Error>?
@@ -172,11 +180,26 @@
     private var callbackResult: Result<String, any Error>?
     private var callbackPending = false
     private var boundPort: UInt16?
+    /// Connections being handled, at most `maximumConnections`.
     private var activeConnections: [NWConnection] = []
+    /// Connections delivered while `maximumConnections` were already being
+    /// handled. `newConnectionLimit` normally keeps them in the accept queue;
+    /// this only absorbs a delivery that races with a slot being returned.
+    private var waitingConnections: [NWConnection] = []
+    /// Header timeout of each handled connection whose headers are not
+    /// complete yet.
+    private var headerTimers: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var isStopped = false
 
-    init(callbackPath: String) throws {
+    init(
+      callbackPath: String,
+      headerTimeout: Duration = defaultHeaderTimeout,
+      maximumConnections: Int = defaultMaximumConnections
+    ) throws {
+      precondition(maximumConnections > 0)
       self.callbackPath = callbackPath
+      self.headerTimeout = headerTimeout
+      self.maximumConnections = maximumConnections
 
       let parameters = NWParameters.tcp
       parameters.requiredLocalEndpoint = .hostPort(
@@ -185,6 +208,9 @@
       )
       parameters.acceptLocalOnly = true
       listener = try NWListener(using: parameters, on: .any)
+      // Network.framework decrements the limit for each delivered connection
+      // and stops delivering at zero; `remove` returns the slot.
+      listener.newConnectionLimit = maximumConnections
       listener.newConnectionHandler = { [weak self] connection in
         Task {
           await self?.accept(connection)
@@ -227,12 +253,7 @@
       guard !isStopped else {
         return
       }
-      isStopped = true
-      listener.cancel()
-      for connection in activeConnections {
-        connection.cancel()
-      }
-      activeConnections.removeAll()
+      stopListening()
       readyContinuation?.resume(throwing: FfiError.Cancelled)
       readyContinuation = nil
       resolveCallback(.failure(FfiError.Cancelled))
@@ -264,9 +285,37 @@
         connection.cancel()
         return
       }
+      guard activeConnections.count < maximumConnections else {
+        waitingConnections.append(connection)
+        return
+      }
+      handle(connection)
+    }
+
+    private func handle(_ connection: NWConnection) {
       activeConnections.append(connection)
+      let timeout = headerTimeout
+      headerTimers[ObjectIdentifier(connection)] = Task { [weak self] in
+        try? await Task.sleep(for: timeout)
+        guard !Task.isCancelled else { return }
+        await self?.headerTimeoutElapsed(on: connection)
+      }
       connection.start(queue: queue)
       receive(on: connection, accumulated: Data())
+    }
+
+    /// Closes a connection that has not completed its headers in time,
+    /// without a response, and keeps waiting for the callback.
+    private func headerTimeoutElapsed(on connection: NWConnection) {
+      guard !isStopped, headerTimers[ObjectIdentifier(connection)] != nil else {
+        return
+      }
+      connection.cancel()
+      remove(connection)
+    }
+
+    private func stopHeaderTimer(for connection: NWConnection) {
+      headerTimers.removeValue(forKey: ObjectIdentifier(connection))?.cancel()
     }
 
     private func receive(on connection: NWConnection, accumulated: Data) {
@@ -292,7 +341,8 @@
       isComplete: Bool,
       failed: Bool
     ) {
-      guard !isStopped else {
+      guard !isStopped, activeConnections.contains(where: { $0 === connection }) else {
+        // Stopped, or closed by the header timeout.
         connection.cancel()
         return
       }
@@ -382,6 +432,7 @@
     }
 
     private func respond(status: Int, body: String, on connection: NWConnection) {
+      stopHeaderTimer(for: connection)
       sendResponse(status: status, body: body, on: connection) { [weak self] in
         Task {
           await self?.remove(connection)
@@ -395,13 +446,8 @@
       status: Int,
       body: String
     ) {
-      isStopped = true
       callbackPending = true
-      listener.cancel()
-      for activeConnection in activeConnections where activeConnection !== connection {
-        activeConnection.cancel()
-      }
-      activeConnections = [connection]
+      stopListening(keeping: connection)
       sendResponse(status: status, body: body, on: connection) { [weak self] in
         Task {
           await self?.remove(connection)
@@ -443,19 +489,44 @@
       guard !isStopped else {
         return
       }
-      isStopped = true
-      listener.cancel()
-      for connection in activeConnections {
-        connection.cancel()
-      }
-      activeConnections.removeAll()
+      stopListening()
       readyContinuation?.resume(throwing: error)
       readyContinuation = nil
       resolveCallback(.failure(error))
     }
 
+    /// Stops accepting, and closes every connection except `kept` (the
+    /// winning callback, which is still sending its response).
+    private func stopListening(keeping kept: NWConnection? = nil) {
+      isStopped = true
+      listener.cancel()
+      for timer in headerTimers.values {
+        timer.cancel()
+      }
+      headerTimers.removeAll()
+      for connection in activeConnections + waitingConnections where connection !== kept {
+        connection.cancel()
+      }
+      waitingConnections.removeAll()
+      activeConnections = kept.map { [$0] } ?? []
+    }
+
+    /// Ends the handling of `connection` and gives its slot to a waiting
+    /// connection, or back to the listener.
     private func remove(_ connection: NWConnection) {
-      activeConnections.removeAll { $0 === connection }
+      stopHeaderTimer(for: connection)
+      guard let index = activeConnections.firstIndex(where: { $0 === connection }) else {
+        return
+      }
+      activeConnections.remove(at: index)
+      guard !isStopped else {
+        return
+      }
+      if waitingConnections.isEmpty {
+        listener.newConnectionLimit += 1
+      } else {
+        handle(waitingConnections.removeFirst())
+      }
     }
   }
 #endif
