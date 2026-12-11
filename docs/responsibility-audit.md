@@ -190,6 +190,11 @@ Two parts are worth doing now:
   arrives (`MacOSAuthorizationAdapterTests.swift:29`), so this is a resource
   bound, not a broken flow. **Split** —
   [#366](https://github.com/ProjectFlora/NativeOIDC/issues/366).
+  **Done:** the macOS listener now closes a connection without complete
+  headers after 5 seconds and handles at most 32 connections at a time,
+  with further connections waiting, as on Windows;
+  [loopback-callback.md](loopback-callback.md) states both as shared
+  behavior and no longer lists D1 and D2.
 
 **Keep** D3–D8 and D10 as documented. D9, D11, and D12 change which redirect
 URIs are accepted and need a compatibility decision first; IPv6 stays with
