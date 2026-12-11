@@ -136,6 +136,22 @@ Generated objects such as `FfiServiceConfiguration` and
 `FfiAuthenticationState` hold native resources. They implement
 `AutoCloseable`; call `close()` (or `use { }`) when you no longer need one.
 
+### Migrating from v0.10.0
+
+The changes that apply to every surface (`max_age`, registration errors, and
+the optional `iss` requirement) are in the [shared user
+guide](user-guide.md#migrating-from-v0100). In Kotlin code:
+
+- `toString()` of `FfiTokenResponse`, `FfiEndSessionOptions`,
+  `FfiRegistrationOptions`, and `FfiException` redacts secrets. Code that
+  parsed these strings must read the fields instead. `componentN()`,
+  `copy()`, and `FfiException.message` still return the values (see
+  [Logging](#logging),
+  [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
+- New: the `maxAge` property of `FfiAuthorizationOptions` (default `null`)
+  and `withAuthorizationResponseIssRequired()` (see
+  [Provider configuration](#provider-configuration)).
+
 ### Migrating from v0.9.0
 
 The changes that apply to every surface (saved state, the exact issuer,

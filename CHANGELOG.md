@@ -105,8 +105,8 @@ interoperability testing and support policies are still evolving. Each release r
   `additional_parameters` is rejected, the Swift and Kotlin string forms of
   the generated types redact secrets, and the Swift package target builds in
   the Swift 6 language mode. The
-  [shared user guide](docs/user-guide.md#migrating-from-v0100) and the Swift
-  and Kotlin guides describe the changes for v0.10.0 users.
+  [shared user guide](docs/user-guide.md#migrating-from-v0100) and each
+  language guide describe the changes for v0.10.0 users.
 - The Apple release archive is built and validated with Xcode 27.2 on the
   `xcode-27` runner image. The iOS 18 deployment minimum is still validated
   against the same archive with Xcode 26.6 and an iOS 18.6 runtime, and

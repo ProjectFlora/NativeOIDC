@@ -14,9 +14,11 @@ and the JSON request examples for each operation are in the
 through the C ABI. The [API coverage matrix](api-coverage.md) lists every
 operation.
 
-The guide targets the published **v0.10.0** release. The .NET wrapper calls
-that v0.9.0 had are unchanged; v0.10.0 adds the validated ID Token claims
-and trusted audiences (see [Migrating from v0.9.0](#migrating-from-v090)).
+The guide targets the published **v0.11.0** release. The .NET wrapper calls
+that v0.9.0 had are unchanged; v0.10.0 added the validated ID Token claims
+and trusted audiences (see [Migrating from v0.9.0](#migrating-from-v090)),
+and v0.11.0 adds `max_age` and the `iss` requirement to the authorize
+request JSON (see [Migrating from v0.10.0](#migrating-from-v0100)).
 Check the matching tag when you install another version.
 
 Every `csharp` block in this guide, together with the `Program.cs` of the
@@ -147,6 +149,21 @@ using ProjectFlora.NativeOidc;
 
 namespace MyApp;
 ```
+
+### Migrating from v0.10.0
+
+The .NET wrapper calls and the state JSON are unchanged. The changes that apply to every
+surface (`max_age`, registration errors, and the optional `iss`
+requirement) are in the [shared user
+guide](user-guide.md#migrating-from-v0100). In the request JSON:
+
+- A `max_age` entry in `additional_parameters` is rejected. Set
+  `max_age_seconds` in the authorize request JSON instead
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
+- New: `max_age_seconds` and `authorization_response_iss_required` in the
+  authorize request JSON (see the
+  [Windows ABI reference](windows-api.md)). v0.10.0
+  DLLs ignore both keys.
 
 ### Migrating from v0.9.0
 

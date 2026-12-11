@@ -93,6 +93,28 @@ Manager installation. If you integrated the archive's Swift sources directly
 into the app target, omit that import; every other line of the examples is
 unchanged.
 
+### Migrating from v0.10.0
+
+The changes that apply to every surface (`max_age`, registration errors, and
+the optional `iss` requirement) are in the [shared user
+guide](user-guide.md#migrating-from-v0100). In Swift code:
+
+- The package's `NativeOIDC` target builds in the Swift 6 language mode.
+  Your app keeps its own language mode, Swift 5 or Swift 6, and no public
+  type changes its `Sendable` conformance
+  ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
+- `print`, string interpolation, `description`, `debugDescription`,
+  `errorDescription`, and `localizedDescription` of `FfiTokenResponse`,
+  `FfiEndSessionOptions`, `FfiRegistrationOptions`, and `FfiError` redact
+  secrets. Code that parsed these strings must read the fields instead (see
+  [Logging](#logging),
+  [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
+- If you add the XCFramework archive's Swift sources to your target by hand,
+  also add the new `FfiErrorStringForms.swift`.
+- New: the `maxAge` parameter of `FfiAuthorizationOptions` (default `nil`)
+  and `withAuthorizationResponseIssRequired()` (see
+  [Service configuration](#service-configuration)).
+
 ### Migrating from v0.9.0
 
 The changes that apply to every surface (saved state, the exact issuer,
