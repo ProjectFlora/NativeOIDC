@@ -565,7 +565,7 @@ jobs:
         id: aar
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/download-release-aar.sh "$RELEASE_VERSION" "$RUNNER_TEMP/release-aar"
+        run: scripts/download-release-asset.sh "$RELEASE_VERSION" "native-oidc-android-$RELEASE_VERSION.aar" "$RUNNER_TEMP/release-aar"
       - name: Classify the Maven Central state
         id: decide
         env:
@@ -635,7 +635,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if view=$(gh release view "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json tagName 2>&1); then
-            scripts/download-release-aar.sh "$RELEASE_VERSION" "$RUNNER_TEMP/release-aar"
+            scripts/download-release-asset.sh "$RELEASE_VERSION" "native-oidc-android-$RELEASE_VERSION.aar" "$RUNNER_TEMP/release-aar"
             echo "record_args=" >> "$GITHUB_OUTPUT"
             echo "Adopting the AAR of the GitHub Release v$RELEASE_VERSION." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$view" == *"release not found"* ]]; then

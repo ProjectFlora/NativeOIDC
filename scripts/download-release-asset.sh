@@ -41,7 +41,9 @@ sha256_of() {
 mkdir -p "$directory"
 cd "$directory"
 rm -f -- "$asset" SHA256SUMS
-gh release download "v$version" "${repo_args[@]}" --pattern "$asset" --pattern SHA256SUMS
+# The ${a[@]+...} form keeps an empty array from tripping `set -u` in the
+# bash 3.2 that macOS ships.
+gh release download "v$version" ${repo_args[@]+"${repo_args[@]}"} --pattern "$asset" --pattern SHA256SUMS
 
 lines=$(awk -v file="$asset" '$2 == file' SHA256SUMS)
 if [[ $(printf '%s' "$lines" | grep -c .) -ne 1 ]]; then

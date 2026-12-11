@@ -59,16 +59,26 @@ class DownloadReleaseAssetTest(unittest.TestCase):
         with open(os.path.join(self.release, "SHA256SUMS"), "w", newline="\n") as f:
             f.write("".join(line + "\n" for line in lines))
 
-    def run_script(self):
+    def run_script(self, github_repository="test/repo"):
         env = dict(os.environ)
         env["PATH"] = self.bin + os.pathsep + env["PATH"]
         env["FAKE_RELEASE_DIR"] = self.release
         env["FAKE_GH_ARGS"] = self.gh_args
         env["GITHUB_OUTPUT"] = self.github_output
-        env["GITHUB_REPOSITORY"] = "test/repo"
+        env.pop("GITHUB_REPOSITORY", None)
+        if github_repository is not None:
+            env["GITHUB_REPOSITORY"] = github_repository
         return subprocess.run(
             ["bash", SCRIPT, VERSION, ASSET, self.out],
             env=env, capture_output=True, text=True, check=False)
+
+    def test_without_github_repository_omits_repo(self):
+        self.write_sums("%s  %s" % (DIGEST, ASSET))
+        result = self.run_script(github_repository=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with open(self.gh_args) as f:
+            args = f.read().split("\n")
+        self.assertEqual(args[:4], ["release", "download", "v" + VERSION, "--pattern"])
 
     def outputs(self):
         if not os.path.exists(self.github_output):
