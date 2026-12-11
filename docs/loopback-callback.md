@@ -157,10 +157,10 @@ Both run on the macOS CI job.
 
 | Item | Rust implementation | Rust test | Swift implementation | Swift check |
 | --- | --- | --- | --- | --- |
-| Template validation | `parse_redirect_template` | `redirect_template_accepts_ipv4_loopback_and_rejects_other_hosts_or_ports` | `MacOSAuthorizationAdapter.loopbackRedirectComponents` | None |
+| Template validation | `parse_redirect_template` | `redirect_template_accepts_ipv4_loopback_and_rejects_other_hosts_or_ports` (accepted form, `localhost`, a non-default port, `https`), `redirect_template_follows_the_specification_cases` (empty path, query, `[::1]`, other addresses, user information, a fragment; D11 and D12 accepted) | `MacOSAuthorizationAdapter.loopbackRedirectComponents` | `testRedirectTemplateAcceptsIPv4LoopbackWithoutPort` (accepted form, empty path, query), `testRedirectTemplateRejectsFormsTheSpecificationRejects` (`localhost`, `[::1]`, other addresses, `https`, a port, user information, a fragment; D11 and D12 rejected) |
 | Bind `127.0.0.1` with an OS-chosen port | `authorize_with_browser`, `end_session_with_browser` (`TcpListener::bind`) | `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.init` (`requiredLocalEndpoint`, `acceptLocalOnly`), `start` | `testIndependentListenersBindDifferentPortsAndCancelSeparately` |
 | Port substituted into the redirect URI, listener ready before the browser opens | `authorize_with_browser`, `end_session_with_browser` | `authorization_opens_external_url_and_exchanges_validated_callback`, `end_session_with_redirect_validates_callback` | `MacOSAuthorizationAdapter.authorize` | `main` (full flow against `MacOSMockOAuthProvider`) |
-| Header read and size limit | `read_request_headers` (`MAX_REQUEST_SIZE`) | None | `LoopbackHTTPListener.receive`, `received` (`maximumRequestSize`) | None |
+| Header read and read threshold | `read_request_headers` (`MAX_REQUEST_SIZE`) | `read_threshold_rejects_unterminated_request_and_parses_terminator_in_final_read` | `LoopbackHTTPListener.receive`, `received` (`maximumRequestSize`) | `testReadThresholdRejectsUnterminatedRequestAndParsesTerminatorInFinalRead` |
 | Unrelated path: `404`, keep waiting | `parse_callback_request` (`Unrelated`), `handle_callback_connection` | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received` (`respond(status: 404, ...)`) | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (`/favicon.ico`) |
 | Matching but malformed: terminal | `parse_callback_request` (`Malformed { matches_path: true }`), `handle_callback_connection` | `matching_callback_with_invalid_host_is_terminal` | `LoopbackHTTPListener.received` (`completeCallback(.failure(...))`) | `testMatchingCallbackWithInvalidHostFailsTheWait` |
 | Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` |
@@ -195,16 +195,20 @@ operating systems' behavior.
 | D8 | Winner among overlapping matching requests, and when the listener stops accepting | The connection whose handling (including writing its response) finished first wins; overlapping matching requests can all have received a response. The listener stops after the winner's response is written | The first matching request parsed wins and only it gets a response. The listener stops as soon as that request is parsed, before its response is written; cancellation during that send waits for it to complete |
 | D9 | Path comparison against the template | The template path as normalized by the `url` crate (dot segments removed, characters percent-encoded) | `URLComponents.percentEncodedPath` as written in the template, without normalization. A template path with `.` or `..` segments can therefore never match on macOS, because browsers remove dot segments before sending the request |
 | D10 | Loopback post-logout redirect | Supported: `end_session_with_browser` uses the same listener | Not provided by `MacOSAuthorizationAdapter` |
-| D11 | Template with the explicit default port, such as `http://127.0.0.1:80/callback` | Accepted: `Url::parse` drops the default port, so `redirect.port()` is `None`, and the OS-chosen port replaces it. The test rejects only a non-default port (`:8080`) | Rejected: `URLComponents.port` is `80` |
-| D12 | Template host spelled differently from `127.0.0.1`, such as `127.1` or `0x7f.0.0.1` | Accepted: `Url::parse` canonicalizes the IPv4 address before `parse_redirect_template` compares `host_str()`, and the redirect URI sent uses `127.0.0.1`. No test covers it | Rejected: `URLComponents.host` is compared as written |
+| D11 | Template with the explicit default port, such as `http://127.0.0.1:80/callback` | Accepted: `Url::parse` drops the default port, so `redirect.port()` is `None`, and the OS-chosen port replaces it. The tests reject only a non-default port (`:8080`) | Rejected: `URLComponents.port` is `80` |
+| D12 | Template host spelled differently from `127.0.0.1`, such as `127.1` or `0x7f.0.0.1` | Accepted: `Url::parse` canonicalizes the IPv4 address before `parse_redirect_template` compares `host_str()`, and the redirect URI sent uses `127.0.0.1` | Rejected: `URLComponents.host` is compared as written |
 
 Until they are aligned, use redirect URI templates with the host spelled
 `127.0.0.1` and without a port, whose path has no `.` or `..` segments and no characters that need
 percent-encoding.
 
-Test coverage also differs: the Swift checks do not cover template
-validation or the request size limit, and neither implementation has
-a test for the size limit.
+Both implementations test the template cases and the read threshold from
+this specification: a request that reaches 16 KiB without `\r\n\r\n` gets
+`400` and the wait continues, and a request whose terminator arrives in the
+read that takes the total past 16 KiB is still parsed. The template tests
+assert each implementation's side of D11 and D12. Test coverage still
+differs where the map above says so, such as overlapping matching requests
+on macOS.
 
 ## Mobile redirect matching
 
