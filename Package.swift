@@ -26,8 +26,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "NativeOIDCBinary",
-            url: "https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.7.0/NativeOIDC-Apple-0.7.0.zip",
-            checksum: "185e099716ea5a7f74c91d7f82e2036d6ade0d33f759c079b15635d49777d127"
+            url: "https://github.com/ProjectFlora/NativeOIDC/releases/download/v0.11.0/NativeOIDC-Apple-0.11.0.zip",
+            checksum: "240a131f358bf2246f05fbcd17cad07c788e4a6940f57b5fb1734dd0107182cc"
         ),
         .target(
             name: "NativeOIDC",
