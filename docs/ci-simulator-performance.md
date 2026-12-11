@@ -242,8 +242,10 @@ checks update in place) only when all of these hold:
   left as it is, so real failures stay visible
 
 The jobs are read for the inspected attempt. Right before the re-run
-request, the run is read again: it must still be that attempt, completed
-with `failure`, and still the newest run. Otherwise nothing is re-run, so
+request, the newest run is looked up again and then the run itself is
+read again, as the last read before the request: it must still be the
+newest run, and still that attempt, completed with `failure`. Otherwise
+nothing is re-run, so
 a manual re-run started while the run was inspected does not lead to a
 further attempt. The re-run endpoint takes only the run ID, so a re-run
 started between that last read and the request itself cannot be ruled

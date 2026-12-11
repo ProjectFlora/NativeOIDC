@@ -221,6 +221,23 @@ class MainTests(unittest.TestCase):
         self.assertIn("run moved to attempt 2 after attempt 1 was inspected", output)
         self.assertEqual(api.posts(), [])
 
+    def test_skips_when_the_attempt_changes_during_the_final_lookup(self):
+        # A manual attempt 2 starts and fails while the paginated lookup in
+        # the recheck runs. Its run ID is unchanged, so only the run read
+        # after that lookup can see it.
+        pages = [[listed_run(100, 50, OWN)]]
+        api = FakeApi([api_run()], pages)
+        original = api.__call__
+
+        def call(path, method="GET"):
+            if "/workflows/" in path and any("/workflows/" in p for _, p in api.calls):
+                api.runs = [api_run(run_attempt=2)]
+            return original(path, method)
+
+        output = run_main(call)
+        self.assertIn("run moved to attempt 2 after attempt 1 was inspected", output)
+        self.assertEqual(api.posts(), [])
+
     def test_skips_when_a_newer_run_starts_before_the_rerun(self):
         pages = [[listed_run(100, 50, OWN)]]
         api = FakeApi([api_run()], pages)

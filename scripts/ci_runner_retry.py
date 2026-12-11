@@ -138,18 +138,20 @@ def recheck(repo, inspected, api):
     A maintainer may start or finish a re-run, or a newer run may start,
     while the jobs and annotations are read. The re-run endpoint takes only
     the run ID, so the run must still be the completed, failed attempt that
-    was inspected, and still the newest run.
+    was inspected, and still the newest run. The paginated lookup may take
+    several requests, so the run itself is read after it, as the last read
+    before the re-run request.
     """
+    newest = newest_run_id(repo, inspected, api)
+    if newest is None:
+        return False, "could not establish whether a newer run supersedes this one"
+    if newest != inspected["id"]:
+        return False, f"superseded by run {newest}"
     run = api(f"repos/{repo}/actions/runs/{inspected['id']}")
     if run.get("run_attempt") != inspected.get("run_attempt"):
         return False, f"run moved to attempt {run.get('run_attempt')} after attempt {inspected.get('run_attempt')} was inspected"
     if run.get("status") != "completed" or run.get("conclusion") != "failure":
         return False, f"run is now {run.get('status')}/{run.get('conclusion')}, not completed/failure"
-    newest = newest_run_id(repo, run, api)
-    if newest is None:
-        return False, "could not establish whether a newer run supersedes this one"
-    if newest != run["id"]:
-        return False, f"superseded by run {newest}"
     return True, ""
 
 
