@@ -50,7 +50,7 @@ if [[ $(printf '%s' "$lines" | grep -c .) -ne 1 ]]; then
     echo "SHA256SUMS of v$version must list $asset exactly once" >&2
     exit 1
 fi
-expected=${lines%% *}
+expected=$(printf '%s\n' "$lines" | awk '{ print $1 }')
 if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
     echo "SHA256SUMS of v$version has a malformed digest for $asset: $expected" >&2
     exit 1
