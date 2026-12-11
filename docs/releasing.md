@@ -176,7 +176,7 @@ After the GitHub Release is created, the `publish_maven` job publishes
 
 1. It checks out the `vX.Y.Z` tag, downloads `native-oidc-android-X.Y.Z.aar`
    and `SHA256SUMS` from the GitHub Release, and checks the AAR against its
-   `SHA256SUMS` line (`scripts/download-release-aar.sh`). This SHA-256 is the
+   `SHA256SUMS` line (`scripts/download-release-asset.sh`). This SHA-256 is the
    expected value for every later check.
 2. It classifies the version (`scripts/android_maven_central_release.py decide`,
    see [the Maven Central state](#the-maven-central-state)). A version that

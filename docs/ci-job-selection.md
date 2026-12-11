@@ -277,14 +277,15 @@ out part of what it runs; every other step was kept.
 | `release.yml` `spm_manifest` | `Point Package.swift at the release archive` | Kept | `update-package-swift.py` with the archive checksum |
 | `release.yml` `publish` | `Create release commit and tag` | Kept | Commits `Package.swift`, tags it, and pushes the tag |
 | `release.yml` `publish` | `Generate checksums and publish assets` | Kept | `SHA256SUMS`, then `gh release create` with every asset |
-| `release.yml` `publish_maven` | `Download and check the GitHub Release AAR` | Kept | `download-release-aar.sh` |
+| `release.yml` `publish_maven` | `Download and check the GitHub Release AAR` | Kept | `download-release-asset.sh` with the AAR |
 | `release.yml` `publish_maven` | `Classify the Maven Central state` | Kept | `android_maven_central_release.py decide` |
 | `release.yml` `publish_maven`, `dry_run_maven` | `Build and check the signed Central bundle` | Kept | `check-android-maven-bundle.sh` with the release signing key; the bundle is for the Central Portal |
 | `release.yml` `publish_maven` | `Upload to Maven Central` | Kept | `android_maven_central_release.py upload` |
 | `release.yml` `dry_run_maven` | `Select the AAR to adopt` | Kept | The GitHub Release AAR when the release exists, otherwise this run's candidate AAR |
 | `release.yml` `dry_run_maven` | `Classify the Maven Central state (read-only)` | Kept | `android_maven_central_release.py decide --read-only` |
 | `release.yml` `dry_run_maven` | `Check the Central Portal credentials (read-only)` | Kept | `android_maven_central_release.py probe --read-only` |
-| `release-consumer.yml` `apple`, `android`, `windows` | `Download and verify Apple release archive`, `Download and verify Android release archive`, `Download and verify Windows release archive` | Kept | `gh release download`, then the `SHA256SUMS` check |
+| `release-consumer.yml` `apple`, `android` | `Download and verify Apple release archive`, `Download and verify Android release archive` | Kept | `download-release-asset.sh` |
+| `release-consumer.yml` `windows` | `Download and verify Windows release archive` | Kept | `gh release download`, then the `download-release-asset.sh` rule in PowerShell (the release tag checkout may predate the script) |
 | `release-consumer.yml` `apple` | `Validate the published Apple consumer package` | Kept | `check-apple-release-consumer.sh` |
 | `release-consumer.yml` `spm`, `legacy_spm` | `Create the SPM consumer package` | Kept | Writes a consumer package that depends on the published release |
 | `release-consumer.yml` `spm` | `Resolve the published release tag and build for macOS` | Kept | `swift build`, which resolves the tag |
@@ -295,7 +296,7 @@ out part of what it runs; every other step was kept.
 | `release-consumer.yml` `android_maven` | `Run Android release consumer (Maven Central) on an emulator` | Kept | `verify-android-maven-consumer.sh` |
 | `release-consumer.yml` `windows` | `Validate the published Windows consumer package` | Kept | `check-windows-release-consumer.ps1` |
 | `release-consumer.yml` `docs` | `Find the commit the release was built from` | Kept | Resolves the release's build commit, or skips releases that predate the set |
-| `release-consumer.yml` `docs` | `Download and verify the documentation set` | Kept | `gh release download`, then the `SHA256SUMS` check |
+| `release-consumer.yml` `docs` | `Download and verify the documentation set` | Kept | `download-release-asset.sh` from a sparse checkout of the workflow revision (the build commit may predate the script) |
 | `release-consumer.yml` `docs` | `Validate the published documentation set` | Kept | `check-release-docs.py` against the build commit |
 
 Comments in `dependency-audit.yml` that still say "Rust CI" are left to
@@ -329,7 +330,7 @@ other script was kept.
 | `check-spm-manifest.sh` | Checks that `Package.swift` matches the release state |
 | `check-spm-package.sh` | Builds and tests the Swift package against a local archive |
 | `check-windows-release-consumer.ps1` | Builds and runs the C++ and .NET consumers against a Windows package |
-| `download-release-aar.sh` | Downloads and checks the GitHub Release AAR |
+| `download-release-asset.sh` | Downloads a GitHub Release asset and checks it against exactly one exactly matching `SHA256SUMS` line |
 | `generate-bindings.sh` | Generates the UniFFI bindings |
 | `generate-third-party-licenses.sh` | Writes the license notices |
 | `install-ios-simulator-runtime.sh` | Installs an iOS simulator runtime and device |

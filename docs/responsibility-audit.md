@@ -251,6 +251,12 @@ generator, so a generator mistake is still caught.
 
 **Decision: Split** —
 [#367](https://github.com/ProjectFlora/NativeOIDC/issues/367).
+**Done:** `scripts/download-release-asset.sh` replaces
+`download-release-aar.sh` and checks any asset against exactly one
+`SHA256SUMS` line whose file name equals the asset name. `release.yml` and
+the Apple, Android, and Docs consumer jobs call it; the Docs job runs it from
+a sparse checkout of the workflow revision. The Windows job, which checks
+out the release tag, applies the same rule in PowerShell.
 
 ### Per-platform consumer checks
 
