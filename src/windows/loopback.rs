@@ -239,6 +239,112 @@ mod tests {
         assert!(parse_redirect_template("https://127.0.0.1/oauth/callback").is_err());
     }
 
+    /// The template cases listed in `docs/loopback-callback.md`, with the
+    /// Windows side of D11 (explicit default port) and D12 (another spelling
+    /// of 127.0.0.1).
+    #[test]
+    fn redirect_template_follows_the_specification_cases() {
+        assert_eq!(
+            parse_redirect_template("http://127.0.0.1").unwrap().path(),
+            "/"
+        );
+        let with_query =
+            parse_redirect_template("http://127.0.0.1/oauth/callback?tenant=a").unwrap();
+        assert_eq!(with_query.path(), "/oauth/callback");
+        assert_eq!(with_query.query(), Some("tenant=a"));
+        for rejected in [
+            "http://[::1]/oauth/callback",
+            "http://127.0.0.2/oauth/callback",
+            "http://192.0.2.1/oauth/callback",
+            "http://user@127.0.0.1/oauth/callback",
+            "http://user:secret@127.0.0.1/oauth/callback",
+            "http://127.0.0.1/oauth/callback#fragment",
+        ] {
+            assert!(
+                parse_redirect_template(rejected).is_err(),
+                "{rejected} was accepted"
+            );
+        }
+        // D11: the default port is dropped, so the template is accepted and
+        // the OS-chosen port replaces it later.
+        let default_port = parse_redirect_template("http://127.0.0.1:80/oauth/callback").unwrap();
+        assert_eq!(default_port.port(), None);
+        // D12: the IPv4 address is canonicalized before the host check.
+        let short_form = parse_redirect_template("http://127.1/oauth/callback").unwrap();
+        assert_eq!(short_form.host_str(), Some("127.0.0.1"));
+    }
+
+    /// `docs/loopback-callback.md`, "Routing a request": a request that
+    /// reaches the 16 KiB read threshold without `\r\n\r\n` gets `400` and the
+    /// wait continues, even though its path matches; a request whose
+    /// terminator arrives in the read that takes the total past 16 KiB is
+    /// still parsed.
+    #[tokio::test]
+    async fn read_threshold_rejects_unterminated_request_and_parses_terminator_in_final_read() {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let callback_task = tokio::spawn(wait_for_callback(
+            listener,
+            "/oauth/callback",
+            port,
+            CancellationHandle::new(),
+        ));
+
+        // Exactly the threshold, so the listener reads every byte sent and
+        // closing after the response does not reset the connection.
+        let mut oversize =
+            b"GET /oauth/callback?code=oversize&state=s HTTP/1.1\r\nX-Padding: ".to_vec();
+        oversize.resize(MAX_REQUEST_SIZE, b'a');
+        assert!(!oversize.windows(4).any(|window| window == b"\r\n\r\n"));
+        let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        stream.write_all(&oversize).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8(response)
+            .unwrap()
+            .starts_with("HTTP/1.1 400"));
+        assert!(!callback_task.is_finished(), "the wait must continue");
+
+        // The first part stays below the threshold. After it has been read,
+        // the second part takes the total past 16 KiB and carries the
+        // terminator, so the request must still be parsed.
+        let mut first = format!(
+            "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Padding: "
+        )
+        .into_bytes();
+        first.resize(MAX_REQUEST_SIZE - 384, b'b');
+        let mut second = vec![b'b'; 496];
+        second.extend_from_slice(b"\r\n\r\n");
+        assert!(first.len() + second.len() > MAX_REQUEST_SIZE);
+        let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        stream.write_all(&first).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        stream.write_all(&second).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8(response)
+            .unwrap()
+            .starts_with("HTTP/1.1 200"));
+        let callback = tokio::time::timeout(Duration::from_secs(5), callback_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(callback.query(), Some("code=final-read&state=s"));
+    }
+
     #[tokio::test]
     async fn ignores_unrelated_paths_then_accepts_matching_callback() {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
