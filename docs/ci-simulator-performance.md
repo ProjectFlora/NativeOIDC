@@ -180,3 +180,85 @@ a PR with 2–10 runs costs ≈ $8.57–$42.84. XLarge would have to be ≥39% f
 standard run ($0.062/min) — against $0 here, every minute is net spend.
 Adoption is the owner's cost decision; if it is approved, draft #313 is
 ready (and `release.yml` is out of scope for it, per the plan).
+
+## Runner allocation
+
+Issue #332. The macOS arm64 runners are shared and sometimes have no
+capacity. GitHub then cancels a queued job that no hosted runner picked
+up after about 15 minutes. The aggregate checks (`Apple validation`,
+`CI result`) fail although nothing was tested.
+
+### Measurements
+
+The last 300 `ci.yml` runs (2026-11-25 to 2026-12-11). The wait runs from
+job creation to its first step, and the execution time from its first
+step to completion (successful jobs only):
+
+| Lane | Label | Jobs | Wait median / p90 / max | Execution median / max |
+|---|---|---|---|---|
+| Xcode 26, iOS 18 | `macos-26` | 38 | 0.6 / 9.9 / 18.4 min | 16.7 / 22.1 min |
+| Xcode 26, iOS 18 (before #360) | `macos-latest` | 80 | 0.1 / 6.7 / 18.4 min | 16.2 / 24.7 min |
+| Xcode 26, iOS latest (dropped in #360) | `macos-latest` | 80 | 0.1 / 5.1 / 29.1 min | 11.4 / 17.8 min |
+| Xcode 27, iOS latest | `xcode-27` | 126 | 0.1 / 5.6 / 16.2 min | 13.6 / 22.7 min |
+
+The release workflow's iOS 18.6 gate (`apple_minimum_ios` on `macos-26`,
+the last 50 `release.yml` runs, 5 jobs): wait median 5.1 / max 6.7 min,
+execution median 14.2 / max 14.8 min. The v0.11.0 candidate
+[run 48804023402](https://github.com/ProjectFlora/NativeOIDC/actions/runs/48804023402)
+lost its first attempt of that job to an allocation failure and passed
+on the second.
+
+In the same 300 CI runs, Apple jobs were cancelled 54 times:
+
+| Class | Count | How to recognize it |
+|---|---|---|
+| Runner not acquired | 25 (22 on the standard labels; 3 asked for the #256 XLarge labels, which this repository cannot use) | `conclusion` `cancelled`, no `runner_name`, ends about 15 minutes after creation, annotation `The job was not acquired by Runner of type hosted even after multiple attempts` (often with the notice `Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.`) |
+| Superseded before start | 13 | No `runner_name`, ends within seconds, annotation `Canceling since a higher priority waiting request for rust-ci-… exists` (the `concurrency` group of `ci.yml`) |
+| Cancelled after start | 16 | Has a `runner_name`: superseded or cancelled by hand while running |
+
+A missing runner alone does not establish an allocation failure: a
+superseded job has no runner either. Only the annotation does.
+Allocation failures continued on `macos-26` after #360 (pull request
+runs [48793239939](https://github.com/ProjectFlora/NativeOIDC/actions/runs/48793239939)
+and [48617793664](https://github.com/ProjectFlora/NativeOIDC/actions/runs/48617793664)).
+
+### Automatic retry in CI
+
+`.github/workflows/ci-runner-retry.yml` runs after every completed `CI`
+run and calls `scripts/ci_runner_retry.py`. It re-runs the run's failed
+jobs (**Re-run failed jobs**: the same run and commit, so the required
+checks update in place) only when all of these hold:
+
+- the run is a `push` or `pull_request` run, concluded `failure`, and is
+  on its first attempt. The re-run's completion arrives as attempt 2 and
+  is left alone, so a run is retried at most once
+- it is still the newest `CI` run for its event, head repository and
+  branch. A superseded run is not retried
+- at least one job carries the "not acquired" annotation above, and every
+  other job passed or was skipped, apart from `CI result` and
+  `Apple validation`. A run with any other failure or cancellation is
+  left as it is, so real failures stay visible
+
+The workflow's step summary records the decision and its reason. It runs
+from the default branch with `actions: write`, never checks out the
+inspected run's code, and passes the run's values only through the
+environment. To check a decision without re-running anything:
+
+```sh
+python3 scripts/ci_runner_retry.py --repo ProjectFlora/NativeOIDC --run-id <id> --dry-run
+```
+
+Release runs are never re-run automatically. Their recovery is manual
+(see "Recovering from a failed run" in `docs/releasing.md`).
+
+### Alternatives not taken
+
+- **Another runner label for the iOS 18 lane**: no other standard arm64
+  label ships Xcode 26 and installs iOS 18.6 headlessly. `macos-latest`
+  had the same allocation failures (table above). The XLarge labels are
+  not available on this plan (see above). The Intel Large runner cannot
+  run the arm64 simulator slice.
+- **Retrying inside `ci.yml`**: a run cannot re-run its own jobs while
+  it is still in progress.
+- **Letting `CI result` pass on an allocation failure**: a selected
+  validation that never ran would look like a pass.

@@ -201,8 +201,8 @@ SPM consumer).
 
 ## Action pinning
 
-Every action that `ci.yml`, `release.yml`, `release-consumer.yml`, `codeql.yml`, and the
-shared composite actions run is pinned to a full commit SHA, with the
+Every action that `ci.yml`, `ci-runner-retry.yml`, `release.yml`, `release-consumer.yml`,
+`codeql.yml`, and the shared composite actions run is pinned to a full commit SHA, with the
 release it corresponds to in a trailing comment:
 
 ```yaml
