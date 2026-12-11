@@ -169,6 +169,100 @@
       }
     }
 
+    func testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit() {
+      XCTAssertEqual(LoopbackHTTPListener.defaultHeaderTimeout, .seconds(5))
+      XCTAssertEqual(LoopbackHTTPListener.defaultMaximumConnections, 32)
+    }
+
+    /// A connection that has not completed its headers when the header
+    /// timeout elapses is closed without a response, and a later callback
+    /// still completes the wait.
+    func testStalledConnectionIsClosedAfterHeaderTimeoutAndCallbackStillSucceeds() async throws {
+      let listener = try LoopbackHTTPListener(
+        callbackPath: "/oauth/callback",
+        headerTimeout: .milliseconds(500)
+      )
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      do {
+        let stalled = try Self.openSocket(port: port, request: "GET /oauth/callback HTTP/1.1\r\n")
+        defer { Darwin.close(stalled) }
+        let started = Date()
+        try Self.assertClosedWithoutResponse(stalled)
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.4)
+
+        let callbackURL = URL(
+          string: "http://127.0.0.1:\(port)/oauth/callback?code=after-timeout&state=s"
+        )!
+        let (_, response) = try await callbackSession.data(from: callbackURL)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+
+      let callback = URLComponents(string: try await callbackTask.value)
+      XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "after-timeout")
+    }
+
+    /// With every slot held by a stalled connection, further connections
+    /// wait to be handled instead of being refused, and the callback is
+    /// handled once the header timeout frees a slot.
+    func testConnectionsPastTheLimitDoNotPreventTheCallback() async throws {
+      let limit = LoopbackHTTPListener.defaultMaximumConnections
+      let listener = try LoopbackHTTPListener(
+        callbackPath: "/oauth/callback",
+        headerTimeout: .seconds(1)
+      )
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      var stalled: [Int32] = []
+      defer { stalled.forEach { Darwin.close($0) } }
+      do {
+        for _ in 0..<(limit + 4) {
+          stalled.append(
+            try Self.openSocket(port: port, request: "GET /oauth/callback HTTP/1.1\r\n"))
+        }
+        let socket = try Self.openSocket(
+          port: port,
+          request:
+            "GET /oauth/callback?code=past-limit&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        defer { Darwin.close(socket) }
+        let started = Date()
+        let response = try Self.readResponse(from: socket, timeoutSeconds: 10)
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
+        // The callback waited behind the stalled connections until the
+        // header timeout freed their slots.
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.8)
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+
+      let callback = URLComponents(string: try await callbackTask.value)
+      XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "past-limit")
+      try await Self.assertPortReleased(port)
+    }
+
     // MARK: - URLSessionNativeHttpTransport
 
     func testTransportDoesNotFollowRedirects() async throws {
@@ -567,10 +661,31 @@
       }
     }
 
+    /// Waits until the peer closes `socket`, failing if it sends any byte
+    /// or keeps the connection open for 5 seconds.
+    private static func assertClosedWithoutResponse(
+      _ socket: Int32, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+      var timeout = timeval(tv_sec: 5, tv_usec: 0)
+      Darwin.setsockopt(
+        socket, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+        socklen_t(MemoryLayout<timeval>.size)
+      )
+      var byte: UInt8 = 0
+      let count = Darwin.recv(socket, &byte, 1, 0)
+      if count > 0 {
+        XCTFail("the connection received a response", file: file, line: line)
+      } else if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+        XCTFail("the connection was not closed", file: file, line: line)
+      }
+    }
+
     /// Reads everything the peer sends until it closes the connection,
     /// failing after a bounded time instead of hanging the suite.
-    private static func readResponse(from socket: Int32) throws -> String {
-      var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    private static func readResponse(
+      from socket: Int32, timeoutSeconds: Int = 5
+    ) throws -> String {
+      var timeout = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
       Darwin.setsockopt(
         socket, SOL_SOCKET, SO_RCVTIMEO, &timeout,
         socklen_t(MemoryLayout<timeval>.size)
