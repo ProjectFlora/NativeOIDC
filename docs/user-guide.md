@@ -578,9 +578,12 @@ These forms do not cover everything:
 
 ## Migrating from v0.10.0
 
-v0.11.0 only adds to the public API: no name is removed or renamed, and the
-authentication-state JSON and the Windows C ABI are unchanged. These changes
-can still affect existing callers. Each language guide lists its own: the
+v0.11.0 removes and renames no public name, and the authentication-state
+JSON and the Windows C ABI are unchanged. The one signature change is a new
+`max_age` argument, with a default, on the Swift and Kotlin
+`FfiAuthorizationOptions` initializer: calls compile unchanged, but a
+reference to the initializer as a function does not. These changes can
+still affect existing callers. Each language guide lists its own: the
 [Swift](swift-guide.md#migrating-from-v0100),
 [Kotlin](kotlin-guide.md#migrating-from-v0100),
 [Windows C++](windows-cpp-guide.md#migrating-from-v0100), and

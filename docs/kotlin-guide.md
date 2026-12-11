@@ -148,6 +148,11 @@ guide](user-guide.md#migrating-from-v0100). In Kotlin code:
   `copy()`, and `FfiException.message` still return the values (see
   [Logging](#logging),
   [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
+- The `FfiAuthorizationOptions` constructor has a sixth parameter, `maxAge`,
+  with a default of `null`, so calls compile unchanged. A constructor
+  reference (`::FfiAuthorizationOptions`) used as a five-parameter function
+  type does not: use a lambda, or add the parameter to the type
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
 - New: the `maxAge` property of `FfiAuthorizationOptions` (default `null`)
   and `withAuthorizationResponseIssRequired()` (see
   [Provider configuration](#provider-configuration)).

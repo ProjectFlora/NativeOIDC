@@ -99,9 +99,15 @@ interoperability testing and support policies are still evolving. Each release r
   documentation set, and SHA-256 checksums. The Android library is published
   to Maven Central as
   `net.project-flora.nativeoidc:native-oidc-android:0.11.0`.
-- Compatibility: the public API only gains additions; no name is removed or
-  renamed, and the authentication-state JSON and the Windows C ABI are
-  unchanged. Behavior changes for existing callers: `max_age` passed through
+- Compatibility: no public name is removed or renamed, and the
+  authentication-state JSON and the Windows C ABI are unchanged. The Swift
+  and Kotlin `FfiAuthorizationOptions` initializer gains a `maxAge`
+  argument with a default: calls compile unchanged, but a reference to the
+  initializer as a function (Swift
+  `FfiAuthorizationOptions.init(clientId:redirectUri:scopes:additionalParameters:additionalTokenParameters:)` or a
+  five-argument function type, Kotlin `::FfiAuthorizationOptions` with a
+  five-argument function type) must be updated. Behavior changes for
+  existing callers: `max_age` passed through
   `additional_parameters` is rejected, the Swift and Kotlin string forms of
   the generated types redact secrets, and the Swift package target builds in
   the Swift 6 language mode. The

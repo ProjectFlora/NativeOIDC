@@ -111,6 +111,12 @@ guide](user-guide.md#migrating-from-v0100). In Swift code:
   [#353](https://github.com/ProjectFlora/NativeOIDC/issues/353)).
 - If you add the XCFramework archive's Swift sources to your target by hand,
   also add the new `FfiErrorStringForms.swift`.
+- `FfiAuthorizationOptions.init` has a sixth argument, `maxAge`, with a
+  default of `nil`, so calls compile unchanged. A reference to the
+  initializer as a function, by its five argument labels or as a
+  five-argument function type, does not: wrap the call in a closure, or
+  add `maxAge:` to the labels and the type
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
 - New: the `maxAge` parameter of `FfiAuthorizationOptions` (default `nil`)
   and `withAuthorizationResponseIssRequired()` (see
   [Service configuration](#service-configuration)).
