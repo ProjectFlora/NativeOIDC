@@ -6,22 +6,7 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
-### Changes
-
-- `max_age` is now a first-class authorization request parameter: Rust
-  `AuthorizationRequest::with_max_age` and UniFFI
-  `FfiAuthorizationOptions.maxAge` in Swift and Kotlin (`nil` or `null`, the
-  default, leaves it unset), or
-  `"max_age_seconds": 300` in the Windows authorize request JSON (older DLLs
-  ignore the key). When set, the library sends `max_age` in the authorization
-  request and, after code exchange, rejects the response unless the ID Token
-  contains an `auth_time` claim no older than `max_age` seconds plus the
-  library's clock-skew leeway. A token response without an ID Token is
-  rejected. Refresh is unaffected: the check runs only on code exchange,
-  because `auth_time` keeps the original authentication time across refreshes.
-  Previously `max_age` could only be sent as an additional parameter, so
-  passing `max_age` through `additional_parameters` is now rejected
-  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
+## [0.11.0] - 2026-12-11
 
 ### Security
 
@@ -65,6 +50,33 @@ interoperability testing and support policies are still evolving. Each release r
   is unchanged
   ([#366](https://github.com/ProjectFlora/NativeOIDC/issues/366)).
 
+### Added
+
+- `max_age` is now a first-class authorization request parameter: Rust
+  `AuthorizationRequest::with_max_age` and UniFFI
+  `FfiAuthorizationOptions.maxAge` in Swift and Kotlin (`nil` or `null`, the
+  default, leaves it unset), or
+  `"max_age_seconds": 300` in the Windows authorize request JSON (older DLLs
+  ignore the key). When set, the library sends `max_age` in the authorization
+  request and, after code exchange, rejects the response unless the ID Token
+  contains an `auth_time` claim no older than `max_age` seconds plus the
+  library's clock-skew leeway. A token response without an ID Token is
+  rejected. Refresh is unaffected: the check runs only on code exchange,
+  because `auth_time` keeps the original authentication time across refreshes.
+  Previously `max_age` could only be sent as an additional parameter, so
+  passing `max_age` through `additional_parameters` is now rejected
+  ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)).
+
+### Fixed
+
+- A client registration error response with an empty `error` code, a
+  non-string `error_description`, or an `error_uri` that is not a string or
+  contains a space is no longer reported as the provider's error: `register`
+  reports the HTTP status instead, as it already did for an unusable body.
+  The token and authorization callback error responses already applied
+  these rules; all three now share one parser
+  ([#322](https://github.com/ProjectFlora/NativeOIDC/issues/322)).
+
 ### Changed
 
 - The Swift package's `NativeOIDC` target builds in the Swift 6 language
@@ -79,6 +91,57 @@ interoperability testing and support policies are still evolving. Each release r
   closures (the Swift 6 fix in
   [mozilla/uniffi-rs#2943](https://github.com/mozilla/uniffi-rs/pull/2943))
   ([#133](https://github.com/ProjectFlora/NativeOIDC/issues/133)).
+
+### Distribution
+
+- Published as a regular GitHub Release while remaining a pre-1.0 version,
+  with the Apple XCFramework, Android AAR, Windows DLL/C ABI package, the
+  documentation set, and SHA-256 checksums. The Android library is published
+  to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:0.11.0`.
+- Compatibility: the public API only gains additions; no name is removed or
+  renamed, and the authentication-state JSON and the Windows C ABI are
+  unchanged. Behavior changes for existing callers: `max_age` passed through
+  `additional_parameters` is rejected, the Swift and Kotlin string forms of
+  the generated types redact secrets, and the Swift package target builds in
+  the Swift 6 language mode. The
+  [shared user guide](docs/user-guide.md#migrating-from-v0100) and the Swift
+  and Kotlin guides describe the changes for v0.10.0 users.
+- The Apple release archive is built and validated with Xcode 27.2 on the
+  `xcode-27` runner image. The iOS 18 deployment minimum is still validated
+  against the same archive with Xcode 26.6 and an iOS 18.6 runtime, and
+  publishing requires that check
+  ([#360](https://github.com/ProjectFlora/NativeOIDC/issues/360)).
+- The Maven Central publication and the published release consumer
+  validation check every downloaded release asset against exactly one
+  `SHA256SUMS` line whose file name equals the asset name
+  ([#367](https://github.com/ProjectFlora/NativeOIDC/issues/367)).
+
+### Documentation
+
+- The shared user guide and each language guide list the values that
+  contain tokens or provider text, what prints them, and what to log
+  instead. The Windows request types that hold a token or an ID Token hint
+  no longer derive `Debug`
+  ([#266](https://github.com/ProjectFlora/NativeOIDC/issues/266)).
+- The shared user guide and each language guide say that the host must
+  check `token_type` case-insensitively against `Bearer` before using the
+  access token, because the library stores the value unchanged and never
+  uses the access token itself
+  ([#267](https://github.com/ProjectFlora/NativeOIDC/issues/267)).
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
 
 ## [0.10.0] - 2026-12-08
 
