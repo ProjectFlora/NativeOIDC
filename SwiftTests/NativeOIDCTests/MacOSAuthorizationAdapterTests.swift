@@ -315,6 +315,148 @@
       }
     }
 
+    // MARK: - Redirect template validation (docs/loopback-callback.md)
+
+    /// The accepted form `http://127.0.0.1/<path>[?<query>]`: the listener
+    /// starts and the bound port is substituted into the redirect URI. The
+    /// opener records that URI and then fails, so no token exchange runs.
+    @MainActor
+    func testRedirectTemplateAcceptsIPv4LoopbackWithoutPort() async throws {
+      let cases: [(template: String, path: String, query: String?)] = [
+        ("http://127.0.0.1/oauth/callback", "/oauth/callback", nil),
+        // An empty path becomes `/`.
+        ("http://127.0.0.1", "/", nil),
+        ("http://127.0.0.1/oauth/callback?tenant=a", "/oauth/callback", "tenant=a"),
+      ]
+      for testCase in cases {
+        let opened = OpenedRedirects()
+        let adapter = MacOSAuthorizationAdapter { url in
+          opened.uris.append(try Self.redirectURI(in: url))
+          throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
+        }
+        do {
+          _ = try await adapter.authorize(
+            configuration: try Self.unreachableConfiguration(),
+            options: Self.authorizationOptions(redirectURI: testCase.template),
+            transport: URLSessionNativeHttpTransport())
+          XCTFail("\(testCase.template): authorization succeeded without a browser")
+        } catch MacOSAuthorizationAdapterError.browserCouldNotBeOpened {
+        }
+        XCTAssertEqual(opened.uris.count, 1, testCase.template)
+        let redirect = try XCTUnwrap(
+          opened.uris.first.flatMap(URLComponents.init(string:)), testCase.template)
+        XCTAssertEqual(redirect.scheme, "http", testCase.template)
+        XCTAssertEqual(redirect.host, "127.0.0.1", testCase.template)
+        XCTAssertNotNil(redirect.port, testCase.template)
+        XCTAssertEqual(redirect.percentEncodedPath, testCase.path, testCase.template)
+        XCTAssertEqual(redirect.percentEncodedQuery, testCase.query, testCase.template)
+      }
+    }
+
+    /// The rejected forms the specification lists, plus the macOS side of
+    /// D11 (explicit default port) and D12 (another spelling of 127.0.0.1).
+    /// Each is rejected before the listener starts, so the browser is never
+    /// opened.
+    @MainActor
+    func testRedirectTemplateRejectsFormsTheSpecificationRejects() async throws {
+      let templates = [
+        "http://localhost/oauth/callback",
+        "http://[::1]/oauth/callback",
+        "http://127.0.0.2/oauth/callback",
+        "http://192.0.2.1/oauth/callback",
+        "https://127.0.0.1/oauth/callback",
+        "http://127.0.0.1:8080/oauth/callback",
+        "http://user@127.0.0.1/oauth/callback",
+        "http://user:secret@127.0.0.1/oauth/callback",
+        "http://127.0.0.1/oauth/callback#fragment",
+        // D11: macOS rejects the explicit default port; Windows accepts it.
+        "http://127.0.0.1:80/oauth/callback",
+        // D12: macOS compares the host as written; Windows canonicalizes it.
+        "http://127.1/oauth/callback",
+      ]
+      let opened = OpenedRedirects()
+      let adapter = MacOSAuthorizationAdapter { url in
+        opened.uris.append((try? Self.redirectURI(in: url)) ?? url.absoluteString)
+        throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
+      }
+      for template in templates {
+        do {
+          _ = try await adapter.authorize(
+            configuration: try Self.unreachableConfiguration(),
+            options: Self.authorizationOptions(redirectURI: template),
+            transport: URLSessionNativeHttpTransport())
+          XCTFail("\(template): authorization succeeded")
+        } catch MacOSAuthorizationAdapterError.invalidLoopbackRedirectURI {
+        } catch {
+          XCTFail("\(template): expected invalidLoopbackRedirectURI, got \(error)")
+        }
+      }
+      XCTAssertEqual(opened.uris, [], "a rejected template opened the browser")
+    }
+
+    // MARK: - Read threshold (docs/loopback-callback.md, "Routing a request")
+
+    /// A request that reaches the 16 KiB read threshold without `\r\n\r\n`
+    /// gets `400` and the wait continues, even though its path matches. A
+    /// request whose terminator arrives in the read that takes the total past
+    /// 16 KiB is still parsed and completes the wait.
+    func testReadThresholdRejectsUnterminatedRequestAndParsesTerminatorInFinalRead() async throws {
+      let threshold = 16 * 1024
+      let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      // Bounds the callback wait so that a regression fails the test instead
+      // of hanging the suite.
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      do {
+        // Exactly the threshold, so the listener reads every byte sent and
+        // the close after the response does not reset the connection.
+        let oversizePrefix = "GET /oauth/callback?code=oversize&state=s HTTP/1.1\r\nX-Padding: "
+        let oversize =
+          oversizePrefix + String(repeating: "a", count: threshold - oversizePrefix.utf8.count)
+        XCTAssertEqual(oversize.utf8.count, threshold)
+        XCTAssertNil(oversize.range(of: "\r\n\r\n"))
+        let oversizeSocket = try Self.openSocket(port: port, request: oversize)
+        defer { Darwin.close(oversizeSocket) }
+        let oversizeResponse = try Self.readResponse(from: oversizeSocket)
+        XCTAssertTrue(
+          oversizeResponse.hasPrefix("HTTP/1.1 400"),
+          "response was: \(oversizeResponse.prefix(80))")
+
+        // The first part stays below the threshold. After it has been read,
+        // the second part takes the total past 16 KiB and carries the
+        // terminator, so the request must still be parsed.
+        let prefix =
+          "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nX-Padding: "
+        let firstPartSize = threshold - 384
+        let first = prefix + String(repeating: "b", count: firstPartSize - prefix.utf8.count)
+        let second = String(repeating: "b", count: 496) + "\r\n\r\n"
+        XCTAssertLessThan(first.utf8.count, threshold)
+        XCTAssertGreaterThan(first.utf8.count + second.utf8.count, threshold)
+        let socket = try Self.openSocket(port: port, request: first)
+        defer { Darwin.close(socket) }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        try Self.sendAll(socket: socket, second)
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+
+      let callback = URLComponents(string: try await callbackTask.value)
+      XCTAssertEqual(callback?.path, "/oauth/callback")
+      XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "final-read")
+    }
+
     // MARK: - Helpers
 
     @MainActor
@@ -322,13 +464,26 @@
       var uris: [String] = []
     }
 
-    private static let options = FfiAuthorizationOptions(
-      clientId: "macos-smoke-client",
-      redirectUri: "http://127.0.0.1/oauth/callback",
-      scopes: ["profile"],
-      additionalParameters: [],
-      additionalTokenParameters: []
-    )
+    private static let options = authorizationOptions(redirectURI: "http://127.0.0.1/oauth/callback")
+
+    private static func authorizationOptions(redirectURI: String) -> FfiAuthorizationOptions {
+      FfiAuthorizationOptions(
+        clientId: "macos-smoke-client",
+        redirectUri: redirectURI,
+        scopes: ["profile"],
+        additionalParameters: [],
+        additionalTokenParameters: []
+      )
+    }
+
+    /// Endpoints that are never contacted: the template tests end before the
+    /// token exchange.
+    private static func unreachableConfiguration() throws -> FfiServiceConfiguration {
+      try FfiServiceConfiguration(
+        authorizationEndpoint: "https://idp.example/authorize",
+        tokenEndpoint: "https://idp.example/token"
+      )
+    }
 
     private static func configuration(base: String) throws -> FfiServiceConfiguration {
       try FfiServiceConfiguration(
@@ -401,6 +556,14 @@
         throw URLError(.networkConnectionLost)
       }
       return socket
+    }
+
+    private static func sendAll(socket: Int32, _ text: String) throws {
+      let bytes = Array(text.utf8)
+      let sent = bytes.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, $0.count, 0) }
+      guard sent == bytes.count else {
+        throw URLError(.networkConnectionLost)
+      }
     }
 
     /// Reads everything the peer sends until it closes the connection,
