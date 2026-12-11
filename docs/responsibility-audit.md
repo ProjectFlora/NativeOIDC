@@ -160,7 +160,7 @@ scripts to CI jobs, so a new file must be added to its mapping.
   `NWListener`). 4 changes
 - Shared specification: [loopback-callback.md](loopback-callback.md), 12
   changes. It already lists where the two disagree (D1–D12) and where tests
-  are missing
+  were missing
 
 ### Options
 
@@ -181,6 +181,9 @@ Two parts are worth doing now:
   and neither OS has a test for the threshold. Adding them changes no
   behavior. **Split** —
   [#365](https://github.com/ProjectFlora/NativeOIDC/issues/365).
+  **Done:** both OSes now test the template cases and the read threshold
+  from the specification, asserting each OS's side of D11 and D12, and
+  [loopback-callback.md](loopback-callback.md) maps each case to its test.
 - **D1 and D2 on macOS.** The macOS listener has no header timeout and no
   connection limit, so a local process can hold any number of connections
   open for the whole operation. Windows bounds both. The callback still
