@@ -298,8 +298,8 @@ pub unsafe extern "C" fn native_oidc_windows_cancellation_free(
 /// `authorization_endpoint` and `token_endpoint`, plus `client_id`,
 /// `redirect_uri`, and `scopes`. Optional `additional_parameters` and
 /// `additional_token_parameters` fields are arrays of `{ "name", "value" }`
-/// objects. With explicit endpoints, set both `issuer` and `jwks_uri` to
-/// validate OIDC ID Tokens.
+/// objects; names must be unique within each array. With explicit endpoints,
+/// set both `issuer` and `jwks_uri` to validate OIDC ID Tokens.
 /// The redirect URI must be an unported `http://127.0.0.1` URI. The adapter
 /// chooses an available port, starts a loopback listener, and opens the system
 /// browser. Call this function on a worker thread; use the cancellation handle

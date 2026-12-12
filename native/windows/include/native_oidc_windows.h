@@ -52,7 +52,8 @@ native_oidc_windows_cancellation_free(NativeOidcWindowsCancellationHandle *handl
  * Blocks until authorization completes or is cancelled. Pass a UTF-8 JSON
  * request with either issuer discovery or authorization_endpoint and
  * token_endpoint, plus client_id, redirect_uri, scopes, and optional
- * additional_parameters / additional_token_parameters arrays.
+ * additional_parameters / additional_token_parameters arrays; names must be
+ * unique within each array.
  */
 NATIVE_OIDC_WINDOWS_API NativeOidcWindowsResult *
 native_oidc_windows_authorize(
