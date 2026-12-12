@@ -176,7 +176,15 @@ mod tests {
                         break;
                     }
                     let _ = stream.flush();
-                    let _ = release_receiver.recv_timeout(Duration::from_millis(200));
+                    // A release that arrives during the pause is consumed by
+                    // `recv_timeout`; break on it (or on the sender closing)
+                    // instead of discarding it, so the server always stops on
+                    // the release signal rather than on the next failed write.
+                    match release_receiver.recv_timeout(Duration::from_millis(200)) {
+                        Ok(()) => break,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    }
                 }
             } else {
                 let _ = release_receiver.recv_timeout(Duration::from_secs(5));
@@ -328,7 +336,9 @@ mod tests {
         .await
         .unwrap();
         wait_until_accepted(accepted).await;
-        release.send(()).unwrap();
+        // Best effort: the server may already have exited after the client
+        // disconnected, in which case the channel is closed.
+        let _ = release.send(());
         server.join().unwrap();
 
         assert!(matches!(result, Err(AuthError::Transport)));
