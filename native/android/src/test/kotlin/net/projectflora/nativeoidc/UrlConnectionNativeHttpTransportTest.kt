@@ -363,6 +363,60 @@ class UrlConnectionNativeHttpTransportTest {
                 }
             }
         }
+
+    @Test
+    fun hostCancellationDuringPartialBodyReadReturnsCancelled() =
+        runBlocking {
+            // Regression for the cancellation's ordering: when the host
+            // cancels while the worker is reading a body, the transport must
+            // return `Cancelled` — never the truncated body. The server
+            // trickles one byte every 200 ms, so the worker is still reading
+            // when the cancel lands; the watcher must claim the result before
+            // signalling the reader to stop, or the worker can wake with the
+            // bytes received so far and win the completion CAS with a
+            // truncated response.
+            val headersAndPartialBody =
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
+            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
+            val transport = UrlConnectionNativeHttpTransport(30_000)
+            val cancellation = TestCancellationHandle()
+            val uncaught = ConcurrentLinkedQueue<Throwable>()
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            withUncaughtWorkerExceptions(uncaught, previousHandler) {
+                try {
+                    val pendingRequest =
+                        async {
+                            try {
+                                transport.execute(request(server.url), cancellation)
+                            } catch (error: FfiException) {
+                                error
+                            }
+                        }
+                    assertTrue(
+                        withContext(Dispatchers.IO) {
+                            server.received.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    // The worker is now reading the (trickling) body; cancel
+                    // the host while it does.
+                    cancellation.cancel()
+
+                    val result = withTimeout(10_000) { pendingRequest.await() }
+                    assertTrue(result is FfiException.Cancelled)
+
+                    assertTrue(
+                        "the server never observed the client disconnect",
+                        withContext(Dispatchers.IO) {
+                            server.disconnected.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    assertNoUncaughtWorkerExceptions(uncaught)
+                } finally {
+                    server.close()
+                }
+            }
+        }
+
     private fun request(url: String) =
         FfiHttpRequest(
             method = "GET",

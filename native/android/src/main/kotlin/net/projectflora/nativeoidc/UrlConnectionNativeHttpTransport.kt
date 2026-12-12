@@ -98,13 +98,14 @@ class UrlConnectionNativeHttpTransport internal constructor(
             val cancellationWatcher =
                 cancellationScope.launch {
                     cancellation.cancelled()
-                    stopReading.complete(Unit)
-                    // Deliver the result here, on the bookkeeping thread: the
-                    // request's worker may be queued on a saturated I/O pool
-                    // and never run, in which case it cannot deliver
-                    // `Cancelled` itself. The CAS in `complete` makes the
-                    // race with the worker and the deadline harmless.
+                    // Claim the result before signalling the reader to stop:
+                    // the worker can be woken by `stopReading` and exit its
+                    // body read with the bytes received so far, and a truncated
+                    // body must not win the completion CAS instead of
+                    // `Cancelled`. The timeout path already claims before
+                    // stopping; do the same here.
                     complete(Result.failure(FfiException.Cancelled()))
+                    stopReading.complete(Unit)
                     disconnect(connection)
                 }
             continuation.invokeOnCancellation {
