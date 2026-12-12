@@ -150,6 +150,18 @@ using ProjectFlora.NativeOidc;
 namespace MyApp;
 ```
 
+### Migrating from v0.11.0
+
+The .NET wrapper calls and the state JSON are unchanged. The change that
+applies to every surface (the 60-second per-request deadline) is in the
+[shared user guide](user-guide.md#migrating-from-v0110). In the .NET wrapper:
+
+- HTTP requests that previously waited indefinitely on a stalled provider now
+  fail after 60 seconds with the transport failure `InvalidOperationException`,
+  like any HTTP or network failure. The request is not retried, and the
+  timeout does not cancel the operation's cancellation. No method, exception
+  type, or request JSON key changes.
+
 ### Migrating from v0.10.0
 
 The .NET wrapper calls and the state JSON are unchanged. The changes that apply to every
@@ -1013,11 +1025,19 @@ Names must be unique in each array. A rejected parameter throws
 - Cancellation makes the native call return as soon as the current step
   notices it. It cannot undo a request the provider already processed, and
   it cannot close the browser.
-- The host owns every timeout. Authorization and end-session with a
-  post-logout redirect wait for the browser indefinitely. Choose a timeout
-  that leaves time to sign in (the examples use five minutes). Use a linked
-  `CancellationTokenSource` with `CancelAfter`, as `AuthClient` does, so
-  that the timeout and the user's cancellation stop the same call.
+- The host owns the timeouts for waiting on the user. Authorization and
+  end-session with a post-logout redirect wait for the browser indefinitely.
+  Choose a timeout that leaves time to sign in (the examples use five
+  minutes). Use a linked `CancellationTokenSource` with `CancelAfter`, as
+  `AuthClient` does, so that the timeout and the user's cancellation stop
+  the same call.
+- HTTP requests run through the library's built-in transport, which bounds
+  each request with a 60-second overall deadline, from dispatch through
+  reading the complete response body. A response that does not complete in
+  time fails with the transport failure `InvalidOperationException`, like
+  any HTTP or network failure, and the request is not retried. A
+  `CancellationToken` that fires before the deadline still throws
+  `OperationCanceledException`.
 - The task completes only after the native call has returned, so awaiting
   it is enough before exiting. Do not abandon a running task at shutdown;
   cancel it and await it.

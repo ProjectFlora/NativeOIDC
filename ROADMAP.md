@@ -104,8 +104,10 @@ This roadmap tracks work remaining for the initial scope in
   `authorization_response_iss_required` in the Windows authorize request;
   RFC 9207 §2.4 allows a static configuration). Explicit
   cancellation and platform-reported user dismissal return `Cancelled` and
-  clean up listeners and active work. There is no implicit timeout; the host
-  owns timeout policy.
+  clean up listeners and active work. There is no implicit timeout for
+  waiting on the user; the host owns that timeout policy. (HTTP requests
+  through the built-in transports are separately bounded by a 60-second
+  per-request deadline, enforced in the transports rather than here.)
 - **Cancellation contract:** Expose an explicit, idempotent operation
   cancellation handle and a distinct cancellation result; propagate
   cancellation to active work where supported.

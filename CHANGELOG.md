@@ -6,6 +6,24 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Changed
+
+- The built-in HTTP transports on all platforms now enforce a 60-second
+  overall deadline per request, from dispatch through reading the complete
+  response body. A response that does not complete within the deadline
+  fails with the existing transport failure error (Rust
+  `AuthError::Transport`; `TransportFailure` on the Swift and Kotlin
+  UniFFI surfaces; the Windows C ABI reports the same error text through
+  the Rust transport). Before, the same request waited indefinitely on
+  Windows and Android, or up to 7 days on Apple. Browser authorization and
+  callback waiting are unchanged (the host keeps its own timeout policy for
+  waiting on the user), a host cancellation before the deadline still
+  returns the existing cancellation error, custom transports keep control
+  of their own timeouts, and failed requests are not retried. The deadline
+  is fixed at 60 seconds; a host that needs a different bound implements a
+  custom transport
+  ([#333](https://github.com/ProjectFlora/NativeOIDC/issues/333)).
+
 ### Fixed
 
 - The Windows authorize operation now rejects duplicate names in

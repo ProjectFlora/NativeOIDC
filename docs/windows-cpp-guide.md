@@ -164,6 +164,18 @@ using winrt::Windows::Data::Json::JsonValue;
 using winrt::Windows::Data::Json::JsonValueType;
 ```
 
+### Migrating from v0.11.0
+
+The C ABI and the state JSON are unchanged. The change that applies to every
+surface (the 60-second per-request deadline) is in the [shared user
+guide](user-guide.md#migrating-from-v0110). In the Windows C API:
+
+- HTTP requests that previously waited indefinitely on a stalled provider now
+  fail after 60 seconds with the error status and the transport failure
+  diagnostic text, like any HTTP or network failure. The request is not
+  retried, and the timeout does not cancel the operation's cancellation
+  handle. No function, status, or request JSON key changes.
+
 ### Migrating from v0.10.0
 
 The C ABI and the state JSON are unchanged. The changes that apply to every
@@ -1095,9 +1107,16 @@ result before the browser opens.
 - Cancellation makes the blocking call return with the cancelled status as
   soon as the current step notices it. It cannot undo a request the
   provider already processed, and it cannot close the browser.
-- The host owns every timeout. Authorization and end-session with a
-  post-logout redirect wait for the browser indefinitely. Choose a timeout
-  that leaves time to sign in (the example uses five minutes).
+- The host owns the timeouts for waiting on the user. Authorization and
+  end-session with a post-logout redirect wait for the browser indefinitely.
+  Choose a timeout that leaves time to sign in (the example uses five
+  minutes).
+- HTTP requests run through the library's built-in transport, which bounds
+  each request with a 60-second overall deadline, from dispatch through
+  reading the complete response body. A response that does not complete in
+  time fails with the error status and diagnostic text of an HTTP or network
+  failure, and the request is not retried. A host cancellation before the
+  deadline returns the cancelled status.
 - After cancelling, always wait for the call to return before freeing the
   handle or exiting. `OperationRun`'s destructor does this.
 

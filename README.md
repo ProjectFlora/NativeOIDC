@@ -42,7 +42,12 @@ and Windows.
   implementation by default and the option for native adapters to provide
   their own transport. Rust callers provide the Tokio runtime used by the
   default transport. The supplied Swift/Kotlin HTTP transports disable platform
-  HTTP caching; JWKS caching and freshness are handled by the Rust core.
+  HTTP caching; JWKS caching and freshness are handled by the Rust core. The
+  supplied transports also bound every request with a 60-second overall
+  deadline, from dispatch through reading the complete response body; a
+  response that does not complete in time fails with the platform's transport
+  failure, and a host that needs a different bound supplies a custom
+  transport.
 - Use the external browser for authorization; do not embed the flow in a
   WebView.
 - Keep OAuth/OIDC protocol handling in the shared Rust core.

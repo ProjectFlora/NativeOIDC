@@ -136,6 +136,21 @@ Generated objects such as `FfiServiceConfiguration` and
 `FfiAuthenticationState` hold native resources. They implement
 `AutoCloseable`; call `close()` (or `use { }`) when you no longer need one.
 
+### Migrating from v0.11.0
+
+The change that applies to every surface (the 60-second per-request
+deadline) is in the [shared user guide](user-guide.md#migrating-from-v0110).
+In Kotlin code:
+
+- `UrlConnectionNativeHttpTransport` bounds every request with a 60-second
+  overall deadline. A stalled provider response that previously hung the
+  request indefinitely now fails with `FfiException.TransportFailure` after
+  60 seconds. The request is not retried, and the timeout does not mark the
+  shared host cancellation handle cancelled.
+- The public no-argument constructor is unchanged; a host that needs a
+  different bound supplies a custom transport. Authorization and callback
+  waiting, and custom transports, are unchanged.
+
 ### Migrating from v0.10.0
 
 The changes that apply to every surface (`max_age`, registration errors, and
@@ -231,8 +246,15 @@ whether the configuration requires `iss` (see the
 
 `UrlConnectionNativeHttpTransport` is the supplied `NativeHttpTransport`. It
 does not follow HTTP redirects, disables HTTP caching, and disconnects the
-active request when its cancellation handle fires. A custom transport must do
-the same (see the [shared guide](user-guide.md#configure-a-native-public-client)).
+active request when its cancellation handle fires. It also bounds every
+request with a 60-second overall deadline, from dispatch through reading the
+complete response body: a response that does not complete in time fails with
+`FfiException.TransportFailure`, the request is not retried, and the shared
+host cancellation handle is left uncancelled. A custom transport must do the
+same for redirects, caching, and cancellation (see the [shared
+guide](user-guide.md#configure-a-native-public-client)); a host that needs a
+different bound supplies one, because the supplied transport's deadline is
+fixed.
 
 ### Callback activity, App Links, and custom-scheme fallback
 
@@ -670,7 +692,8 @@ they surface differently:
   wait and core request, and `authorize` throws `FfiException.Cancelled`.
 
 Launch authorization in a scope tied to the UI (for example
-`lifecycleScope`). The library sets no timeout; apply your own.
+`lifecycleScope`). The library sets no timeout for waiting on the user; apply
+your own.
 `withTimeoutOrNull` returns `null` when its own timeout expires and still
 propagates cancellation from the caller, including a caller's shorter
 timeout:
@@ -692,6 +715,13 @@ Other cancellation rules:
   take an explicit `FfiCancellationHandle`. Call `cancel()` on it to stop the
   operation; the result is `FfiException.Cancelled`. A cancelled handle stays
   cancelled, so create a new one per operation.
+- HTTP requests through `UrlConnectionNativeHttpTransport` are bounded by a
+  60-second overall deadline, from dispatch through reading the complete
+  response body. A response that does not complete in time fails with
+  `FfiException.TransportFailure` and is not retried, and the timeout does
+  not mark the shared host cancellation handle cancelled. That is the only
+  library-owned timeout; waiting on the user during authorization is host-
+  owned, and a custom transport keeps control of its own timeouts.
 - Cancellation does not close the Custom Tab and cannot undo a request the
   provider already processed.
 - Closing the Custom Tab from inside does not notify the application, so
