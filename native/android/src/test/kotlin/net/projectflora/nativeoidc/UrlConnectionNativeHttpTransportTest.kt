@@ -370,14 +370,14 @@ class UrlConnectionNativeHttpTransportTest {
             // Regression for the cancellation's ordering: when the host
             // cancels while the worker is reading a body, the transport must
             // return `Cancelled` — never the truncated body. The server
-            // trickles one byte every 200 ms, so the worker is still reading
-            // when the cancel lands; the watcher must claim the result before
-            // signalling the reader to stop, or the worker can wake with the
-            // bytes received so far and win the completion CAS with a
-            // truncated response.
+            // holds the connection after sending the headers and first chunk,
+            // so the worker is still reading when the cancel lands; the
+            // watcher must claim the result before signalling the reader to
+            // stop, or the worker can wake with the bytes received so far and
+            // win the completion CAS with a truncated response.
             val headersAndPartialBody =
                 "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
-            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
+            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), gate = true)
             val transport = UrlConnectionNativeHttpTransport(30_000)
             val cancellation = TestCancellationHandle()
             val uncaught = ConcurrentLinkedQueue<Throwable>()
@@ -394,11 +394,15 @@ class UrlConnectionNativeHttpTransportTest {
                         }
                     assertTrue(
                         withContext(Dispatchers.IO) {
-                            server.received.await(5, TimeUnit.SECONDS)
+                            server.responseSent.await(5, TimeUnit.SECONDS)
                         },
                     )
-                    // The worker is now reading the (trickling) body; cancel
-                    // the host while it does.
+                    // Give the worker time to enter the body read loop and
+                    // consume the initial bytes before canceling.
+                    Thread.sleep(100)
+                    // The server is now holding the connection; the worker is
+                    // reading the (trickling) body. Cancel the host while it
+                    // does.
                     cancellation.cancel()
 
                     val result = withTimeout(10_000) { pendingRequest.await() }
@@ -520,11 +524,26 @@ private class TestCancellationHandle : FfiCancellationHandle(NoHandle) {
 private class LocalHttpServer(
     responses: List<String?>,
     private val drip: Boolean = false,
+    private val gate: Boolean = false,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val url: String = "http://127.0.0.1:${server.localPort}/start"
     val received = CountDownLatch(1)
     val disconnected = CountDownLatch(1)
+    
+    /**
+     * In gate mode, signals when the server has written the headers and first body chunk.
+     * The test uses this to synchronize before canceling, ensuring the worker has entered
+     * the body read loop.
+     */
+    val responseSent = CountDownLatch(1)
+    
+    /**
+     * In gate mode, controls when the server sends more body bytes. The test holds this
+     * latch closed to keep the worker's read blocked, then releases it to let the read proceed.
+     */
+    private val bodyGate = CountDownLatch(1)
+    
     private val worker =
         Thread {
             try {
@@ -543,6 +562,18 @@ private class LocalHttpServer(
                             socket.getOutputStream().use { output ->
                                 output.write(response.toByteArray(StandardCharsets.ISO_8859_1))
                                 output.flush()
+                                
+                                if (gate) {
+                                    // Signal that the initial response (headers + first chunk) has been sent.
+                                    responseSent.countDown()
+                                    // Wait for the test to release the gate before sending more bytes.
+                                    // This keeps the worker's read blocked while the gate is held.
+                                    try {
+                                        bodyGate.await()
+                                    } catch (_: InterruptedException) {
+                                    }
+                                }
+                                
                                 if (drip) {
                                     // One byte every 200 ms keeps the connection
                                     // and read timeouts from firing on their own;
