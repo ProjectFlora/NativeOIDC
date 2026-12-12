@@ -1,7 +1,9 @@
 package net.projectflora.nativeoidc
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -253,89 +255,99 @@ class UrlConnectionNativeHttpTransportTest {
         runBlocking {
             // Regression for the deadline's scheduling path: the watchdog
             // must fire even when every slot of the process-wide
-            // `Dispatchers.IO` pool is occupied by blocking reads. The
-            // trickling body below holds the request's own worker slot for
-            // the whole request (each successful read resets the read
-            // timeout, so no timeout frees it); the sleepers occupy the rest.
-            // A deadline that resumed on that pool could not run at all, and
-            // the request would hang past the overall deadline.
-            val headersAndPartialBody =
-                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
-            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
+            // `Dispatchers.IO` pool is held by other blocking work. The
+            // pool is filled *before* the request is dispatched, so the
+            // request's worker is queued and can never run, and no socket
+            // is even opened; only the deadline can end the request, and
+            // the deadline must not need a pool slot to fire. Against the
+            // previous scheduling (the watchdog on `Dispatchers.IO`) the
+            // request hung past the test bound, because its resume was
+            // queued behind the saturating sleepers.
             val transport = UrlConnectionNativeHttpTransport(1_000)
             val cancellation = TestCancellationHandle()
             val uncaught = ConcurrentLinkedQueue<Throwable>()
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
-            // Blocks its pool slot until released, then returns: a blocking
-            // read stand-in that never yields its slot on its own.
             val release = CountDownLatch(1)
             val running = AtomicInteger()
-            // kotlinx-coroutines 1.10 sizes `Dispatchers.IO` to
-            // `max(64, availableProcessors)`; the request's own worker takes
-            // one slot, so occupying the rest saturates the pool.
-            val poolSize = maxOf(64, Runtime.getRuntime().availableProcessors())
             withUncaughtWorkerExceptions(uncaught, previousHandler) {
                 try {
-                    val pendingRequest =
-                        async {
-                            try {
-                                transport.execute(request(server.url), cancellation)
-                            } catch (error: FfiException) {
-                                error
-                            }
-                        }
-                    assertTrue(
-                        withContext(Dispatchers.IO) {
-                            server.received.await(5, TimeUnit.SECONDS)
-                        },
-                    )
-                    // Saturate the pool; the extra sleepers queue until a
-                    // slot turns over.
-                    val sleepers =
-                        (1..(poolSize + 8)).map {
-                            async(Dispatchers.IO) {
-                                running.incrementAndGet()
+                    val sleepers = saturateIoPool(release, running)
+                    try {
+                        val pendingRequest =
+                            async {
                                 try {
-                                    release.await()
-                                } finally {
-                                    running.decrementAndGet()
+                                    transport.execute(request("http://127.0.0.1:1/start"), cancellation)
+                                } catch (error: FfiException) {
+                                    error
                                 }
                             }
-                        }
-                    val saturatedBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                    while (running.get() < poolSize - 1 && System.nanoTime() < saturatedBy) {
-                        Thread.sleep(25)
+                        val result = withTimeout(10_000) { pendingRequest.await() }
+                        assertTrue(result is FfiException.TransportFailure)
+                        assertFalse(cancellation.isCancelled())
+                    } finally {
+                        // Free the pool before the remaining steps so the
+                        // queued worker and the late cleanup can drain.
+                        release.countDown()
+                        sleepers.forEach { it.join() }
                     }
-                    assertTrue(
-                        "the I/O pool was not saturated (running=$running, poolSize=$poolSize)",
-                        running.get() >= poolSize - 1,
-                    )
-
-                    val result = withTimeout(10_000) { pendingRequest.await() }
-                    assertTrue(result is FfiException.TransportFailure)
-
-                    // Free the pool before the remaining assertions so the
-                    // late cleanup work can run.
-                    release.countDown()
-                    sleepers.forEach { it.join() }
-                    assertTrue(
-                        "the server never observed the client disconnect",
-                        withContext(Dispatchers.IO) {
-                            server.disconnected.await(5, TimeUnit.SECONDS)
-                        },
-                    )
-                    assertFalse(cancellation.isCancelled())
                     assertNoUncaughtWorkerExceptions(uncaught)
                 } finally {
                     // Must run even on failure: the queued sleepers block
                     // their pool slots until the latch releases, and
-                    // `runBlocking` waits for them.
+                    // `runBlocking` waits for its children to finish.
                     release.countDown()
-                    server.close()
                 }
             }
         }
 
+    @Test
+    fun hostCancellationCompletesAQueuedRequestWithoutTheIoPool() =
+        runBlocking {
+            // Regression for the cancellation's scheduling path: with every
+            // slot of the process-wide `Dispatchers.IO` pool held, a new
+            // request's worker is queued and can never run. When its shared
+            // cancellation handle is then cancelled, the request must still
+            // complete with `Cancelled` — delivered by the cancellation
+            // watcher on the bookkeeping thread alone — instead of staying
+            // pending past the deadline: the deadline path must not assume
+            // the queued worker delivered the cancellation result.
+            val transport = UrlConnectionNativeHttpTransport(30_000)
+            val cancellation = TestCancellationHandle()
+            val uncaught = ConcurrentLinkedQueue<Throwable>()
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            val release = CountDownLatch(1)
+            val running = AtomicInteger()
+            withUncaughtWorkerExceptions(uncaught, previousHandler) {
+                try {
+                    val sleepers = saturateIoPool(release, running)
+                    try {
+                        val pendingRequest =
+                            async {
+                                try {
+                                    transport.execute(request("http://127.0.0.1:1/start"), cancellation)
+                                } catch (error: FfiException) {
+                                    error
+                                }
+                            }
+                        cancellation.cancel()
+
+                        val result = withTimeout(10_000) { pendingRequest.await() }
+                        assertTrue(result is FfiException.Cancelled)
+                    } finally {
+                        // Free the pool before the remaining steps so the
+                        // queued worker and the late cleanup can drain.
+                        release.countDown()
+                        sleepers.forEach { it.join() }
+                    }
+                    assertNoUncaughtWorkerExceptions(uncaught)
+                } finally {
+                    // Must run even on failure: the queued sleepers block
+                    // their pool slots until the latch releases, and
+                    // `runBlocking` waits for its children to finish.
+                    release.countDown()
+                }
+            }
+        }
     private fun request(url: String) =
         FfiHttpRequest(
             method = "GET",
@@ -385,6 +397,40 @@ class UrlConnectionNativeHttpTransportTest {
             "an I/O worker or transport thread threw an uncaught exception after completing the request",
             uncaught.isEmpty(),
         )
+    }
+
+    /**
+     * Fills every slot of the process-wide `Dispatchers.IO` pool with
+     * coroutines that block on `release` (a blocking-read stand-in that
+     * never yields its slot on its own), and waits until the pool is full.
+     * The caller must release the latch and join the returned jobs before
+     * finishing, so the pool is free for the other tests.
+     */
+    private suspend fun CoroutineScope.saturateIoPool(
+        release: CountDownLatch,
+        running: AtomicInteger,
+    ): List<Job> {
+        val poolSize = maxOf(64, Runtime.getRuntime().availableProcessors())
+        val sleepers =
+            (1..(poolSize + 8)).map {
+                async(Dispatchers.IO) {
+                    running.incrementAndGet()
+                    try {
+                        release.await()
+                    } finally {
+                        running.decrementAndGet()
+                    }
+                }
+            }
+        val filledBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        while (running.get() < poolSize && System.nanoTime() < filledBy) {
+            Thread.sleep(25)
+        }
+        assertTrue(
+            "the I/O pool was not fully occupied (running=$running of $poolSize slots)",
+            running.get() >= poolSize,
+        )
+        return sleepers
     }
 }
 

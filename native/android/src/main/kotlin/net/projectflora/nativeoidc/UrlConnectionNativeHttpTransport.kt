@@ -34,18 +34,21 @@ private const val DEFAULT_REQUEST_DEADLINE_MILLIS = 60_000L
  * The implementation disconnects active connections when the coroutine or
  * shared cancellation handle is cancelled. Every request is bounded by a
  * 60-second overall deadline: finite connection and read timeouts act as
- * safeguards, and an independent watchdog completes the request with a
- * transport failure and disconnects the connection on expiry, releasing the
- * blocked I/O worker without touching the shared host cancellation handle.
- * The watchdog runs on a dedicated bookkeeping thread, not on the shared I/O
- * pool: a body that keeps delivering data holds a pool slot for the whole
- * request, so a deadline that resumed on that pool could not fire while the
- * pool was saturated. Connection cleanup is offloaded to a couple of cleanup
- * threads because `disconnect()` is a no-op while a response is still being
- * read. The result is delivered through one atomic completion path, so the
- * deadline, a worker outcome, and cancellation can race without resuming
- * the request twice. Platform HTTP caching is disabled; JWKS freshness is
- * controlled by the Rust core.
+ * safeguards, an independent watchdog completes the request with a transport
+ * failure on expiry, and the cancellation watcher completes it with a
+ * cancellation as soon as the shared handle is cancelled — either way the
+ * blocked I/O worker is released, even when the worker itself is queued on
+ * a saturated I/O pool and never runs, without the shared host cancellation
+ * handle being touched by a deadline. Both watchers run on a dedicated
+ * bookkeeping thread, not on the shared I/O pool: a body that keeps
+ * delivering data holds a pool slot for the whole request, so a deadline
+ * that resumed on that pool could not fire while the pool was saturated.
+ * Connection cleanup is offloaded to a couple of cleanup threads because
+ * `disconnect()` is a no-op while a response is still being read. The
+ * result is delivered through one atomic completion path, so the deadline,
+ * a worker outcome, and cancellation can race without resuming the request
+ * twice. Platform HTTP caching is disabled; JWKS freshness is controlled by
+ * the Rust core.
  */
 class UrlConnectionNativeHttpTransport internal constructor(
     private val requestDeadlineMillis: Long = DEFAULT_REQUEST_DEADLINE_MILLIS,
@@ -77,27 +80,33 @@ class UrlConnectionNativeHttpTransport internal constructor(
         // body that keeps delivering data would otherwise keep an I/O worker
         // blocked until its (finite) read timeout or until the deadline.
         val stopReading = CompletableDeferred<Unit>()
-        val cancellationWatcher =
-            cancellationScope.launch {
-                cancellation.cancelled()
-                stopReading.complete(Unit)
-                disconnect(connection)
-            }
 
         return suspendCancellableCoroutine { continuation ->
             // One atomic completion path: the I/O worker, the deadline
-            // watchdog, and cancellation can all race to finish the request,
-            // but only the first of them may resume the continuation. A
-            // second resume would throw, and the worker runs on a raw
-            // dispatched runnable outside coroutine exception handling, so a
-            // losing race would otherwise escape as an uncaught process-level
-            // exception.
+            // watchdog, and the cancellation watcher can all race to finish
+            // the request, but only the first of them may resume the
+            // continuation. A second resume would throw, and the worker runs
+            // on a raw dispatched runnable outside coroutine exception
+            // handling, so a losing race would otherwise escape as an
+            // uncaught process-level exception.
             val completed = AtomicBoolean(false)
             fun complete(result: Result<FfiHttpResponse>) {
                 if (completed.compareAndSet(false, true) && continuation.isActive) {
                     continuation.resumeWith(result)
                 }
             }
+            val cancellationWatcher =
+                cancellationScope.launch {
+                    cancellation.cancelled()
+                    stopReading.complete(Unit)
+                    // Deliver the result here, on the bookkeeping thread: the
+                    // request's worker may be queued on a saturated I/O pool
+                    // and never run, in which case it cannot deliver
+                    // `Cancelled` itself. The CAS in `complete` makes the
+                    // race with the worker and the deadline harmless.
+                    complete(Result.failure(FfiException.Cancelled()))
+                    disconnect(connection)
+                }
             continuation.invokeOnCancellation {
                 cancellation.cancel()
                 stopReading.complete(Unit)
@@ -118,13 +127,16 @@ class UrlConnectionNativeHttpTransport internal constructor(
                     delay(requestDeadlineMillis)
                     // The shared host cancellation handle is never touched: it
                     // belongs to the whole operation, and its other in-flight
-                    // requests must not see a cancellation. Resume the caller
-                    // with the deadline's error first, then signal the body
-                    // reader to stop, then make best-effort cleanup. If the
-                    // host cancellation already won, its result takes the
-                    // completion and the deadline error is not delivered on
-                    // top of it; the cleanup runs either way.
-                    if (!cancellation.isCancelled()) {
+                    // requests must not see a cancellation. Always deliver a
+                    // result on expiry: a transport failure, or `Cancelled`
+                    // if the host cancellation already won — the
+                    // cancellation watcher's delivery normally takes the CAS
+                    // and this is then a no-op, but the request must never
+                    // be left pending past the deadline. Then signal the body
+                    // reader to stop and make best-effort cleanup.
+                    if (cancellation.isCancelled()) {
+                        complete(Result.failure(FfiException.Cancelled()))
+                    } else {
                         complete(
                             Result.failure(FfiException.TransportFailure("HTTP request timed out")),
                         )
