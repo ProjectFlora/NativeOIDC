@@ -15,6 +15,7 @@ xcrun swift-format lint --strict \
     Sources/NativeOIDC/FfiErrorStringForms.swift \
     native/apple/MacOSAuthorizationFlowSmoke.swift \
     SwiftTests/NativeOIDCTests/MacOSAuthorizationAdapterTests.swift \
+    SwiftTests/NativeOIDCTests/URLSessionNativeHttpTransportTests.swift \
     native/apple/MacOSRealBrowserCheck.swift
 
 swift_file="$output_dir/swift/native_oidc.swift"

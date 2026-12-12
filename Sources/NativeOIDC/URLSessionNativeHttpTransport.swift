@@ -14,17 +14,37 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendab
 
 /// `URLSession`-based UniFFI transport that returns redirects without following them.
 public final class URLSessionNativeHttpTransport: NativeHttpTransport, @unchecked Sendable {
+  /// Overall per-request deadline: 60 seconds, from dispatch through reading
+  /// the complete response body.
+  internal static let requestDeadline: TimeInterval = 60
+
   private let redirectDelegate: NoRedirectDelegate
   private let session: URLSession
 
   /// Creates a transport with a copy of the supplied session configuration.
-  /// HTTP caching is disabled so JWKS freshness is controlled by the Rust core.
-  public init(configuration: URLSessionConfiguration = .ephemeral) {
+  /// HTTP caching is disabled so JWKS freshness is controlled by the Rust
+  /// core. Every request is bounded by the 60-second overall deadline:
+  /// `timeoutIntervalForResource` is set to it (as the configuration's
+  /// `urlCache` and `requestCachePolicy` are), while the inactivity timeout
+  /// (`timeoutIntervalForRequest`) is preserved as supplied. Hosts that need
+  /// a different bound should implement `NativeHttpTransport` themselves.
+  public convenience init(configuration: URLSessionConfiguration = .ephemeral) {
+    self.init(
+      configuration: configuration,
+      requestDeadline: URLSessionNativeHttpTransport.requestDeadline
+    )
+  }
+
+  internal init(
+    configuration: URLSessionConfiguration,
+    requestDeadline: TimeInterval
+  ) {
     let redirectDelegate = NoRedirectDelegate()
     self.redirectDelegate = redirectDelegate
     let transportConfiguration = configuration.copy() as! URLSessionConfiguration
     transportConfiguration.urlCache = nil
     transportConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    transportConfiguration.timeoutIntervalForResource = requestDeadline
     self.session = URLSession(
       configuration: transportConfiguration,
       delegate: redirectDelegate,
@@ -85,9 +105,14 @@ public final class URLSessionNativeHttpTransport: NativeHttpTransport, @unchecke
       )
     } catch {
       cancellationTask.cancel()
-      if cancellation.isCancelled() || Task.isCancelled || (error as? URLError)?.code == .cancelled
-      {
+      if cancellation.isCancelled() || Task.isCancelled {
         throw FfiError.Cancelled
+      }
+      // URLSession cancels a load that passes `timeoutIntervalForResource`
+      // and reports the cancellation even though the host never cancelled,
+      // so a `.cancelled` error with no host cancellation is the deadline.
+      if let urlError = error as? URLError, urlError.code == .cancelled {
+        throw FfiError.TransportFailure("HTTP request timed out")
       }
       throw FfiError.TransportFailure(error.localizedDescription)
     }
