@@ -8,6 +8,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.native_oidc.FfiCancellationHandle
@@ -150,6 +151,90 @@ class UrlConnectionNativeHttpTransportTest {
             }
         }
 
+    @Test
+    fun stalledResponseFailsWithTransportFailureAtTheDeadline() =
+        runBlocking {
+            val server = LocalHttpServer(responses = listOf(null))
+            val transport = UrlConnectionNativeHttpTransport(2_000)
+            val cancellation = TestCancellationHandle()
+            try {
+                val pendingRequest =
+                    async {
+                        try {
+                            transport.execute(request(server.url), cancellation)
+                        } catch (error: FfiException) {
+                            error
+                        }
+                    }
+                assertTrue(
+                    withContext(Dispatchers.IO) {
+                        server.received.await(5, TimeUnit.SECONDS)
+                    },
+                )
+
+                val result = withTimeout(10_000) { pendingRequest.await() }
+                assertTrue(result is FfiException.TransportFailure)
+
+                // The failed request must close the connection, releasing the
+                // blocked I/O worker.
+                assertTrue(
+                    "the server never observed the client disconnect",
+                    withContext(Dispatchers.IO) {
+                        server.disconnected.await(5, TimeUnit.SECONDS)
+                    },
+                )
+                // The timeout must not mark the shared host cancellation handle.
+                assertFalse(cancellation.isCancelled())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun tricklingBodyFailsWithTransportFailureAtTheDeadline() =
+        runBlocking {
+            // `Connection: close` keeps the JVM test deterministic: the test
+            // runs against `sun.net.www`, which parks a partially-read
+            // keep-alive body in its connection cache and never closes the
+            // socket from `close()`/`disconnect()` alone. A `close` response
+            // makes the stream close send the FIN the server can observe.
+            // (On Android's `HttpURLConnection`, a partially-read body is
+            // closed in either case.)
+            val headersAndPartialBody =
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
+            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
+            val transport = UrlConnectionNativeHttpTransport(2_000)
+            val cancellation = TestCancellationHandle()
+            try {
+                val pendingRequest =
+                    async {
+                        try {
+                            transport.execute(request(server.url), cancellation)
+                        } catch (error: FfiException) {
+                            error
+                        }
+                    }
+                assertTrue(
+                    withContext(Dispatchers.IO) {
+                        server.received.await(5, TimeUnit.SECONDS)
+                    },
+                )
+
+                val result = withTimeout(10_000) { pendingRequest.await() }
+                assertTrue(result is FfiException.TransportFailure)
+
+                assertTrue(
+                    "the server never observed the client disconnect",
+                    withContext(Dispatchers.IO) {
+                        server.disconnected.await(5, TimeUnit.SECONDS)
+                    },
+                )
+                assertFalse(cancellation.isCancelled())
+            } finally {
+                server.close()
+            }
+        }
+
     private fun request(url: String) =
         FfiHttpRequest(
             method = "GET",
@@ -175,10 +260,12 @@ private class TestCancellationHandle : FfiCancellationHandle(NoHandle) {
 
 private class LocalHttpServer(
     responses: List<String?>,
+    private val drip: Boolean = false,
 ) : AutoCloseable {
     private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
     val url: String = "http://127.0.0.1:${server.localPort}/start"
     val received = CountDownLatch(1)
+    val disconnected = CountDownLatch(1)
     private val worker =
         Thread {
             try {
@@ -192,14 +279,29 @@ private class LocalHttpServer(
                         }
                         received.countDown()
                         if (response == null) {
-                            while (socket.getInputStream().read() != -1) {
-                            }
+                            waitForClientDeparture(socket)
                         } else {
                             socket.getOutputStream().use { output ->
                                 output.write(response.toByteArray(StandardCharsets.ISO_8859_1))
                                 output.flush()
+                                if (drip) {
+                                    // One byte every 200 ms keeps the connection
+                                    // and read timeouts from firing on their own;
+                                    // only the overall deadline ends the request.
+                                    while (true) {
+                                        try {
+                                            output.write('0'.code)
+                                            output.flush()
+                                        } catch (_: IOException) {
+                                            break
+                                        }
+                                        Thread.sleep(200)
+                                    }
+                                }
                             }
+                            waitForClientDeparture(socket)
                         }
+                        disconnected.countDown()
                     }
                 }
             } catch (_: IOException) {
@@ -208,6 +310,19 @@ private class LocalHttpServer(
             isDaemon = true
             start()
         }
+
+    /**
+     * Waits for the client to go away. A clean close is an EOF; a client that
+     * aborts with unread data pending in its receive buffer sends a reset,
+     * which surfaces as an exception and also counts as departure.
+     */
+    private fun waitForClientDeparture(socket: java.net.Socket) {
+        try {
+            while (socket.getInputStream().read() != -1) {
+            }
+        } catch (_: IOException) {
+        }
+    }
 
     override fun close() {
         server.close()
