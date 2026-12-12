@@ -209,10 +209,10 @@ where
     if cancellation.is_cancelled() {
         return Err(AuthError::Cancelled.into());
     }
-    let transport = ReqwestTransport::new()?;
-    let configuration = authorization_configuration(&request, &transport, &cancellation).await?;
     ensure_unique_parameter_names(&request.additional_parameters)?;
     ensure_unique_parameter_names(&request.additional_token_parameters)?;
+    let transport = ReqwestTransport::new()?;
+    let configuration = authorization_configuration(&request, &transport, &cancellation).await?;
     let redirect_template = parse_redirect_template(&request.redirect_uri)?;
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
@@ -741,6 +741,38 @@ mod tests {
                     value: "none".to_owned(),
                 },
             ],
+            trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
+        };
+
+        assert!(matches!(
+            authorize_with_browser(request, CancellationHandle::new(), |_| Ok(())).await,
+            Err(WindowsOperationError::DuplicateParameter)
+        ));
+    }
+
+    #[tokio::test]
+    async fn authorize_rejects_duplicate_parameter_names_before_discovery() {
+        let request = WindowsAuthorizationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://127.0.0.1/oauth/callback".to_owned(),
+            scopes: vec!["openid".to_owned()],
+            max_age_seconds: None,
+            additional_parameters: vec![
+                WindowsParameter {
+                    name: "prompt".to_owned(),
+                    value: "login".to_owned(),
+                },
+                WindowsParameter {
+                    name: "prompt".to_owned(),
+                    value: "none".to_owned(),
+                },
+            ],
+            additional_token_parameters: Vec::new(),
             trusted_audiences: Vec::new(),
             authorization_response_iss_required: false,
         };
