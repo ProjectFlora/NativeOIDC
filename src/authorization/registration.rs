@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use http::{header, HeaderMap, HeaderValue, Method};
+use http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use url::Url;
@@ -120,8 +120,20 @@ impl ClientRegistrationRequest {
             response = transport.execute(request, cancellation.clone()) => response,
         }?;
         if !response.status.is_success() {
-            return Err(parse_registration_error(&response.body)
-                .unwrap_or(AuthError::HttpStatus(response.status)));
+            // Parse an OAuth error body only for 400 and 401, as the token,
+            // refresh, and revocation paths do. Any other non-2xx status, notably
+            // 429 and 503 from a proxy or gateway, keeps its status even when its
+            // body resembles an OAuth error, so a transient server error is not
+            // mistaken for a permanent client error.
+            if matches!(
+                response.status,
+                StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
+            ) {
+                if let Some(error) = parse_registration_error(&response.body) {
+                    return Err(error);
+                }
+            }
+            return Err(AuthError::HttpStatus(response.status));
         }
 
         parse_client_registration_response(&response.body)
@@ -471,6 +483,63 @@ mod tests {
                 code,
                 description: Some(description),
             }) if code == "invalid_client_metadata" && description == "request rejected"
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_registration_error_parsing_depends_on_the_status() {
+        let configuration = service_configuration()
+            .with_registration_endpoint(Url::parse("https://issuer.example/register").unwrap())
+            .unwrap();
+        let request = || {
+            ClientRegistrationRequest::new(
+                &configuration,
+                vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+            )
+            .unwrap()
+        };
+        // 400 and 401 parse the body as an OAuth error, as the token path does.
+        for status in [StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED] {
+            let transport = test_transport(
+                status,
+                br#"{"error":"invalid_client_metadata","error_description":"request rejected"}"#,
+            );
+            let result = request()
+                .register(&transport, CancellationHandle::new())
+                .await;
+            assert!(
+                matches!(result, Err(AuthError::ClientRegistrationServer { code, description: Some(description) })
+                    if code == "invalid_client_metadata" && description == "request rejected"),
+                "status {status} must parse the error body"
+            );
+        }
+
+        // Any other non-2xx status keeps its status, even when the body is
+        // shaped like an OAuth error, so a transient server error is not
+        // mistaken for a permanent client error.
+        for status in [403, 429, 500, 503] {
+            let status = StatusCode::from_u16(status).unwrap();
+            let transport = test_transport(
+                status,
+                br#"{"error":"invalid_client_metadata","error_description":"request rejected"}"#,
+            );
+            let result = request()
+                .register(&transport, CancellationHandle::new())
+                .await;
+            assert!(
+                matches!(result, Err(AuthError::HttpStatus(actual)) if actual == status),
+                "status {status} must report the HTTP status"
+            );
+        }
+
+        // A 500 with no body at all also reports the HTTP status.
+        let transport = test_transport(StatusCode::INTERNAL_SERVER_ERROR, b"");
+        let result = request()
+            .register(&transport, CancellationHandle::new())
+            .await;
+        assert!(matches!(
+            result,
+            Err(AuthError::HttpStatus(StatusCode::INTERNAL_SERVER_ERROR))
         ));
     }
 
