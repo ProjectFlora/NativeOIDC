@@ -20,6 +20,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -157,36 +158,42 @@ class UrlConnectionNativeHttpTransportTest {
             val server = LocalHttpServer(responses = listOf(null))
             val transport = UrlConnectionNativeHttpTransport(2_000)
             val cancellation = TestCancellationHandle()
-            try {
-                val pendingRequest =
-                    async {
-                        try {
-                            transport.execute(request(server.url), cancellation)
-                        } catch (error: FfiException) {
-                            error
+            val uncaught = ConcurrentLinkedQueue<Throwable>()
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            withUncaughtWorkerExceptions(uncaught, previousHandler) {
+                try {
+                    val pendingRequest =
+                        async {
+                            try {
+                                transport.execute(request(server.url), cancellation)
+                            } catch (error: FfiException) {
+                                error
+                            }
                         }
-                    }
-                assertTrue(
-                    withContext(Dispatchers.IO) {
-                        server.received.await(5, TimeUnit.SECONDS)
-                    },
-                )
+                    assertTrue(
+                        withContext(Dispatchers.IO) {
+                            server.received.await(5, TimeUnit.SECONDS)
+                        },
+                    )
 
-                val result = withTimeout(10_000) { pendingRequest.await() }
-                assertTrue(result is FfiException.TransportFailure)
+                    val result = withTimeout(10_000) { pendingRequest.await() }
+                    assertTrue(result is FfiException.TransportFailure)
 
-                // The failed request must close the connection, releasing the
-                // blocked I/O worker.
-                assertTrue(
-                    "the server never observed the client disconnect",
-                    withContext(Dispatchers.IO) {
-                        server.disconnected.await(5, TimeUnit.SECONDS)
-                    },
-                )
-                // The timeout must not mark the shared host cancellation handle.
-                assertFalse(cancellation.isCancelled())
-            } finally {
-                server.close()
+                    // The failed request must close the connection, releasing
+                    // the blocked I/O worker.
+                    assertTrue(
+                        "the server never observed the client disconnect",
+                        withContext(Dispatchers.IO) {
+                            server.disconnected.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    // The timeout must not mark the shared host cancellation
+                    // handle.
+                    assertFalse(cancellation.isCancelled())
+                    assertNoUncaughtWorkerExceptions(uncaught)
+                } finally {
+                    server.close()
+                }
             }
         }
 
@@ -205,33 +212,38 @@ class UrlConnectionNativeHttpTransportTest {
             val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
             val transport = UrlConnectionNativeHttpTransport(2_000)
             val cancellation = TestCancellationHandle()
-            try {
-                val pendingRequest =
-                    async {
-                        try {
-                            transport.execute(request(server.url), cancellation)
-                        } catch (error: FfiException) {
-                            error
+            val uncaught = ConcurrentLinkedQueue<Throwable>()
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            withUncaughtWorkerExceptions(uncaught, previousHandler) {
+                try {
+                    val pendingRequest =
+                        async {
+                            try {
+                                transport.execute(request(server.url), cancellation)
+                            } catch (error: FfiException) {
+                                error
+                            }
                         }
-                    }
-                assertTrue(
-                    withContext(Dispatchers.IO) {
-                        server.received.await(5, TimeUnit.SECONDS)
-                    },
-                )
+                    assertTrue(
+                        withContext(Dispatchers.IO) {
+                            server.received.await(5, TimeUnit.SECONDS)
+                        },
+                    )
 
-                val result = withTimeout(10_000) { pendingRequest.await() }
-                assertTrue(result is FfiException.TransportFailure)
+                    val result = withTimeout(10_000) { pendingRequest.await() }
+                    assertTrue(result is FfiException.TransportFailure)
 
-                assertTrue(
-                    "the server never observed the client disconnect",
-                    withContext(Dispatchers.IO) {
-                        server.disconnected.await(5, TimeUnit.SECONDS)
-                    },
-                )
-                assertFalse(cancellation.isCancelled())
-            } finally {
-                server.close()
+                    assertTrue(
+                        "the server never observed the client disconnect",
+                        withContext(Dispatchers.IO) {
+                            server.disconnected.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    assertFalse(cancellation.isCancelled())
+                    assertNoUncaughtWorkerExceptions(uncaught)
+                } finally {
+                    server.close()
+                }
             }
         }
 
@@ -242,6 +254,45 @@ class UrlConnectionNativeHttpTransportTest {
             headers = emptyList(),
             body = byteArrayOf(),
         )
+
+    /**
+     * The request's I/O worker runs on a raw dispatched runnable, outside
+     * coroutine exception handling: a regression that let two completion
+     * paths race would throw from that thread. On the JVM such an escape
+     * surfaces only through the thread's uncaught-exception handler, so this
+     * records escapes from the coroutine I/O pool for the duration of
+     * `block`.
+     */
+    private suspend fun withUncaughtWorkerExceptions(
+        uncaught: ConcurrentLinkedQueue<Throwable>,
+        previousHandler: Thread.UncaughtExceptionHandler?,
+        block: suspend () -> Unit,
+    ) {
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            if (thread.name.startsWith("DefaultDispatcher-worker")) {
+                uncaught.add(error)
+            } else {
+                previousHandler?.uncaughtException(thread, error)
+            }
+        }
+        try {
+            block()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+    }
+
+    private fun assertNoUncaughtWorkerExceptions(uncaught: ConcurrentLinkedQueue<Throwable>) {
+        // The `disconnected` latch counts from the server side when the
+        // worker closes its stream; the worker's own post-completion code
+        // (the completion race under test) runs a moment later on the same
+        // thread. Let it finish before asserting that it threw nothing.
+        Thread.sleep(500)
+        assertTrue(
+            "the I/O worker threw an uncaught exception after completing the request",
+            uncaught.isEmpty(),
+        )
+    }
 }
 
 private class TestCancellationHandle : FfiCancellationHandle(NoHandle) {
