@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -20,6 +21,7 @@ import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Overall per-request deadline: 60 seconds, from dispatch through reading
@@ -35,7 +37,12 @@ private const val DEFAULT_REQUEST_DEADLINE_MILLIS = 60_000L
  * safeguards, and an independent watchdog completes the request with a
  * transport failure and disconnects the connection on expiry, releasing the
  * blocked I/O worker without touching the shared host cancellation handle.
- * The result is delivered through one atomic completion path, so the
+ * The watchdog runs on a dedicated bookkeeping thread, not on the shared I/O
+ * pool: a body that keeps delivering data holds a pool slot for the whole
+ * request, so a deadline that resumed on that pool could not fire while the
+ * pool was saturated. Connection cleanup is offloaded to a couple of cleanup
+ * threads because `disconnect()` is a no-op while a response is still being
+ * read. The result is delivered through one atomic completion path, so the
  * deadline, a worker outcome, and cancellation can race without resuming
  * the request twice. Platform HTTP caching is disabled; JWKS freshness is
  * controlled by the Rust core.
@@ -56,7 +63,14 @@ class UrlConnectionNativeHttpTransport internal constructor(
         // block on a single socket operation for unbounded time.
         connection.connectTimeout = requestDeadlineMillis.toInt()
         connection.readTimeout = requestDeadlineMillis.toInt()
-        val cancellationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        // The request's cancellation watcher and deadline watchdog run on a
+        // dedicated process-wide bookkeeping thread (see
+        // `bookkeepingDispatcher`), never on the shared I/O pool: that pool
+        // is exactly what the blocking socket reads occupy, so a deadline
+        // that had to resume on it could not fire while the pool was
+        // saturated by a body that keeps delivering data.
+        val cancellationScope =
+            CoroutineScope(SupervisorJob() + bookkeepingDispatcher)
         // Set when reading the response body must stop: on the overall
         // deadline expiring, or on cancellation. `disconnect()` alone cannot
         // do this: it is a no-op while a response is still being read, so a
@@ -67,7 +81,7 @@ class UrlConnectionNativeHttpTransport internal constructor(
             cancellationScope.launch {
                 cancellation.cancelled()
                 stopReading.complete(Unit)
-                connection.disconnect()
+                disconnect(connection)
             }
 
         return suspendCancellableCoroutine { continuation ->
@@ -87,12 +101,18 @@ class UrlConnectionNativeHttpTransport internal constructor(
             continuation.invokeOnCancellation {
                 cancellation.cancel()
                 stopReading.complete(Unit)
-                connection.disconnect()
+                disconnect(connection)
                 cancellationScope.cancel()
             }
             // The overall deadline, enforced independently of the connection
             // timeouts above: the connection may keep receiving data past it
             // (each read then succeeds, so the read timeout never fires).
+            // Scheduling path: `cancellationScope` runs on
+            // `bookkeepingDispatcher`, a dedicated thread, so the deadline
+            // fires even when every slot of the shared I/O pool is held by
+            // blocking reads. Everything it does here is non-blocking; only
+            // the possibly blocking `disconnect()` is offloaded, to the
+            // cleanup pool.
             val deadlineWatcher =
                 cancellationScope.launch {
                     delay(requestDeadlineMillis)
@@ -110,7 +130,7 @@ class UrlConnectionNativeHttpTransport internal constructor(
                         )
                     }
                     stopReading.complete(Unit)
-                    connection.disconnect()
+                    disconnect(connection)
                     cancellationScope.cancel()
                 }
             Dispatchers.IO.dispatch(continuation.context) {
@@ -139,12 +159,14 @@ class UrlConnectionNativeHttpTransport internal constructor(
                     )
                 } finally {
                     // Runs for every outcome, including one another path
-                    // already delivered: cancel the request's own scope (which
-                    // also cancels the deadline watcher) and disconnect. The
-                    // shared host cancellation handle is never touched here.
+                    // already delivered: cancel the request's own watchers
+                    // and release the connection (offloaded, so a possibly
+                    // blocking `disconnect()` never holds an I/O pool slot).
+                    // The shared host cancellation handle is never touched
+                    // here.
                     cancellationWatcher.cancel()
                     cancellationScope.cancel()
-                    connection.disconnect()
+                    disconnect(connection)
                 }
             }
         }
@@ -232,5 +254,53 @@ class UrlConnectionNativeHttpTransport internal constructor(
             }
         }
         return output.toByteArray()
+    }
+
+    companion object {
+        /**
+         * The cancellation watcher and the deadline watchdog of every request
+         * run on this one dedicated process-wide thread instead of
+         * `Dispatchers.IO`. The I/O pool is process-wide and bounded, and
+         * its threads are exactly what the blocking socket reads occupy: a
+         * body that keeps delivering data (defeating the read timeout) holds
+         * a slot for the whole request, so a deadline that had to resume on
+         * that pool could not fire while the pool was saturated, and the
+         * request would hang past the overall deadline. Everything this
+         * thread does is non-blocking — resuming a continuation, completing
+         * a deferred, cancelling a scope, and submitting cleanup work — so
+         * one thread serves every request in the process.
+         */
+        private val bookkeepingDispatcher =
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "native-oidc-http-bookkeeping").apply { isDaemon = true }
+            }.asCoroutineDispatcher()
+
+        /**
+         * `HttpURLConnection.disconnect()` is a no-op while a response is
+         * still being read and can otherwise block, so connection cleanup is
+         * offloaded here, to a couple of daemon threads, instead of running
+         * on the bookkeeping thread or an I/O pool slot. Cleanup is best
+         * effort: the request is already complete when it runs, so a failure
+         * must not escape as an uncaught exception on a cleanup thread.
+         */
+        private val cleanupExecutor =
+            Executors.newFixedThreadPool(2) { runnable ->
+                Thread(runnable, "native-oidc-http-cleanup").apply { isDaemon = true }
+            }
+
+        private fun disconnect(connection: HttpURLConnection) {
+            try {
+                cleanupExecutor.execute {
+                    try {
+                        connection.disconnect()
+                    } catch (_: Throwable) {
+                        // Swallowed on purpose: best-effort cleanup, see above.
+                    }
+                }
+            } catch (_: Throwable) {
+                // The executor was shut down (only on JVM exit); the request
+                // is already complete, so there is nothing more to do.
+            }
+        }
     }
 }

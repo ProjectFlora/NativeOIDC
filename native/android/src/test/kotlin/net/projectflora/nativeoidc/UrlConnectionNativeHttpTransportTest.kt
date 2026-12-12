@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class UrlConnectionNativeHttpTransportTest {
     @Test
@@ -247,6 +248,94 @@ class UrlConnectionNativeHttpTransportTest {
             }
         }
 
+    @Test
+    fun deadlineFiresEvenWhenTheIoPoolIsSaturated() =
+        runBlocking {
+            // Regression for the deadline's scheduling path: the watchdog
+            // must fire even when every slot of the process-wide
+            // `Dispatchers.IO` pool is occupied by blocking reads. The
+            // trickling body below holds the request's own worker slot for
+            // the whole request (each successful read resets the read
+            // timeout, so no timeout frees it); the sleepers occupy the rest.
+            // A deadline that resumed on that pool could not run at all, and
+            // the request would hang past the overall deadline.
+            val headersAndPartialBody =
+                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
+            val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
+            val transport = UrlConnectionNativeHttpTransport(1_000)
+            val cancellation = TestCancellationHandle()
+            val uncaught = ConcurrentLinkedQueue<Throwable>()
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            // Blocks its pool slot until released, then returns: a blocking
+            // read stand-in that never yields its slot on its own.
+            val release = CountDownLatch(1)
+            val running = AtomicInteger()
+            // kotlinx-coroutines 1.10 sizes `Dispatchers.IO` to
+            // `max(64, availableProcessors)`; the request's own worker takes
+            // one slot, so occupying the rest saturates the pool.
+            val poolSize = maxOf(64, Runtime.getRuntime().availableProcessors())
+            withUncaughtWorkerExceptions(uncaught, previousHandler) {
+                try {
+                    val pendingRequest =
+                        async {
+                            try {
+                                transport.execute(request(server.url), cancellation)
+                            } catch (error: FfiException) {
+                                error
+                            }
+                        }
+                    assertTrue(
+                        withContext(Dispatchers.IO) {
+                            server.received.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    // Saturate the pool; the extra sleepers queue until a
+                    // slot turns over.
+                    val sleepers =
+                        (1..(poolSize + 8)).map {
+                            async(Dispatchers.IO) {
+                                running.incrementAndGet()
+                                try {
+                                    release.await()
+                                } finally {
+                                    running.decrementAndGet()
+                                }
+                            }
+                        }
+                    val saturatedBy = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (running.get() < poolSize - 1 && System.nanoTime() < saturatedBy) {
+                        Thread.sleep(25)
+                    }
+                    assertTrue(
+                        "the I/O pool was not saturated (running=$running, poolSize=$poolSize)",
+                        running.get() >= poolSize - 1,
+                    )
+
+                    val result = withTimeout(10_000) { pendingRequest.await() }
+                    assertTrue(result is FfiException.TransportFailure)
+
+                    // Free the pool before the remaining assertions so the
+                    // late cleanup work can run.
+                    release.countDown()
+                    sleepers.forEach { it.join() }
+                    assertTrue(
+                        "the server never observed the client disconnect",
+                        withContext(Dispatchers.IO) {
+                            server.disconnected.await(5, TimeUnit.SECONDS)
+                        },
+                    )
+                    assertFalse(cancellation.isCancelled())
+                    assertNoUncaughtWorkerExceptions(uncaught)
+                } finally {
+                    // Must run even on failure: the queued sleepers block
+                    // their pool slots until the latch releases, and
+                    // `runBlocking` waits for them.
+                    release.countDown()
+                    server.close()
+                }
+            }
+        }
+
     private fun request(url: String) =
         FfiHttpRequest(
             method = "GET",
@@ -257,11 +346,12 @@ class UrlConnectionNativeHttpTransportTest {
 
     /**
      * The request's I/O worker runs on a raw dispatched runnable, outside
-     * coroutine exception handling: a regression that let two completion
-     * paths race would throw from that thread. On the JVM such an escape
-     * surfaces only through the thread's uncaught-exception handler, so this
-     * records escapes from the coroutine I/O pool for the duration of
-     * `block`.
+     * coroutine exception handling, and the transport's bookkeeping and
+     * cleanup threads are plain executor threads: a regression in any of
+     * them would throw from a thread that no coroutine handles. On the JVM
+     * such an escape surfaces only through the thread's uncaught-exception
+     * handler, so this records escapes from the coroutine I/O pool and the
+     * transport's own threads for the duration of `block`.
      */
     private suspend fun withUncaughtWorkerExceptions(
         uncaught: ConcurrentLinkedQueue<Throwable>,
@@ -269,7 +359,9 @@ class UrlConnectionNativeHttpTransportTest {
         block: suspend () -> Unit,
     ) {
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            if (thread.name.startsWith("DefaultDispatcher-worker")) {
+            if (thread.name.startsWith("DefaultDispatcher-worker") ||
+                thread.name.contains("native-oidc-http")
+            ) {
                 uncaught.add(error)
             } else {
                 previousHandler?.uncaughtException(thread, error)
@@ -285,11 +377,12 @@ class UrlConnectionNativeHttpTransportTest {
     private fun assertNoUncaughtWorkerExceptions(uncaught: ConcurrentLinkedQueue<Throwable>) {
         // The `disconnected` latch counts from the server side when the
         // worker closes its stream; the worker's own post-completion code
-        // (the completion race under test) runs a moment later on the same
-        // thread. Let it finish before asserting that it threw nothing.
+        // (the completion race under test) and the offloaded cleanup run a
+        // moment later. Let them finish before asserting that nothing
+        // escaped.
         Thread.sleep(500)
         assertTrue(
-            "the I/O worker threw an uncaught exception after completing the request",
+            "an I/O worker or transport thread threw an uncaught exception after completing the request",
             uncaught.isEmpty(),
         )
     }
