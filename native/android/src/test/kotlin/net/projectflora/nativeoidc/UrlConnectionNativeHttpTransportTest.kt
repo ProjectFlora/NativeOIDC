@@ -2,6 +2,7 @@ package net.projectflora.nativeoidc
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -283,6 +284,15 @@ class UrlConnectionNativeHttpTransportTest {
                             }
                         val result = withTimeout(10_000) { pendingRequest.await() }
                         assertTrue(result is FfiException.TransportFailure)
+                        // The type alone cannot tell the watchdog's failure
+                        // from a worker's (e.g. a refused connection when a
+                        // slot turns over); the message identifies the
+                        // watchdog's delivery.
+                        assertEquals(
+                            "the deadline's failure, not a worker's",
+                            "HTTP request timed out",
+                            (result as FfiException.TransportFailure).v1,
+                        )
                         assertFalse(cancellation.isCancelled())
                     } finally {
                         // Free the pool before the remaining steps so the
@@ -321,8 +331,13 @@ class UrlConnectionNativeHttpTransportTest {
                 try {
                     val sleepers = saturateIoPool(release, running)
                     try {
+                        // Start the child undispatched so `execute` reaches
+                        // its suspension and enqueues the I/O worker before
+                        // control returns here: the cancellation below then
+                        // races a worker that is genuinely queued, and the
+                        // pool stays held until the assertion.
                         val pendingRequest =
-                            async {
+                            async(start = CoroutineStart.UNDISPATCHED) {
                                 try {
                                     transport.execute(request("http://127.0.0.1:1/start"), cancellation)
                                 } catch (error: FfiException) {
