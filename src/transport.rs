@@ -146,6 +146,7 @@ mod tests {
 
     fn waiting_server(
         response: Option<Vec<u8>>,
+        drip: bool,
     ) -> (Url, Receiver<()>, Sender<()>, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -161,7 +162,25 @@ mod tests {
                 stream.flush().unwrap();
             }
             accepted_sender.send(()).unwrap();
-            let _ = release_receiver.recv_timeout(Duration::from_secs(5));
+            if drip {
+                // One byte every 200 ms keeps any per-read inactivity
+                // timeout from firing on its own; only an overall deadline
+                // can end a request against this body.
+                loop {
+                    if release_receiver.try_recv().is_ok() {
+                        break;
+                    }
+                    if stream.write_all(&b"0"[..]).is_err() {
+                        // The client went away (the deadline failure drops
+                        // the connection); there is nothing more to serve.
+                        break;
+                    }
+                    let _ = stream.flush();
+                    let _ = release_receiver.recv_timeout(Duration::from_millis(200));
+                }
+            } else {
+                let _ = release_receiver.recv_timeout(Duration::from_secs(5));
+            }
         });
         (
             Url::parse(&format!("http://{address}/")).unwrap(),
@@ -200,7 +219,7 @@ mod tests {
 
     #[tokio::test]
     async fn cancels_an_in_flight_request() {
-        let (url, accepted, release, server) = waiting_server(None);
+        let (url, accepted, release, server) = waiting_server(None, false);
         let cancellation = CancellationHandle::new();
         let request_cancellation = cancellation.clone();
         let execute = tokio::spawn(async move {
@@ -227,7 +246,8 @@ mod tests {
         let headers_and_partial_body =
             b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: keep-alive\r\n\r\npartial"
                 .to_vec();
-        let (url, accepted, release, server) = waiting_server(Some(headers_and_partial_body));
+        let (url, accepted, release, server) =
+            waiting_server(Some(headers_and_partial_body), false);
         let cancellation = CancellationHandle::new();
         let request_cancellation = cancellation.clone();
         let execute = tokio::spawn(async move {
@@ -252,7 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn times_out_a_response_stalling_before_headers() {
-        let (url, accepted, release, server) = waiting_server(None);
+        let (url, accepted, release, server) = waiting_server(None, false);
         let transport = ReqwestTransport::with_timeout(Duration::from_millis(500)).unwrap();
 
         let result = tokio::time::timeout(
@@ -273,7 +293,32 @@ mod tests {
         let headers_and_partial_body =
             b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: keep-alive\r\n\r\npartial"
                 .to_vec();
-        let (url, accepted, release, server) = waiting_server(Some(headers_and_partial_body));
+        let (url, accepted, release, server) =
+            waiting_server(Some(headers_and_partial_body), false);
+        let transport = ReqwestTransport::with_timeout(Duration::from_millis(500)).unwrap();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            transport.execute(request(url), CancellationHandle::new()),
+        )
+        .await
+        .unwrap();
+        wait_until_accepted(accepted).await;
+        release.send(()).unwrap();
+        server.join().unwrap();
+
+        assert!(matches!(result, Err(AuthError::Transport)));
+    }
+
+    #[tokio::test]
+    async fn times_out_a_response_body_that_keeps_arriving_past_the_deadline() {
+        // One byte every 200 ms, forever: every read succeeds well before
+        // any inactivity window, so a per-read inactivity timeout could never
+        // end this request. Only an overall dispatch-to-body deadline can,
+        // which is the case a regressed read-timeout-style bound would pass.
+        let headers_and_partial_body =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial".to_vec();
+        let (url, accepted, release, server) = waiting_server(Some(headers_and_partial_body), true);
         let transport = ReqwestTransport::with_timeout(Duration::from_millis(500)).unwrap();
 
         let result = tokio::time::timeout(
