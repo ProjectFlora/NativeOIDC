@@ -6,6 +6,16 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Fixed
+
+- The Windows authorize operation now rejects duplicate names in
+  `additional_parameters` and `additional_token_parameters` with
+  "parameter names must be unique", like the Windows refresh operation and
+  the Apple/Android UniFFI path already do. Before, a repeated name was
+  accepted and the last value silently won, so the same request JSON was
+  rejected on one platform and accepted with a dropped value on another
+  ([#331](https://github.com/ProjectFlora/NativeOIDC/issues/331)).
+
 ## [0.11.0] - 2026-12-11
 
 ### Security
