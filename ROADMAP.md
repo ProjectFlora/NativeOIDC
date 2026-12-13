@@ -132,10 +132,12 @@ This roadmap tracks work remaining for the initial scope in
   recheck on 2026-12-13 against Apple's security releases, the December 2026
   Android Security Bulletin and device distribution, and the Windows 11
   lifecycle kept every floor, and the Windows list now names the supported
-  Windows 11 editions and versions. The final re-evaluation against the
-  release candidate immediately before the 1.0.0 tag is still open
+  Windows 11 editions and versions. The final re-evaluation ran against the
+  release candidate `c90f5dd` on 2026-12-14 and kept every floor
   ([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)); the dated
-  findings and the Android device-reach evidence gap are in the
+  findings and the Android device-reach evidence gap (secondary reach data
+  recorded under a maintainer-approved deviation because no dated Play
+  snapshot could be retrieved) are in the
   [minimum OS support policy](README.md#minimum-os-support-policy).
 - **Provider-specific behavior:** Do not add provider detection, defaults, or
   protocol branches in the initial release. Keep provider parameters caller
@@ -306,11 +308,12 @@ None.
     updates, Android Security Bulletin and device distribution, and
     Microsoft-supported Windows client versions immediately before the 1.0.0
     tag (1.0.0 is planned for 2026 Q4 to 2027 H1), and record the settled
-    values in the support policy in [README.md](README.md). A preliminary
-    recheck was recorded on 2026-12-13 in the
-    [minimum OS support policy](README.md#minimum-os-support-policy); it does
-    not meet this condition, and the final check against the release
-    candidate remains open (#78).
+    values in the support policy in [README.md](README.md). The final check
+    against the release candidate `c90f5dd` was recorded on 2026-12-14 in the
+    [minimum OS support policy](README.md#minimum-os-support-policy) (#78) and
+    kept every floor; its Android device-reach entry records secondary data
+    under a maintainer-approved deviation because no dated Play snapshot could
+    be retrieved.
   - Keep live identity-provider and real-device interoperability explicitly
     documented as unverified; do not represent those integrations as validated
     compatibility guarantees.
