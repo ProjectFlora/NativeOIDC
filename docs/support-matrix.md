@@ -160,5 +160,7 @@ Before tagging 1.0.0, complete this record against one release-candidate commit:
 | Published release checksums and consumer workflow run | Pending publication (#77) |
 
 Recheck Windows client support at every release. Recheck the whole matrix
-immediately before 1.0.0, and whenever a lifecycle change, native dependency,
-toolchain, or runner change may invalidate a minimum or its verification.
+under the [review triggers](../README.md#minimum-os-support-policy) recorded
+with the 2026-12-13 check (including when the 1.0.0 tag is not pushed by
+2027-01-12), and whenever a lifecycle change, native dependency, toolchain,
+or runner change may invalidate a minimum or its verification.
