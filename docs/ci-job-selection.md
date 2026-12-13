@@ -91,6 +91,7 @@ package.
 | `scripts/generate-bindings.sh` | `test`, `apple`, `android` | Binding generation. |
 | `scripts/generate-third-party-licenses.sh` | `test`, `licenses`, packages | License notices. |
 | `scripts/check-spm-bindings.sh` | `test` | Swift bindings check, now runs inside the `test` job after binding generation reuses its output. |
+| `scripts/check-action-pinning.sh` | `test` | Action pinning check (#336): the `test` job runs it as a named step; its unit tests run with every `scripts/test_*.py`. |
 | `scripts/check-spm-manifest.sh`, `scripts/update-package-swift.py` | `test`, `spm_manifest` | |
 | `scripts/test_normalize_zip.py` | `test`, `apple` | Its real-`ditto` tests run only on macOS. |
 | Apple CI scripts (`apple-phase-timing.sh`, `check-apple-*`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `normalize_*.py`, `package-apple-xcframework.sh`, `rewrite_spm_binary_target.py`, `select_ios_simulator.py`) | `test`, `apple` | |
@@ -237,6 +238,7 @@ out part of what it runs; every other step was kept.
 | Workflow / job | Step | Decision | What it runs |
 |---|---|---|---|
 | `ci.yml` `test` | `Test Python scripts` | Kept | `unittest discover` over every `scripts/test_*.py` module |
+| `ci.yml` `test` | `Action pinning` | Added ([#336](https://github.com/ProjectFlora/NativeOIDC/issues/336)) | `check-action-pinning.sh` |
 | `ci.yml` `test` | `Build and validate the release documentation set` | Kept | `build-release-docs.py`, then `check-release-docs.py` on the built set |
 | `ci.yml` `test` | `Generate native bindings` | Kept | `generate-bindings.sh` |
 | `ci.yml` `test` | `Swift package bindings match` | Kept | `check-spm-bindings.sh` |
@@ -316,6 +318,7 @@ other script was kept.
 | `android_maven_central_release.py` | The resumable Maven Central upload and state classification for `publish_maven` |
 | `apple-phase-timing.sh` | Phase timing helpers that the Apple packaging scripts source |
 | `build-release-docs.py` | Builds the release documentation set |
+| `check-action-pinning.sh` | Checks that every `uses:` reference in the workflows and composite actions is a full commit SHA pin or a self-repo reference |
 | `check-android-maven-bundle.sh` (was `check-android-maven-publication.sh`) | Publishes to a throwaway local repository and checks the bundle files Central requires; does not contact Central |
 | `check-android-maven-consumer.sh` | Runs the Android consumer fixture against a Maven version |
 | `check-android-maven-publication-status.sh` | Checks whether a version is published on Maven Central |
@@ -359,6 +362,7 @@ kept; `test_check_android_maven_publication_status.py` tests
 | `test_apple_phase_timing.py` | The `apple-phase-timing.sh` helpers |
 | `test_build_release_docs.py` | `build-release-docs.py` |
 | `test_check_android_maven_publication_status.py` | `check-android-maven-publication-status.sh` |
+| `test_check_action_pinning.py` | `check-action-pinning.sh` |
 | `test_check_gpg_keyserver.py` | `check-gpg-keyserver.sh` |
 | `test_ci_runner_retry.py` | The retry decision of `ci_runner_retry.py` (see `docs/ci-simulator-performance.md`, "Runner allocation") |
 | `test_check_release_docs.py` | `check-release-docs.py` |
