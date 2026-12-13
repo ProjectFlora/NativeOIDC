@@ -18,6 +18,8 @@
 #     with an optional trailing comment (the release it corresponds to).
 # Anything else (a tag, a branch, a short SHA, a missing ref) fails the check.
 # Comment lines are not scanned: a "uses:" inside prose is not a step.
+# Composite actions are scanned under both metadata filenames GitHub
+# accepts, action.yml and action.yaml.
 #
 # The trailing version comment is not enforced: dtolnay/rust-toolchain is
 # pinned without one (its versioned refs are toolchain names), so the check
@@ -71,7 +73,7 @@ while IFS= read -r file; do
 done < <(
     {
         [[ -d "$workflows_dir" ]] && find "$workflows_dir" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \)
-        [[ -d "$actions_dir" ]] && find "$actions_dir" -mindepth 2 -maxdepth 2 -type f -name 'action.yml'
+        [[ -d "$actions_dir" ]] && find "$actions_dir" -mindepth 2 -maxdepth 2 -type f \( -name 'action.yml' -o -name 'action.yaml' \)
     } | sort || true
 )
 

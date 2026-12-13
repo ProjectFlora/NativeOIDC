@@ -123,14 +123,24 @@ runs:
         self.assertEqual(result.returncode, 1)
 
     def test_composite_action_files_are_checked(self):
-        self.write(".github/actions/setup-thing/action.yml", """
+        # GitHub accepts both action.yml and action.yaml as composite-action
+        # metadata; an unpinned reference in either must fail the check.
+        for name in ("action.yml", "action.yaml"):
+            with self.subTest(name=name):
+                directory = tempfile.TemporaryDirectory()
+                self.addCleanup(directory.cleanup)
+                path = os.path.join(directory.name, ".github", "actions", "setup-thing")
+                os.makedirs(path)
+                with open(os.path.join(path, name), "w", encoding="utf-8") as handle:
+                    handle.write("""
 runs:
   steps:
     - uses: actions/setup-java@v6.3.0
 """)
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("setup-java@v6.3.0", result.stderr)
+                result = subprocess.run(("bash", SCRIPT, directory.name),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1, f"{name} was not scanned")
+                self.assertIn("setup-java@v6.3.0", result.stderr)
 
     def test_yaml_extension_is_checked(self):
         self.write(".github/workflows/extra.yaml", """
