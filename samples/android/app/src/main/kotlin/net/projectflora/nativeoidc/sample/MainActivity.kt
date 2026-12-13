@@ -146,6 +146,11 @@ class MainActivity : Activity() {
     private fun saveCurrent() {
         val values = currentValues()
         settings.save(values)
+        // The mock provider only redirects to the redirect URI the sample
+        // registered, which is the configured one. This runs on startup, on
+        // every mode switch, on onPause, and in signIn() before the flow
+        // starts, so the provider always knows the current value.
+        provider.expectedRedirectUri = values.redirectUri
         // Keep the own-provider issuer and scopes separately so switching to
         // the mock mode (which shows the loopback URL and the pinned scope in
         // the shared fields) never overwrites them.
