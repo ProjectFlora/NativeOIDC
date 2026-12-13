@@ -112,8 +112,11 @@ ships the pre-1.0 protocol and API changes, including the validated ID Token
 claims on every surface. The published
 [v0.11.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.11.0)
 adds `max_age` with the `auth_time` check and the explicit `iss`
-requirement. See
-[Download and verify v0.11.0](README.md#download-and-verify-v0110) for exact asset
+requirement. The published
+[v0.12.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0)
+bounds HTTP requests through the supplied transports with a 60-second
+deadline. See
+[Download and verify v0.12.0](README.md#download-and-verify-v0120) for exact asset
 names, download links, and checksum verification using the same release's
 `SHA256SUMS`. The XCFramework contains the generated Swift API and Rust
 library; the AAR contains the generated Kotlin API and Android Rust libraries;

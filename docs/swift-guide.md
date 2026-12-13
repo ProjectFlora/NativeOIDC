@@ -28,14 +28,14 @@ the exact public API used below.
 
 In Xcode, choose **File > Add Package Dependencies...**, enter
 `https://github.com/ProjectFlora/NativeOIDC`, set **Dependency Rule** to
-**Up to Next Minor Version** from `0.11.0`, and add the `NativeOIDC` library to
+**Up to Next Minor Version** from `0.12.0`, and add the `NativeOIDC` library to
 your app target. In a `Package.swift` manifest:
 
 ```swift
 dependencies: [
     .package(
         url: "https://github.com/ProjectFlora/NativeOIDC",
-        .upToNextMinor(from: "0.11.0")
+        .upToNextMinor(from: "0.12.0")
     ),
 ],
 targets: [
@@ -58,7 +58,7 @@ for the manifest rules and the pre-1.0 versioning policy.
 ### XCFramework archive
 
 To integrate without SPM, download and verify the release archive from the
-[GitHub Release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.11.0)
+[GitHub Release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0)
 and add its `NativeOIDC.xcframework` and `Swift/` sources to the app target,
 both from the same release. See
 [Swift XCFramework installation](swift-xcframework.md).
@@ -95,9 +95,9 @@ unchanged.
 
 ### Migrating from v0.11.0
 
-The change that applies to every surface (the 60-second per-request
-deadline) is in the [shared user guide](user-guide.md#migrating-from-v0110).
-In Swift code:
+The changes that apply to every surface (the 60-second per-request
+deadline and registration error parsing) are in the
+[shared user guide](user-guide.md#migrating-from-v0110). In Swift code:
 
 - `URLSessionNativeHttpTransport` bounds every request with a 60-second
   overall deadline. A body that kept delivering data past 60 seconds
@@ -1102,14 +1102,16 @@ The Swift examples in this guide are exercised at the following scope:
   end-session, revocation, and registration examples are not executed against
   a real IdP or on real devices, consistent with the repository's
   [live IdP interoperability](live-idp-interoperability.md) policy.
-- **v0.11.0**: the `swift test` count above is for `v0.8.0`. The published
+- **v0.12.0**: the `swift test` count above is for `v0.8.0`. The published
   v0.9.0 results (release consumer validation and the real system-browser
   check) are recorded in the release tracking issue
   [#241](https://github.com/ProjectFlora/NativeOIDC/issues/241), the
   v0.10.0 results in
-  [#273](https://github.com/ProjectFlora/NativeOIDC/issues/273), and the
-  v0.11.0 results will be recorded in
-  [#380](https://github.com/ProjectFlora/NativeOIDC/issues/380).
+  [#273](https://github.com/ProjectFlora/NativeOIDC/issues/273), the
+  v0.11.0 results in
+  [#380](https://github.com/ProjectFlora/NativeOIDC/issues/380), and the
+  v0.12.0 results will be recorded in
+  [#389](https://github.com/ProjectFlora/NativeOIDC/issues/389).
 
 ### Example verification commands
 
@@ -1117,10 +1119,10 @@ From a checkout that includes the consumer app, against a downloaded and
 checksum-verified release archive:
 
 ```sh
-scripts/check-apple-release-consumer.sh dist/NativeOIDC-Apple-0.11.0.zip
+scripts/check-apple-release-consumer.sh dist/NativeOIDC-Apple-0.12.0.zip
 ```
 
-From a checkout at tag `v0.11.0`:
+From a checkout at tag `v0.12.0`:
 
 ```sh
 # Package build for macOS, including the generated API and both adapters.

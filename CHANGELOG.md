@@ -6,6 +6,8 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 ### Changed
 
 - The built-in HTTP transports on all platforms now enforce a 60-second
@@ -33,6 +35,46 @@ interoperability testing and support policies are still evolving. Each release r
   accepted and the last value silently won, so the same request JSON was
   rejected on one platform and accepted with a dropped value on another
   ([#331](https://github.com/ProjectFlora/NativeOIDC/issues/331)).
+- Client registration reads an OAuth error body only from a 400 or 401
+  response, as the token, refresh, and revocation requests already do. Any
+  other non-2xx status, such as 403, 429, or a 5xx from a proxy or gateway,
+  is reported as the HTTP status (Rust `AuthError::HttpStatus`; `HttpStatus`
+  on the Swift and Kotlin UniFFI surfaces; the Windows ABI has no
+  registration) even when its body contains an `error` member. Before, such
+  a response was reported as the provider's registration error, so a
+  transient server error could be mistaken for a permanent client error
+  such as `invalid_client_metadata`
+  ([#334](https://github.com/ProjectFlora/NativeOIDC/issues/334)).
+
+### Distribution
+
+- Published as a regular GitHub Release while remaining a pre-1.0 version,
+  with the Apple XCFramework, Android AAR, Windows DLL/C ABI package, the
+  documentation set, and SHA-256 checksums. The Android library is published
+  to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:0.12.0`.
+- Compatibility: no public name, signature, or error type is added, removed,
+  or renamed, and the authentication-state JSON and the Windows C ABI are
+  unchanged. Behavior changes for existing callers: built-in transport
+  requests that do not complete within 60 seconds fail with the transport
+  error, the Windows authorize operation rejects duplicate additional
+  parameter names, and a registration response other than 400 or 401 is
+  reported by its HTTP status. The
+  [shared user guide](docs/user-guide.md#migrating-from-v0110) and each
+  language guide describe the changes for v0.11.0 users.
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
 
 ## [0.11.0] - 2026-12-11
 
