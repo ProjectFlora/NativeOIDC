@@ -95,9 +95,10 @@ unchanged.
 
 ### Migrating from v0.11.0
 
-The changes that apply to every surface (the 60-second per-request
-deadline and registration error parsing) are in the
-[shared user guide](user-guide.md#migrating-from-v0110). In Swift code:
+The [shared user guide](user-guide.md#migrating-from-v0110) describes the
+60-second per-request deadline, which applies on every platform, and the
+registration error parsing change, which applies to Rust, Swift, and Kotlin.
+In Swift code:
 
 - `URLSessionNativeHttpTransport` bounds every request with a 60-second
   overall deadline. A body that kept delivering data past 60 seconds

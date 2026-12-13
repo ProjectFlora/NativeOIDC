@@ -58,8 +58,8 @@ interoperability testing and support policies are still evolving. Each release r
   unchanged. Behavior changes for existing callers: built-in transport
   requests that do not complete within 60 seconds fail with the transport
   error, the Windows authorize operation rejects duplicate additional
-  parameter names, and a registration response other than 400 or 401 is
-  reported by its HTTP status. The
+  parameter names, and a non-2xx registration response other than 400 or
+  401 is reported by its HTTP status. The
   [shared user guide](docs/user-guide.md#migrating-from-v0110) and each
   language guide describe the changes for v0.11.0 users.
 
