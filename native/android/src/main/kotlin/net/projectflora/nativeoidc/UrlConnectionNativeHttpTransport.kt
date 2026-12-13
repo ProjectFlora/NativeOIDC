@@ -52,6 +52,15 @@ private const val DEFAULT_REQUEST_DEADLINE_MILLIS = 60_000L
  */
 class UrlConnectionNativeHttpTransport internal constructor(
     private val requestDeadlineMillis: Long = DEFAULT_REQUEST_DEADLINE_MILLIS,
+    /**
+     * Test-only synchronization point: invoked right before each attempt to
+     * read the response body (see [readResponseBody]), so that once it has
+     * fired, the worker is guaranteed to enter a body read — a test can
+     * synchronize on that instead of guessing from server-side events.
+     * Never set in production: it must not block or throw, and it adds no
+     * behavior when left null.
+     */
+    private val onBodyReadStart: (() -> Unit)? = null,
 ) : NativeHttpTransport {
     public constructor() : this(DEFAULT_REQUEST_DEADLINE_MILLIS)
 
@@ -261,6 +270,11 @@ class UrlConnectionNativeHttpTransport internal constructor(
         stream?.use { input ->
             val buffer = ByteArray(8192)
             while (!stopReading.isCompleted) {
+                // Test-only hook: fires right before each read attempt, so
+                // after it has fired once the worker is guaranteed to enter
+                // the body read below; a test can synchronize on that
+                // instead of guessing from server-side events.
+                onBodyReadStart?.invoke()
                 val read = input.read(buffer)
                 if (read == -1) break
                 output.write(buffer, 0, read)
