@@ -211,7 +211,8 @@ guide](user-guide.md#migrating-from-v090). In C and C++ code:
   names: `NativeOidcWindowsResult`, `NativeOidcWindowsStatus`,
   `NATIVE_OIDC_WINDOWS_STATUS_*`, and
   `native_oidc_windows_result_{status,value,free}`. The v0.9.0 names still
-  compile and link as deprecated aliases in v0.10.0; v1.0.0 removes them
+  compile and link as deprecated aliases in v0.10.0; v1.0.0 keeps them
+  available and defers their removal
   ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)).
 - Error messages changed, for example caller-input errors start with
   `invalid input:`. Rely on the status, not on the message text.

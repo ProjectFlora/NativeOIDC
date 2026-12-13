@@ -125,11 +125,12 @@ native_oidc_windows_result_free(
     NativeOidcWindowsResult *result);
 
 /*
- * Deprecated in v0.10.0; removed in v1.0.0. Every operation returns the same
+ * Deprecated in v0.10.0; v1.0.0 keeps the aliases available and defers
+ * their removal past this release. Every operation returns the same
  * result, so use NativeOidcWindowsResult, NativeOidcWindowsStatus,
  * NATIVE_OIDC_WINDOWS_STATUS_*, and native_oidc_windows_result_* instead.
- * The old names stay for one release so existing sources and binaries keep
- * working. The old type names are define aliases, so v0.9.0 spellings such as
+ * The old names stay so existing sources and binaries keep working. The
+ * old type names are define aliases, so v0.9.0 spellings such as
  * `struct NativeOidcWindowsAuthorizationResult` and
  * `enum NativeOidcWindowsAuthorizationStatus` still name the new types.
  */

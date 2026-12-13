@@ -46,8 +46,9 @@ all five functions that return a result.
 The result names were authorization-specific before v0.10.0. The v0.10.0
 package keeps the old names (`NativeOidcWindowsAuthorizationResult`,
 `NativeOidcWindowsAuthorizationStatus`, `NATIVE_OIDC_WINDOWS_AUTHORIZATION_*`,
-`native_oidc_windows_authorization_result_*`) as deprecated aliases for one
-release so existing sources and binaries keep working; v1.0.0 removes them.
+`native_oidc_windows_authorization_result_*`) as deprecated aliases so
+existing sources and binaries keep working; v1.0.0 keeps them available and
+defers their removal.
 The old type names are `#define` aliases, so `struct` and `enum` tag
 spellings from v0.9.0 sources still name the new types. Use the names above.
 

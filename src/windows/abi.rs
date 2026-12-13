@@ -500,7 +500,7 @@ pub unsafe extern "C" fn native_oidc_windows_result_free(result: *mut NativeOidc
 
 /// The previous name of [`native_oidc_windows_result_status`].
 ///
-/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// Deprecated in v0.10.0; v1.0.0 keeps the alias and defers its removal:
 /// the Windows package is a shipped binary, and a host compiled against the
 /// v0.9.0 header or the earlier .NET wrapper imports the old export name.
 ///
@@ -520,7 +520,7 @@ pub unsafe extern "C" fn native_oidc_windows_authorization_result_status(
 
 /// The previous name of [`native_oidc_windows_result_value`].
 ///
-/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// Deprecated in v0.10.0; v1.0.0 keeps the alias and defers its removal:
 /// the Windows package is a shipped binary, and a host compiled against the
 /// v0.9.0 header or the earlier .NET wrapper imports the old export name.
 ///
@@ -540,7 +540,7 @@ pub unsafe extern "C" fn native_oidc_windows_authorization_result_value(
 
 /// The previous name of [`native_oidc_windows_result_free`].
 ///
-/// Deprecated in v0.10.0 and kept for one release, then removed in v1.0.0:
+/// Deprecated in v0.10.0; v1.0.0 keeps the alias and defers its removal:
 /// the Windows package is a shipped binary, and a host compiled against the
 /// v0.9.0 header or the earlier .NET wrapper imports the old export name.
 ///
