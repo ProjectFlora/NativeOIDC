@@ -62,15 +62,18 @@ and Windows.
 | Windows | Microsoft-supported Windows 11 client versions; reviewed each release | Rust core and desktop authorization adapter |
 | tvOS | Not applicable | Deferred |
 
-These are the 1.0.0 minimums. They were decided on 2026-11-12 and rechecked
-against Apple's security releases, the Android Security Bulletin and device
-distribution, and Microsoft's Windows 11 lifecycle on 2026-12-13
-([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)); no floor
-changed. The Apple minimums follow the oldest security-updated generations.
-Android API 28 is the highest floor that still reaches at least 95% of active
-devices in Google's October 2026 distribution data (97.1%; API 34 reaches
-only 56.4%). The sources, the dated decisions, and when to repeat the check
-are in the [minimum OS support policy](#minimum-os-support-policy).
+These are the planned 1.0.0 minimums. They were decided on 2026-11-12, and a
+preliminary recheck against Apple's security releases, the Android Security
+Bulletin and device distribution, and Microsoft's Windows 11 lifecycle on
+2026-12-13 changed no floor. The final check, against the release candidate
+immediately before the 1.0.0 tag, is still open in
+[#78](https://github.com/ProjectFlora/NativeOIDC/issues/78). The Apple minimums follow the oldest
+security-updated generations. Android API 28 was the highest floor that still
+reached at least 95% of active devices in Google's October 2026 distribution
+data as recorded with the 2026-11-12 decision (97.1%; API 34 reached only
+56.4%); no newer dated Play distribution snapshot has been recorded. The
+sources, the dated findings, and the remaining check are in the
+[minimum OS support policy](#minimum-os-support-policy).
 
 ## Redirect policy
 
@@ -749,15 +752,16 @@ to package targets and CI coverage, records verification limits, and tracks
 the final 1.0.0 release evidence. Its source review does not replace the
 lifecycle check below.
 
-The minimums were decided on 2026-11-12 and rechecked for 1.0.0 on
-2026-12-13 ([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)).
-The recheck kept every floor.
+The minimums were decided on 2026-11-12. A preliminary recheck on
+2026-12-13 kept every floor. It is not the final 1.0.0 check: that check runs
+against the release candidate immediately before the tag and records its own
+date and evidence ([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)).
 
-| Platform | 1.0.0 minimum / support | Basis rechecked 2026-12-13 |
+| Platform | Planned 1.0.0 minimum / support | Basis of the preliminary recheck, 2026-12-13 |
 | --- | --- | --- |
 | iOS / iPadOS | 18 | The latest iOS security releases, on 2026-11-09, are 27.2.1, 26.7.3, and [18.7.12](https://support.apple.com/en-us/149717). No iOS 17 or iPadOS 17 security release appears after iPadOS 17.7.11 (2026-05-11). The minimum follows the oldest security-updated major generation. |
 | macOS | 15 (Sequoia) | The latest macOS security releases, on 2026-11-09, are Golden Gate 27.2.1, Tahoe 26.7.3, and [Sequoia 15.8.3](https://support.apple.com/en-us/149720). No Sonoma 14 security release appears after 14.8.9 (2026-08-06). Sequoia is in its final security-support year; see the review triggers below. |
-| Android | API 28 (Android 9) | The [December 2026 Android Security Bulletin](https://source.android.com/docs/security/bulletin/2026/2026-12-01) (published 2026-12-07) patches AOSP 14, 15, 16, and 17. Google's October 2026 device distribution (Android Studio data, active devices contacting the Play Store) puts API 28+ on 97.1% of devices, meeting the 95% reach target; API 34+ reaches only 56.4%. The [Android device dashboard](https://developer.android.com/about/dashboards) did not expose newer per-API figures as text on 2026-12-13; the secondary [apilevels.com](https://apilevels.com/) data (Statcounter, October 2026, updated 2026-11-03) puts API 28+ at 98.2% and API 34+ at 69.4%. |
+| Android | API 28 (Android 9) | The [December 2026 Android Security Bulletin](https://source.android.com/docs/security/bulletin/2026/2026-12-01) (published 2026-12-07) patches AOSP 14, 15, 16, and 17. Google's October 2026 device distribution (Android Studio data, active devices contacting the Play Store) puts API 28+ on 97.1% of devices, meeting the 95% reach target; API 34+ reaches only 56.4%. The 97.1% and 56.4% figures are the ones recorded with the 2026-11-12 decision; no dated snapshot of that data is attached. **Evidence gap:** on 2026-12-13 the [Android device dashboard](https://developer.android.com/about/dashboards) did not expose per-API figures as text, so the current Play-device reach was not confirmed. The secondary [apilevels.com](https://apilevels.com/) data (Statcounter web traffic, October 2026, updated 2026-11-03) puts API 28+ at 98.2%, API 29+ at 96.6%, and API 34+ at 69.4%; it is not Play device data. |
 | Windows | Microsoft-supported Windows 11 client versions (x64), reviewed at each release | From the [Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) (updated 2026-12-12) and the [Home and Pro](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro) and [Enterprise and Education](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-enterprise-and-education) lifecycles: Home/Pro editions 25H2 (until 2027-10-12), 26H1 (until 2028-03-14; new devices only), and 26H2 (until 2028-10-10); Enterprise/Education editions 24H2 (until 2027-10-12), 25H2 (until 2028-10-10), 26H1 (until 2029-03-13), and 26H2 (until 2029-10-09); Enterprise LTSC 2024 (until 2029-10-09) and IoT Enterprise LTSC 2024 (until 2034-10-10). 24H2 Home/Pro support ended 2026-10-13, and 23H2 support ended for every edition (Enterprise/Education on 2026-11-10). No fixed minimum OS version. |
 
 The Apple versions above are a dated snapshot, not fixed promises. macOS 15
@@ -773,7 +777,10 @@ floor accepts that trade-off to meet the reach target. The Android library's
 dependencies (`jna` 5.12.0, `kotlinx-coroutines-android` 1.10.2, and
 `androidx.browser` 1.8.0) need no higher API level, and the Rust core has no
 Android-specific dependencies that would block it. Android App Links
-require API 23, which every supported device meets.
+require API 23, which every supported device meets. The final check must
+record a dated Google Play device distribution snapshot (Play Console Reach
+and devices data, or the Android Studio distribution data), with its check
+date, and confirm from it that API 28 still meets the reach target.
 
 For Windows, review Microsoft's supported client versions at each release
 and update the support matrix and validation targets; the v1 target is
@@ -788,11 +795,11 @@ it on macOS and Windows for each release. See the
 [release support matrix](docs/support-matrix.md) for coverage limits and
 [live identity-provider coverage](docs/live-idp-interoperability.md).
 
-Repeat the whole check, against the then-current sources, when any of these
-happens:
+The final check runs against the release candidate immediately before the
+v1.0.0 tag, whatever its date, and records the candidate commit
+([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)). Before that, repeat the preliminary
+check against the then-current sources when any of these happens:
 
-- The v1.0.0 tag has not been pushed by 2027-01-12, 30 days after the
-  2026-12-13 check.
 - Apple publishes a security release whose iOS/iPadOS or macOS majors no
   longer include 18 or 15.
 - An Android Security Bulletin changes the set of updated AOSP versions, or
