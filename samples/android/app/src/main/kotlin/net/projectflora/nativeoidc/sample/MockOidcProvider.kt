@@ -24,10 +24,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the same device can reach it; it never serves real credentials. It serves
  * two endpoints:
  *
- * - `GET /authorize` validates the authorization code + PKCE request and
- *   redirects the browser straight to the requested redirect URI with a code
- *   and the request's state, so the Custom Tab flow runs without any typing
- *   in the browser.
+ * - `GET /authorize` validates the authorization code + PKCE request, accepts
+ *   only the redirect URI the sample registered (an exact match with
+ *   [expectedRedirectUri]), and answers a valid request with a `302` redirect
+ *   to that URI with a code and the request's state, so the Custom Tab flow
+ *   runs without any typing in the browser. A request with any other
+ *   `redirect_uri` is rejected with `400` and no redirect, so no request
+ *   parameter is ever reflected into a response body.
  * - `POST /token` validates the code, client ID, redirect URI, and PKCE
  *   verifier, and returns an access token, refresh token, and the requested
  *   scope.
@@ -60,6 +63,18 @@ class MockOidcProvider : Closeable {
 
     /** The provider base URL, for example `http://127.0.0.1:54321`. */
     val baseUrl: String = "http://127.0.0.1:${serverSocket.localPort}"
+
+    /**
+     * The redirect URI the sample registered, which `/authorize` must match
+     * exactly. Before each mock sign-in, MainActivity registers the redirect
+     * URI the SDK sends for the current settings: the configured value as the
+     * SDK serializes it, which can differ from the raw settings string (for
+     * example, a non-ASCII path arrives percent-encoded). While it is null, or
+     * a request's `redirect_uri` differs from it, `/authorize` answers `400`
+     * without redirecting.
+     */
+    @Volatile
+    var expectedRedirectUri: String? = null
 
     /** One recorded authorization request, to validate the token request. */
     private data class PendingAuthorization(
@@ -144,14 +159,35 @@ class MockOidcProvider : Closeable {
         val redirectUri = parameters["redirect_uri"].orEmpty()
         val state = parameters["state"].orEmpty()
         val challenge = parameters["code_challenge"].orEmpty()
+        val expected = expectedRedirectUri
         if (
             parameters["response_type"] != "code" ||
             parameters["code_challenge_method"] != "S256" ||
             clientId.isEmpty() ||
             redirectUri.isEmpty() ||
             state.isEmpty() ||
-            challenge.isEmpty()
+            challenge.isEmpty() ||
+            expected == null ||
+            redirectUri != expected
         ) {
+            // Includes an unregistered redirect_uri: answer 400 without any
+            // redirect, so no request parameter is reflected back (RFC 6749
+            // §4.1.2.1).
+            respond(output, 400, "text/plain", "Invalid authorization request".toByteArray())
+            return
+        }
+
+        val callback =
+            Uri.parse(redirectUri)
+                .buildUpon()
+                .appendQueryParameter("code", "mock-code")
+                .appendQueryParameter("state", state)
+                .build()
+                .toString()
+        if (callback.any { it.code < 0x20 || it.code > 0x7E }) {
+            // The response headers are written as US-ASCII, and a control
+            // character (for example a decoded CR or LF) must never reach the
+            // Location header, so reject anything outside printable ASCII.
             respond(output, 400, "text/plain", "Invalid authorization request".toByteArray())
             return
         }
@@ -169,20 +205,11 @@ class MockOidcProvider : Closeable {
                 )
         }
 
-        val callback =
-            Uri.parse(redirectUri)
-                .buildUpon()
-                .appendQueryParameter("code", "mock-code")
-                .appendQueryParameter("state", state)
-                .build()
-                .toString()
-        val html =
-            "<!doctype html><meta charset=\"utf-8\"><title>Mock provider</title>" +
-                "<p>Mock provider: redirecting to the app.</p>" +
-                "<script>window.location.replace(\"$callback\");</script>" +
-                "<noscript><meta http-equiv=\"refresh\" content=\"0;url=$callback\">" +
-                "</noscript>"
-        respond(output, 200, "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8))
+        // A 302 with a Location header carries no request parameter in a
+        // response body, so there is nothing to inject; Custom Tabs follow a
+        // redirect to the app's custom scheme the same way they follow the
+        // in-page script this replaced.
+        respond(output, 302, "text/plain", byteArrayOf(), location = callback)
     }
 
     private fun handleToken(
@@ -232,10 +259,18 @@ class MockOidcProvider : Closeable {
         status: Int,
         contentType: String,
         body: ByteArray,
+        location: String? = null,
     ) {
-        val reason = if (status == 200) "OK" else if (status == 400) "Bad Request" else "Not Found"
+        val reason =
+            when (status) {
+                200 -> "OK"
+                302 -> "Found"
+                400 -> "Bad Request"
+                else -> "Not Found"
+            }
         val headers =
             "HTTP/1.1 $status $reason\r\n" +
+                location?.let { "Location: $it\r\n" }.orEmpty() +
                 "Content-Type: $contentType\r\n" +
                 "Content-Length: ${body.size}\r\n" +
                 "Cache-Control: no-store\r\n" +
