@@ -184,7 +184,7 @@ Both run on the macOS CI job.
 | Template validation | `parse_redirect_template` | `redirect_template_accepts_ipv4_loopback_and_rejects_other_hosts_or_ports` (accepted form, `localhost`, a non-default port, `https`), `redirect_template_follows_the_specification_cases` (empty path, query, `[::1]`, other addresses, user information, a fragment; D11 and D12 accepted) | `MacOSAuthorizationAdapter.loopbackRedirectComponents` | `testRedirectTemplateAcceptsIPv4LoopbackWithoutPort` (accepted form, empty path, query), `testRedirectTemplateRejectsFormsTheSpecificationRejects` (`localhost`, `[::1]`, other addresses, `https`, a port, user information, a fragment; D11 and D12 rejected) |
 | Bind `127.0.0.1` with an OS-chosen port | `authorize_with_browser`, `end_session_with_browser` (`TcpListener::bind`) | `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.init` (`requiredLocalEndpoint`, `acceptLocalOnly`), `start` | `testIndependentListenersBindDifferentPortsAndCancelSeparately` |
 | Port substituted into the redirect URI, listener ready before the browser opens | `authorize_with_browser`, `end_session_with_browser` | `authorization_opens_external_url_and_exchanges_validated_callback`, `end_session_with_redirect_validates_callback` | `MacOSAuthorizationAdapter.authorize` | `main` (full flow against `MacOSMockOAuthProvider`) |
-| Header read and read threshold | `read_request_headers` (`MAX_REQUEST_SIZE`) | `read_threshold_rejects_unterminated_request_and_parses_terminator_in_final_read` | `LoopbackHTTPListener.receive`, `received` (`maximumRequestSize`) | `testReadThresholdRejectsUnterminatedRequestAndParsesTerminatorInFinalRead` |
+| Header read and read threshold | `read_request_headers` (`read_decision`, `MAX_REQUEST_SIZE`) | `read_threshold_rejects_unterminated_request_and_the_wait_continues` (socket: `400` at exactly 16 KiB, then the wait delivers a later callback), `read_decision_decides_threshold_and_final_read_from_controlled_chunks` (controlled chunks: the threshold reached, a terminator in the read that takes the total past 16 KiB, a terminator split across reads, the Windows maximum read and received sizes) | `LoopbackHTTPListener.receive`, `received` (`readDecision`, `maximumRequestSize`) | `testReadThresholdRejectsUnterminatedRequestAndTheWaitContinues` (socket), `testReadDecisionDecidesThresholdAndFinalReadFromControlledChunks` (controlled chunks, including the macOS maximum delivery and received sizes) |
 | Unrelated path: `404`, keep waiting | `parse_callback_request` (`Unrelated`), `handle_callback_connection` | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received` (`respond(status: 404, ...)`) | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (`/favicon.ico`) |
 | Matching but malformed: terminal | `parse_callback_request` (`Malformed { matches_path: true }`), `handle_callback_connection` | `matching_callback_with_invalid_host_is_terminal` | `LoopbackHTTPListener.received` (`completeCallback(.failure(...))`) | `testMatchingCallbackWithInvalidHostFailsTheWait` |
 | Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` |
@@ -231,10 +231,15 @@ Until they are aligned, use redirect URI templates with the host spelled
 percent-encoding.
 
 Both implementations test the template cases and the read threshold from
-this specification: a request that reaches 16 KiB without `\r\n\r\n` gets
-`400` and the wait continues, and a request whose terminator arrives in the
-read that takes the total past 16 KiB is still parsed. The template tests
-assert each implementation's side of D11 and D12. Test coverage still
+this specification. The ordering — a request that reaches 16 KiB without
+`\r\n\r\n` gets `400` and the wait continues, and a request whose terminator
+arrives in the read that takes the total past 16 KiB is still parsed — is
+tested through the separated accumulation decision (`read_decision` on
+Windows, `readDecision` on macOS) with controlled read chunks, so it does
+not depend on timing or TCP read boundaries; the socket tests cover the part
+they can decide deterministically: exactly 16 KiB without a terminator gets
+`400`, and the wait still delivers a later matching callback. The template
+tests assert each implementation's side of D11 and D12. Test coverage still
 differs where the map above says so, such as overlapping matching requests
 on macOS.
 

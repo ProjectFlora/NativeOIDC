@@ -338,6 +338,40 @@
       headerTimers.removeValue(forKey: ObjectIdentifier(connection))?.cancel()
     }
 
+    /// The accumulation decision for one delivery on a connection whose
+    /// headers are not complete yet, given everything received so far.
+    /// Separated from the transport so that the ordering in the "Routing a
+    /// request" section of `docs/loopback-callback.md` can be tested with
+    /// controlled chunks, without depending on where TCP read boundaries
+    /// fall.
+    enum RequestReadDecision: Equatable {
+      /// Below the read threshold and no terminator: read again.
+      case keepReading
+      /// Everything received so far contains `\r\n\r\n`: the bytes before
+      /// the terminator (its index) are parsed, even when the delivery that
+      /// brought the terminator took the total past the threshold.
+      case terminatorFound(at: Data.Index)
+      /// The peer failed or finished, or the read threshold
+      /// (`maximumRequestSize`) was reached without a terminator: answer `400`.
+      case reject
+    }
+
+    /// Applies the read threshold of `docs/loopback-callback.md`,
+    /// "Routing a request": after each delivery, the terminator is searched
+    /// in everything received so far, and the request is only read again
+    /// while the total is below `maximumRequestSize`.
+    static func readDecision(
+      _ data: Data, failed: Bool, isComplete: Bool
+    ) -> RequestReadDecision {
+      if let terminator = data.range(of: headerTerminator) {
+        return .terminatorFound(at: terminator.lowerBound)
+      }
+      if failed || isComplete || data.count >= maximumRequestSize {
+        return .reject
+      }
+      return .keepReading
+    }
+
     private func receive(on connection: NWConnection, accumulated: Data) {
       connection.receive(
         minimumIncompleteLength: 1,
@@ -366,8 +400,9 @@
         connection.cancel()
         return
       }
-      if let terminator = data.range(of: Self.headerTerminator) {
-        let requestHeader = data[..<terminator.lowerBound]
+      switch Self.readDecision(data, failed: failed, isComplete: isComplete) {
+      case .terminatorFound(let terminator):
+        let requestHeader = data[..<terminator]
         guard let requestHeaders = String(data: requestHeader, encoding: .ascii),
           let requestLine = requestHeaders.components(separatedBy: "\r\n").first
         else {
@@ -444,9 +479,9 @@
           status: 200,
           body: "Authorization complete. You may close this window."
         )
-      } else if failed || isComplete || data.count >= Self.maximumRequestSize {
+      case .reject:
         respond(status: 400, body: "Invalid request", on: connection)
-      } else {
+      case .keepReading:
         receive(on: connection, accumulated: data)
       }
     }
