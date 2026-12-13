@@ -17,10 +17,10 @@
 #   * names an action at a 40-character hex commit SHA, "owner/repo@<sha>",
 #     with an optional trailing comment (the release it corresponds to).
 # Anything else (a tag, a branch, a short SHA, a missing ref) fails the check.
-# Comment lines are not scanned: a "uses:" inside prose is not a step. A YAML
-# scalar may be quoted ("owner/repo@<sha>" or 'owner/repo@<sha>'); the check
-# reads the reference token and strips the surrounding quotes, so the quotes
-# do not change what is validated.
+# Comment lines are not scanned: a "uses:" inside prose is not a step. A
+# YAML scalar may be quoted ("owner/repo@<sha>" or 'owner/repo@<sha>'); the
+# quoted scalar is the whole reference and a comment may only follow the
+# closing quote, so "owner/repo@<sha> # v1" inside the quotes is not a pin.
 # Composite actions are scanned under both metadata filenames GitHub
 # accepts, action.yml and action.yaml.
 #
@@ -48,6 +48,9 @@ actions_dir="$repo_root/.github/actions"
 # `uses:` at key position: leading whitespace, an optional "- " step dash,
 # then "uses:" and a non-empty value.
 uses_pattern='^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[^[:space:]].*$'
+# A fully quoted value with an optional comment after the closing quote.
+quoted_double_regex='^"([^"]*)"[[:space:]]*(#.*)?$'
+quoted_single_regex="^'([^']*)'[[:space:]]*(#.*)?$"
 
 files=0
 references=0
@@ -61,17 +64,16 @@ while IFS= read -r file; do
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
         value="${value%$'\r'}"
-        # The reference is the first token; anything after whitespace is the
-        # trailing comment (the release it corresponds to).
-        ref="${value%%[[:space:]]*}"
-        # A YAML scalar may be quoted ("owner/repo@<sha>" or 'owner/repo@<sha>');
-        # the quotes do not change the reference.
-        if [[ "$ref" == \"*\" ]]; then
-            ref="${ref#\"}"
-            ref="${ref%\"}"
-        elif [[ "$ref" == \'*\' ]]; then
-            ref="${ref#\'}"
-            ref="${ref%\'}"
+        # A quoted scalar is the whole reference; a comment may only follow
+        # the closing quote. An unquoted reference ends at the first
+        # whitespace, which starts the trailing comment (the release it
+        # corresponds to).
+        if [[ "$value" =~ $quoted_double_regex ]]; then
+            ref="${BASH_REMATCH[1]}"
+        elif [[ "$value" =~ $quoted_single_regex ]]; then
+            ref="${BASH_REMATCH[1]}"
+        else
+            ref="${value%%[[:space:]]*}"
         fi
         case "$ref" in
             '$/'* | './'*)
