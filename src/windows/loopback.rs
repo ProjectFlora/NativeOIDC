@@ -179,13 +179,40 @@ fn parse_callback_request(bytes: &[u8], callback_path: &str, port: u16) -> Callb
     }
 }
 
+/// What the accumulation loop in `read_request_headers` does with everything
+/// received so far for one connection, after a read has been appended.
+/// Separated from the transport so that the ordering in the "Routing a
+/// request" section of `docs/loopback-callback.md` can be tested with
+/// controlled chunks, without depending on where TCP read boundaries fall.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadDecision {
+    /// Below `MAX_REQUEST_SIZE` and no terminator: read again.
+    Continue,
+    /// The received bytes contain `\r\n\r\n`: `parse_callback_request` parses
+    /// them, even when the read that delivered the terminator took the total
+    /// past the threshold.
+    Terminated,
+    /// `MAX_REQUEST_SIZE` reached without a terminator: parsing answers `400`.
+    ThresholdReached,
+}
+
+fn read_decision(received: &[u8]) -> ReadDecision {
+    if received.windows(4).any(|window| window == b"\r\n\r\n") {
+        ReadDecision::Terminated
+    } else if received.len() >= MAX_REQUEST_SIZE {
+        ReadDecision::ThresholdReached
+    } else {
+        ReadDecision::Continue
+    }
+}
+
 async fn read_request_headers(
     stream: &mut TcpStream,
     cancellation: &CancellationHandle,
 ) -> std::result::Result<Option<Vec<u8>>, WindowsOperationError> {
     let mut request = Vec::new();
     let mut chunk = [0; 1024];
-    while request.len() < MAX_REQUEST_SIZE {
+    loop {
         let read = tokio::select! {
             biased;
             _ = cancellation.cancelled() => return Err(AuthError::Cancelled.into()),
@@ -195,11 +222,15 @@ async fn read_request_headers(
             return Ok(None);
         }
         request.extend_from_slice(&chunk[..read]);
-        if request.windows(4).any(|window| window == b"\r\n\r\n") {
-            return Ok(Some(request));
+        match read_decision(&request) {
+            ReadDecision::Continue => {}
+            // Both remaining decisions hand the accumulated bytes to
+            // `parse_callback_request`, which answers 400 without a terminator.
+            ReadDecision::Terminated | ReadDecision::ThresholdReached => {
+                return Ok(Some(request));
+            }
         }
     }
-    Ok(Some(request))
 }
 
 async fn write_response(
@@ -276,11 +307,11 @@ mod tests {
 
     /// `docs/loopback-callback.md`, "Routing a request": a request that
     /// reaches the 16 KiB read threshold without `\r\n\r\n` gets `400` and the
-    /// wait continues, even though its path matches; a request whose
-    /// terminator arrives in the read that takes the total past 16 KiB is
-    /// still parsed.
+    /// wait continues, even though its path matches. The total is fixed, so
+    /// the result does not depend on where TCP read boundaries fall; the
+    /// wait-continues check is the delivery of a later matching callback.
     #[tokio::test]
-    async fn read_threshold_rejects_unterminated_request_and_parses_terminator_in_final_read() {
+    async fn read_threshold_rejects_unterminated_request_and_the_wait_continues() {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -315,37 +346,85 @@ mod tests {
             .starts_with("HTTP/1.1 400"));
         assert!(!callback_task.is_finished(), "the wait must continue");
 
-        // The first part stays one byte below the threshold. After it has
-        // been read, the second part is only the terminator: a single 4-byte
-        // write arrives in one read, which takes the total past 16 KiB, so
-        // the request must still be parsed.
-        let mut first = format!(
-            "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Padding: "
-        )
-        .into_bytes();
-        first.resize(threshold - 1, b'b');
-        let second = b"\r\n\r\n";
-        assert!(first.len() + second.len() > threshold);
-        let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
-            .await
-            .unwrap();
-        stream.write_all(&first).await.unwrap();
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        stream.write_all(second).await.unwrap();
-        let mut response = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(String::from_utf8(response)
-            .unwrap()
-            .starts_with("HTTP/1.1 200"));
+        // The wait still accepts a matching callback afterwards.
+        let callback = send_request(port, "/oauth/callback?code=after-threshold&state=s").await;
+        assert!(callback.starts_with("HTTP/1.1 200"));
         let callback = tokio::time::timeout(Duration::from_secs(5), callback_task)
             .await
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(callback.query(), Some("code=final-read&state=s"));
+        assert_eq!(callback.query(), Some("code=after-threshold&state=s"));
+    }
+
+    /// The ordering cases of the read threshold from
+    /// `docs/loopback-callback.md`, "Routing a request", driven through
+    /// `read_decision` with controlled chunks: no socket, no timing, and no
+    /// dependence on TCP read boundaries. The chunk sizes follow each OS's
+    /// maximum read: Windows reads at most 1024 bytes at a time and can
+    /// receive up to 17407 bytes, macOS reads up to 16 KiB at a time and can
+    /// receive up to 32767 bytes.
+    #[test]
+    fn read_decision_decides_threshold_and_final_read_from_controlled_chunks() {
+        assert_eq!(read_decision(b""), ReadDecision::Continue);
+
+        // The threshold reached without a terminator: 16 Windows-sized reads
+        // fill exactly `MAX_REQUEST_SIZE`, and the decision stops there.
+        let exact = vec![b'a'; 16 * 1024];
+        assert!(!exact.windows(4).any(|window| window == b"\r\n\r\n"));
+        assert_eq!(read_decision(&exact), ReadDecision::ThresholdReached);
+        assert_eq!(
+            read_decision(&exact[..16 * 1024 - 1]),
+            ReadDecision::Continue
+        );
+        // Both maximum received totals, still without a terminator.
+        assert_eq!(
+            read_decision(&vec![b'a'; 17407]),
+            ReadDecision::ThresholdReached
+        );
+        assert_eq!(
+            read_decision(&vec![b'a'; 32767]),
+            ReadDecision::ThresholdReached
+        );
+
+        // A terminator that arrives in the read taking the total past 16 KiB:
+        // the first part stays one byte below the threshold, then a single
+        // 4-byte chunk delivers the terminator (total 16387).
+        let mut first = vec![b'b'; 16 * 1024 - 1];
+        first[..4].copy_from_slice(b"GET ");
+        assert_eq!(read_decision(&first), ReadDecision::Continue);
+        first.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(read_decision(&first), ReadDecision::Terminated);
+
+        // A terminator split across two reads is still found: the decision
+        // searches everything received so far, not just the last chunk.
+        let mut split = b"GET /callback HTTP/1.1\r\nX-Padding: a\r\n\r".to_vec();
+        assert_eq!(read_decision(&split), ReadDecision::Continue);
+        split.push(b'\n');
+        assert_eq!(read_decision(&split), ReadDecision::Terminated);
+
+        // A Windows-sized 1024-byte read whose terminator takes the total
+        // past 16 KiB; bytes after the terminator in the same read (a body)
+        // do not change the decision.
+        let mut padding = vec![b'c'; 16 * 1024 - 100];
+        padding[..4].copy_from_slice(b"GET ");
+        assert_eq!(read_decision(&padding), ReadDecision::Continue);
+        let mut read = b"HTTP/1.1\r\n\r\nbody-after-terminator".to_vec();
+        read.resize(1024, b'c');
+        padding.extend_from_slice(&read);
+        assert!(padding.len() > 16 * 1024);
+        assert_eq!(read_decision(&padding), ReadDecision::Terminated);
+
+        // The macOS side: one 16 KiB delivery containing the terminator takes
+        // the total past 16 KiB and is still parsed.
+        let mut accumulated = vec![b'd'; 16 * 1024 - 100];
+        accumulated[..4].copy_from_slice(b"GET ");
+        let mut delivery = Vec::new();
+        delivery.extend_from_slice(b"\r\n\r\n");
+        delivery.resize(16 * 1024, b'd');
+        accumulated.extend_from_slice(&delivery);
+        assert!(accumulated.len() > 16 * 1024);
+        assert_eq!(read_decision(&accumulated), ReadDecision::Terminated);
     }
 
     #[tokio::test]
