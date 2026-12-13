@@ -367,17 +367,25 @@ class UrlConnectionNativeHttpTransportTest {
     @Test
     fun hostCancellationDuringPartialBodyReadReturnsCancelled() =
         runBlocking {
-            // Regression for the cancellation's ordering: when the host
-            // cancels while the worker is reading a body, the transport must
-            // return `Cancelled` — never the truncated body. The
-            // synchronization is worker-side and deterministic: the
-            // transport's test-only `onBodyReadStart` hook fires right before
-            // the worker enters the body-read loop, so the cancel below is
-            // guaranteed to land while the worker is reading the (drip-fed,
-            // never-completing) body — no sleep heuristic. The watcher must
-            // claim the result before signalling the reader to stop, or the
-            // worker can wake with the bytes received so far and win the
-            // completion CAS with a truncated response.
+            // When the host cancels while the worker is reading a body, the
+            // transport must return `Cancelled` — never the truncated body.
+            // The synchronization is worker-side and deterministic: the
+            // transport's test-only `onBodyReadStart` hook fires right
+            // before each body-read attempt, so once the latch trips the
+            // worker is guaranteed to enter the read of the (drip-fed,
+            // never-completing) body, and the cancel below lands in that
+            // phase — no sleep heuristic.
+            //
+            // This test pins the end-to-end behavior: the request completes
+            // with `Cancelled`, the server observes the client disconnect,
+            // and nothing escapes as an uncaught exception. It cannot pin
+            // the watcher's internal ordering (claiming the result before
+            // signalling the reader to stop): `executeRequest` re-checks
+            // the cancellation handle after the body read, so even a
+            // watcher that stopped the reader first could only complete
+            // with `Cancelled`, never with the truncated body. That
+            // ordering stays guarded by the claim-first code itself (and
+            // the mirrored timeout path).
             val headersAndPartialBody =
                 "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
             val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
@@ -396,18 +404,18 @@ class UrlConnectionNativeHttpTransportTest {
                                 error
                             }
                         }
-                    // The hook fires once the worker holds the response stream
-                    // and is about to read: the request reached the server and
-                    // the response headers arrived on the way here.
+                    // The hook fires right before a read attempt with the
+                    // response stream held: the request reached the server
+                    // and the response headers arrived on the way here.
                     assertTrue(
                         "the worker never entered the body read",
                         withContext(Dispatchers.IO) {
                             bodyReadStarted.await(5, TimeUnit.SECONDS)
                         },
                     )
-                    // The body never completes, so the worker cannot leave the
-                    // read loop before this cancel: cancel the host while it
-                    // reads.
+                    // The signal above guarantees the worker enters the body
+                    // read next, and the body never completes, so this
+                    // cancel lands while the worker is in the read phase.
                     cancellation.cancel()
 
                     val result = withTimeout(10_000) { pendingRequest.await() }
