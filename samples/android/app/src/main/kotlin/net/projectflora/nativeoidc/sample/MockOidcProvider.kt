@@ -66,9 +66,12 @@ class MockOidcProvider : Closeable {
 
     /**
      * The redirect URI the sample registered, which `/authorize` must match
-     * exactly; MainActivity sets it from the current settings whenever they
-     * change. While it is null, or a request's `redirect_uri` differs from it,
-     * `/authorize` answers `400` without redirecting.
+     * exactly. Before each mock sign-in, MainActivity registers the redirect
+     * URI the SDK sends for the current settings: the configured value as the
+     * SDK serializes it, which can differ from the raw settings string (for
+     * example, a non-ASCII path arrives percent-encoded). While it is null, or
+     * a request's `redirect_uri` differs from it, `/authorize` answers `400`
+     * without redirecting.
      */
     @Volatile
     var expectedRedirectUri: String? = null

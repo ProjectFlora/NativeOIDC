@@ -1,6 +1,7 @@
 package net.projectflora.nativeoidc.sample
 
 import android.app.Activity
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -22,6 +23,7 @@ import uniffi.native_oidc.FfiCancellationHandle
 import uniffi.native_oidc.FfiException
 import uniffi.native_oidc.FfiServiceConfiguration
 import uniffi.native_oidc.FfiTokenResponse
+import uniffi.native_oidc.beginAuthorization
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Base64
@@ -146,11 +148,6 @@ class MainActivity : Activity() {
     private fun saveCurrent() {
         val values = currentValues()
         settings.save(values)
-        // The mock provider only redirects to the redirect URI the sample
-        // registered, which is the configured one. This runs on startup, on
-        // every mode switch, on onPause, and in signIn() before the flow
-        // starts, so the provider always knows the current value.
-        provider.expectedRedirectUri = values.redirectUri
         // Keep the own-provider issuer and scopes separately so switching to
         // the mock mode (which shows the loopback URL and the pinned scope in
         // the shared fields) never overwrites them.
@@ -216,6 +213,13 @@ class MainActivity : Activity() {
                 // a completed discovery to authorize() after the user cancelled.
                 if (cancellation.isCancelled()) throw FfiException.Cancelled()
                 discoveryCancellation = null
+                if (values.useMockProvider) {
+                    // The mock provider compares the request's redirect_uri
+                    // exactly, so register the form the SDK sends before the
+                    // flow starts (see the helper for why that is not the raw
+                    // configured string).
+                    registerMockProviderRedirectUri(configuration, values, transport)
+                }
                 statusView.text =
                     "Configuration ready (authorize endpoint" +
                         " ${configuration.authorizationEndpoint()})." +
@@ -262,6 +266,48 @@ class MainActivity : Activity() {
                 discoveryCancellation = null
                 setWaiting(false)
             }
+        }
+    }
+
+    /**
+     * Registers the redirect URI the SDK sends with the mock provider.
+     *
+     * The SDK serializes the configured redirect URI before putting it on the
+     * wire (the Rust core parses it as a URL and sends the serialized form, so
+     * for example a non-ASCII path arrives percent-encoded), while the mock
+     * provider compares the request's `redirect_uri` exactly. Preparing an
+     * authorization session is local and needs no network; its authorization
+     * URL carries the `redirect_uri` the SDK sends, so reading it back here
+     * registers exactly the value the provider receives.
+     */
+    private fun registerMockProviderRedirectUri(
+        configuration: FfiServiceConfiguration,
+        values: SampleSettings.Values,
+        transport: UrlConnectionNativeHttpTransport,
+    ) {
+        val session =
+            beginAuthorization(
+                configuration = configuration,
+                options =
+                    FfiAuthorizationOptions(
+                        clientId = values.clientId,
+                        redirectUri = values.redirectUri,
+                        scopes = SampleSettings.MOCK_SCOPES.split(' ').filter(String::isNotBlank),
+                        additionalParameters = emptyList(),
+                        additionalTokenParameters = emptyList(),
+                    ),
+                transport = transport,
+            )
+        try {
+            val serialized =
+                Uri.parse(session.authorizationUrl()).getQueryParameter("redirect_uri")
+            provider.expectedRedirectUri =
+                serialized
+                    ?: throw IllegalStateException(
+                        "The SDK did not include redirect_uri in the authorization URL",
+                    )
+        } finally {
+            session.close()
         }
     }
 
