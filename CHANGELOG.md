@@ -19,6 +19,14 @@ deprecated Windows C ABI names from v0.10.0 (the
 `native_oidc_windows_authorization_result_*` functions) remain available in
 1.0.0; their removal is deferred past this release.
 
+### Fixed
+
+- The Windows ABI reference, the Windows C++ guide, the C header, and the
+  Rust API reference no longer state that the deprecated v0.10.0 Windows C
+  ABI aliases were removed in 1.0.0: v1.0.0 keeps them available and defers
+  their removal, as stated above
+  ([#400](https://github.com/ProjectFlora/NativeOIDC/issues/400)).
+
 ### Distribution
 
 - Published as a regular GitHub Release, with the Apple XCFramework, Android

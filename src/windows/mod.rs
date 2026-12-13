@@ -23,9 +23,10 @@ pub use abi::{
     NativeOidcWindowsRefreshResult, NativeOidcWindowsResult, NativeOidcWindowsRevocationResult,
 };
 
-// The v0.9.0 names of the result accessors. Kept exported for one release so
-// binaries built against the v0.9.0 header keep loading, then removed in
-// v1.0.0; see the deprecated declarations in `abi`.
+// The v0.9.0 names of the result accessors. Kept exported so
+// binaries built against the v0.9.0 header keep loading; v1.0.0 keeps them
+// available and defers their removal; see the deprecated declarations in
+// `abi`.
 #[cfg(windows)]
 #[allow(deprecated)]
 pub use abi::{
