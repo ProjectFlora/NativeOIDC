@@ -17,7 +17,10 @@
 #   * names an action at a 40-character hex commit SHA, "owner/repo@<sha>",
 #     with an optional trailing comment (the release it corresponds to).
 # Anything else (a tag, a branch, a short SHA, a missing ref) fails the check.
-# Comment lines are not scanned: a "uses:" inside prose is not a step.
+# Comment lines are not scanned: a "uses:" inside prose is not a step. A YAML
+# scalar may be quoted ("owner/repo@<sha>" or 'owner/repo@<sha>'); the check
+# reads the reference token and strips the surrounding quotes, so the quotes
+# do not change what is validated.
 # Composite actions are scanned under both metadata filenames GitHub
 # accepts, action.yml and action.yaml.
 #
@@ -58,12 +61,24 @@ while IFS= read -r file; do
         value="${value#"${value%%[![:space:]]*}"}"
         value="${value%"${value##*[![:space:]]}"}"
         value="${value%$'\r'}"
-        case "$value" in
+        # The reference is the first token; anything after whitespace is the
+        # trailing comment (the release it corresponds to).
+        ref="${value%%[[:space:]]*}"
+        # A YAML scalar may be quoted ("owner/repo@<sha>" or 'owner/repo@<sha>');
+        # the quotes do not change the reference.
+        if [[ "$ref" == \"*\" ]]; then
+            ref="${ref#\"}"
+            ref="${ref%\"}"
+        elif [[ "$ref" == \'*\' ]]; then
+            ref="${ref#\'}"
+            ref="${ref%\'}"
+        fi
+        case "$ref" in
             '$/'* | './'*)
                 # Self-repo reference: resolves at the commit being executed.
                 ;;
             *)
-                if [[ ! "$value" =~ ^[^@[:space:]]+@[0-9a-f]{40}([[:space:]].*)?$ ]]; then
+                if [[ ! "$ref" =~ ^[^@[:space:]]+@[0-9a-f]{40}$ ]]; then
                     echo "ERROR: $file:$line_no: \"$value\" is not pinned to a full commit SHA" >&2
                     status=1
                 fi

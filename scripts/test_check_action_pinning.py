@@ -142,6 +142,27 @@ runs:
                 self.assertEqual(result.returncode, 1, f"{name} was not scanned")
                 self.assertIn("setup-java@v6.3.0", result.stderr)
 
+    def test_quoted_sha_pin_passes(self):
+        # A YAML scalar may be quoted; the quotes do not change the
+        # reference, so a quoted SHA pin is a pin.
+        self.write(".github/workflows/ci.yml", f"""
+    steps:
+      - uses: "actions/checkout@{CHECKOUT_SHA} # v7.0.1"
+      - uses: 'actions/checkout@{CHECKOUT_SHA}' # v7.0.1
+      - uses: "$/.github/actions/setup-rust-toolchain"
+""")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_quoted_tag_pin_fails(self):
+        self.write(".github/workflows/ci.yml", """
+    steps:
+      - uses: "actions/checkout@v7"
+      - uses: 'actions/checkout@v7'
+""")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+
     def test_yaml_extension_is_checked(self):
         self.write(".github/workflows/extra.yaml", """
     steps:
