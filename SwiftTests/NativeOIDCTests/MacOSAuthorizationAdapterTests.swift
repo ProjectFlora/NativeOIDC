@@ -646,12 +646,12 @@
 
       // A failed or finished peer rejects even below the threshold.
       XCTAssertEqual(
-        LoopbackHTTPListener.readDecision(Data(repeating: 0x61, count: 10), failed: true,
-          isComplete: false),
+        LoopbackHTTPListener.readDecision(
+          Data(repeating: 0x61, count: 10), failed: true, isComplete: false),
         .reject)
       XCTAssertEqual(
-        LoopbackHTTPListener.readDecision(Data(repeating: 0x61, count: 10), failed: false,
-          isComplete: true),
+        LoopbackHTTPListener.readDecision(
+          Data(repeating: 0x61, count: 10), failed: false, isComplete: true),
         .reject)
 
       // A terminator that arrives in the delivery taking the total past the
