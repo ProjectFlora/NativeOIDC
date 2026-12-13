@@ -88,6 +88,8 @@ RULES = (
     (("scripts/generate-bindings.sh",), {"test", "apple", "android"}, "binding generation script"),
     (("scripts/generate-third-party-licenses.sh",), {"test", "licenses"} | PACKAGES, "license notice script"),
     (("scripts/check-spm-bindings.sh",), {"test"}, "Swift bindings check"),
+    (("scripts/check-action-pinning.sh",), {"test"},
+     "action pinning check (the test job runs it; its unit tests run with every scripts/test_*.py)"),
     (("scripts/check-spm-manifest.sh", "scripts/update-package-swift.py"), {"test", "spm_manifest"},
      "Swift package manifest check"),
     (("scripts/test_normalize_zip.py",), {"test", "apple"}, "zip normalizer tests (real ditto runs on macOS)"),

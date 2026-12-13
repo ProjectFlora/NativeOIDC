@@ -201,8 +201,8 @@ SPM consumer).
 
 ## Action pinning
 
-Every action that `ci.yml`, `ci-runner-retry.yml`, `release.yml`, `release-consumer.yml`,
-`codeql.yml`, and the shared composite actions run is pinned to a full commit SHA, with the
+Every action that any workflow under `.github/workflows/` and the shared
+composite actions use is pinned to a full commit SHA, with the
 release it corresponds to in a trailing comment:
 
 ```yaml
@@ -226,6 +226,13 @@ above).
 The self-repo actions (`$/.github/actions/<name>`) are not pinned: they
 resolve at the commit being executed.
 
+The pin is enforced in CI: `scripts/check-action-pinning.sh`, a step of the
+`test` job in `ci.yml` (#336), fails when a workflow or composite action
+uses a `uses:` reference that is neither a full commit SHA nor a
+self-repo reference, so a new workflow cannot add a tag pin. It checks the
+immutable SHA only; the trailing version comment is not enforced, because
+`dtolnay/rust-toolchain` carries none.
+
 **Updating:** Dependabot (`.github/dependabot.yml`) checks the workflows and
 the composite actions weekly and opens one grouped pull request that moves
 each SHA and its comment together; it ignores `dtolnay/rust-toolchain`. To
@@ -233,9 +240,6 @@ update a pin by hand, resolve the release tag to its commit, for example
 `gh api repos/actions/checkout/commits/v7.0.1 --jq .sha`, and change the SHA
 and the comment together at every call site
 (`grep -rn "actions/checkout@" .github`).
-
-`.github/workflows/dependency-audit.yml` still uses tag pins until its setup
-steps move to the shared actions (#249).
 
 ## CodeQL (`codeql.yml`)
 
