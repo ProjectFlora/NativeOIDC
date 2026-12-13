@@ -12,7 +12,12 @@ The first stable release: the 0.x pre-1.0 series ends here. This release
 carries the version and documentation preparation only: no public name,
 signature, or error type is added, removed, or renamed, and the
 authentication-state JSON and the Windows C ABI are unchanged from v0.12.0
-([#398](https://github.com/ProjectFlora/NativeOIDC/issues/398)).
+([#398](https://github.com/ProjectFlora/NativeOIDC/issues/398)). The
+deprecated Windows C ABI names from v0.10.0 (the
+`NativeOidcWindowsAuthorization*` type aliases, the
+`NATIVE_OIDC_WINDOWS_AUTHORIZATION_*` constants, and the
+`native_oidc_windows_authorization_result_*` functions) remain available in
+1.0.0; their removal is deferred past this release.
 
 ### Distribution
 
@@ -377,7 +382,8 @@ authentication-state JSON and the Windows C ABI are unchanged from v0.12.0
   from v0.9.0 sources still name the new types), the old constants as
   `#define` aliases, the old function declarations marked deprecated, and the
   DLL keeps exporting the old function names, so sources and binaries built
-  against v0.9.0 keep working; v1.0.0 removes them. The per-operation
+  against v0.9.0 keep working. v1.0.0 keeps the aliases available; their
+  removal is deferred past 1.0.0. The per-operation
   types, the operation functions, the cancellation handle, the .NET public
   API, and the operation JSON are unchanged. Use the new names in new code
   ([#293](https://github.com/ProjectFlora/NativeOIDC/issues/293)).
