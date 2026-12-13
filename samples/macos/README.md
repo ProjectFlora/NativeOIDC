@@ -40,7 +40,7 @@ production patterns.
 
 - macOS 15 or later and a Swift 6.0+ toolchain (Xcode 16+).
 - The published NativeOIDC Swift package: the sample's manifest pins the
-  released 0.11 line with `.upToNextMinor(from: "0.11.0")`.
+  released 0.12 line with `.upToNextMinor(from: "0.12.0")`.
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "My own provider" mode: a **public client** registration at that
@@ -75,7 +75,7 @@ swift run NativeOidcSample
 ```
 
 The SDK dependency resolves from the published package
-(`https://github.com/ProjectFlora/NativeOIDC`, 0.11.x by default). For SDK
+(`https://github.com/ProjectFlora/NativeOIDC`, 0.12.x by default). For SDK
 development against a local checkout, edit `samples/macos/Package.swift` and
 replace the URL dependency with a path dependency:
 
@@ -168,9 +168,10 @@ them as-is but never acts on them.
 
 ## Verified environment
 
-NativeOIDC 0.11.0 has not been run in this sample yet: the version pin was
-updated for v0.11.0, whose API changes need no source change here, without a
-macOS build. 0.10.0 was not run either (its pin and the sources were updated
+NativeOIDC 0.12.0 has not been run in this sample yet: the version pin was
+updated for v0.12.0, which changes no API, without a macOS build. 0.11.0,
+whose API changes need no source change here, was not run either, nor was
+0.10.0 (its pin and the sources were updated
 for the `InvalidInput` rename and the removed `Transport` case without a
 build). The last recorded run, with NativeOIDC 0.9.0, follows.
 
