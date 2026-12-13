@@ -599,24 +599,41 @@ These forms do not cover everything:
 ## Migrating from v0.11.0
 
 v0.12.0 removes and renames no public name, and the authentication-state
-JSON, the Windows C ABI, and the existing error types are unchanged. One
-behavior changes: every HTTP request through a supplied transport is now
-bounded by a 60-second overall deadline, on every platform, from dispatch
-through reading the complete response body. A response that completes within
-the window is unaffected. A response that stalled before its headers, or a
-body that kept delivering data past 60 seconds, now fails with the existing
-transport failure error instead of waiting indefinitely on Windows and
-Android, or up to 7 days on Apple. The request is not retried, and no public
-configuration was added: a host that needs a different bound implements a
-custom transport. Browser authorization and callback waiting, and custom
-transports, are unchanged (see
-[Cancellation, timeouts, and errors](#cancellation-timeouts-and-errors)).
-Each language guide lists its own migration notes: the
+JSON, the Windows C ABI, and the existing error types are unchanged. These
+behavior changes can still affect existing callers. Each language guide lists
+its own: the
 [Swift](swift-guide.md#migrating-from-v0110),
 [Kotlin](kotlin-guide.md#migrating-from-v0110),
 [Windows C++](windows-cpp-guide.md#migrating-from-v0110), and
 [Windows .NET](windows-dotnet-guide.md#migrating-from-v0110) guides. The
 repository's `CHANGELOG.md` lists every change.
+
+- **HTTP request deadline**: every HTTP request through a supplied transport
+  is now bounded by a 60-second overall deadline, on every platform, from
+  dispatch through reading the complete response body. A response that
+  completes within the window is unaffected. A response that stalled before
+  its headers, or a body that kept delivering data past 60 seconds, now fails
+  with the existing transport failure error instead of waiting indefinitely
+  on Windows and Android, or up to 7 days on Apple. The request is not
+  retried, and no public configuration was added: a host that needs a
+  different bound implements a custom transport. Browser authorization and
+  callback waiting, and custom transports, are unchanged (see
+  [Cancellation, timeouts, and errors](#cancellation-timeouts-and-errors),
+  [#333](https://github.com/ProjectFlora/NativeOIDC/issues/333)).
+- **Registration errors**: only a 400 or 401 registration response is read
+  as the provider's OAuth error (`ClientRegistrationServer`). Any other
+  non-2xx status (403, 429, or a 5xx from a proxy or gateway, for example) is
+  reported as `HttpStatus` even when its body contains an `error` member, as
+  token, refresh, and revocation errors already were. A host that branched on
+  the provider's error code for such a response, for example to treat it as
+  `invalid_client_metadata`, now sees the HTTP status instead. The Windows
+  ABI has no registration, so this applies to Rust, Swift, and Kotlin
+  ([#334](https://github.com/ProjectFlora/NativeOIDC/issues/334)).
+- **Windows duplicate parameter names**: the Windows authorize operation
+  rejects a name repeated in its additional authorization or token
+  parameters, as refresh and the Apple and Android surfaces already did (see
+  the Windows guides,
+  [#331](https://github.com/ProjectFlora/NativeOIDC/issues/331)).
 
 ## Migrating from v0.10.0
 

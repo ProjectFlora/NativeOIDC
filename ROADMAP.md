@@ -235,7 +235,15 @@ None.
   feature set or compatibility guarantees are complete. They may be published
   as regular GitHub Releases while known gaps remain; release notes must state
   the status and limitations.
-- v0.11.0 is the current implementation snapshot. It adds `max_age` as a
+- v0.12.0 is the current implementation snapshot. It bounds every request
+  through the supplied HTTP transports with a 60-second overall deadline on
+  every platform
+  ([#333](https://github.com/ProjectFlora/NativeOIDC/issues/333)), rejects
+  duplicate additional parameter names in the Windows authorize request
+  ([#331](https://github.com/ProjectFlora/NativeOIDC/issues/331)), and reads
+  a registration error body only from a 400 or 401 response
+  ([#334](https://github.com/ProjectFlora/NativeOIDC/issues/334)), on top of
+  v0.11.0, which adds `max_age` as a
   first-class request parameter with the `auth_time` check
   ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)), lets
   explicitly configured endpoints require the authorization response `iss`

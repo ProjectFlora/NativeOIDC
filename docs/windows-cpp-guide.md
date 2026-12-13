@@ -10,7 +10,10 @@ request examples for each operation are in the
 [Windows adapter README](../native/windows/README.md). The
 [API coverage matrix](api-coverage.md) lists every operation.
 
-The guide targets the published **v0.11.0** release. v0.11.0 adds
+The guide targets the published **v0.12.0** release. v0.12.0 bounds every
+HTTP request with a 60-second deadline and rejects duplicate additional
+parameter names in the authorize request JSON; see
+[Migrating from v0.11.0](#migrating-from-v0110). v0.11.0 added
 `max_age` and the `iss` requirement to the authorize request JSON; see
 [Migrating from v0.10.0](#migrating-from-v0100). v0.10.0 renamed the result
 type and its accessors (the v0.9.0 names remain as deprecated aliases) and
@@ -26,7 +29,7 @@ paths against a local mock provider. See
 
 ## 1. Versions, installation, and build
 
-| Item | v0.11.0 |
+| Item | v0.12.0 |
 | --- | --- |
 | Language | C++20 for the examples (C++/WinRT JSON); the header itself is C and C++ |
 | Architecture | x64 (`x86_64-pc-windows-msvc`). Windows on Arm runs an x64 host under emulation; there is no Arm64 DLL |
@@ -36,16 +39,16 @@ paths against a local mock provider. See
 
 ### Download and verify
 
-Download `native-oidc-windows-0.11.0.zip` and `SHA256SUMS` from the
-[v0.11.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.11.0),
+Download `native-oidc-windows-0.12.0.zip` and `SHA256SUMS` from the
+[v0.12.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0),
 then verify the checksum from the download directory:
 
 ```powershell
-$asset = 'native-oidc-windows-0.11.0.zip'
+$asset = 'native-oidc-windows-0.12.0.zip'
 $expected = ((Select-String SHA256SUMS -Pattern "  $([regex]::Escape($asset))$").Line -split '\s+')[0]
 $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
-Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.11.0
+Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.12.0
 ```
 
 The ZIP root contains:
@@ -72,7 +75,7 @@ if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "NativeOIDC for Windows requires an x64 MSVC build")
 endif()
 
-set(NATIVE_OIDC_PACKAGE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/native-oidc-windows-0.11.0"
+set(NATIVE_OIDC_PACKAGE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/native-oidc-windows-0.12.0"
     CACHE PATH "Extracted native-oidc-windows ZIP")
 
 add_library(native_oidc SHARED IMPORTED)
@@ -175,6 +178,12 @@ guide](user-guide.md#migrating-from-v0110). In the Windows C API:
   diagnostic text, like any HTTP or network failure. The request is not
   retried, and the timeout does not cancel the operation's cancellation
   handle. No function, status, or request JSON key changes.
+- `native_oidc_windows_authorize` rejects a name that appears more than once
+  in `additional_parameters` or in `additional_token_parameters` with an
+  error result ("parameter names must be unique") before the browser opens,
+  as refresh and the Apple and Android surfaces already did. Before, the last
+  value silently won. Send each name once
+  ([#331](https://github.com/ProjectFlora/NativeOIDC/issues/331)).
 
 ### Migrating from v0.10.0
 
@@ -1264,7 +1273,7 @@ Studio (C++ and CMake) and the .NET SDK:
 
 ```powershell
 # A downloaded release ZIP (verify its checksum first, see section 1)
-scripts/check-windows-release-consumer.ps1 -Package native-oidc-windows-0.11.0.zip
+scripts/check-windows-release-consumer.ps1 -Package native-oidc-windows-0.12.0.zip
 ```
 
 CI runs the same script on every change to the Windows adapter, its
@@ -1279,9 +1288,11 @@ Evidence for this guide (commit `eec199e`, before v0.9.0; the published
 v0.9.0 results are recorded in the release tracking issue
 [#241](https://github.com/ProjectFlora/NativeOIDC/issues/241), the
 v0.10.0 results in
-[#273](https://github.com/ProjectFlora/NativeOIDC/issues/273), and the
-v0.11.0 results will be recorded in
-[#380](https://github.com/ProjectFlora/NativeOIDC/issues/380)):
+[#273](https://github.com/ProjectFlora/NativeOIDC/issues/273), the
+v0.11.0 results in
+[#380](https://github.com/ProjectFlora/NativeOIDC/issues/380), and the
+v0.12.0 results will be recorded in
+[#389](https://github.com/ProjectFlora/NativeOIDC/issues/389)):
 
 - Executed: CI built a package from the branch, then compiled all 19 `cpp`
   blocks, ran the 32 checks against it with all of them passing, and built and
