@@ -369,16 +369,20 @@ class UrlConnectionNativeHttpTransportTest {
         runBlocking {
             // Regression for the cancellation's ordering: when the host
             // cancels while the worker is reading a body, the transport must
-            // return `Cancelled` — never the truncated body. The server
-            // trickles one byte every 200 ms, so the worker is still reading
-            // when the cancel lands; the watcher must claim the result before
-            // signalling the reader to stop, or the worker can wake with the
-            // bytes received so far and win the completion CAS with a
-            // truncated response.
+            // return `Cancelled` — never the truncated body. The
+            // synchronization is worker-side and deterministic: the
+            // transport's test-only `onBodyReadStart` hook fires right before
+            // the worker enters the body-read loop, so the cancel below is
+            // guaranteed to land while the worker is reading the (drip-fed,
+            // never-completing) body — no sleep heuristic. The watcher must
+            // claim the result before signalling the reader to stop, or the
+            // worker can wake with the bytes received so far and win the
+            // completion CAS with a truncated response.
             val headersAndPartialBody =
                 "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\npartial"
             val server = LocalHttpServer(responses = listOf(headersAndPartialBody), drip = true)
-            val transport = UrlConnectionNativeHttpTransport(30_000)
+            val bodyReadStarted = CountDownLatch(1)
+            val transport = UrlConnectionNativeHttpTransport(30_000) { bodyReadStarted.countDown() }
             val cancellation = TestCancellationHandle()
             val uncaught = ConcurrentLinkedQueue<Throwable>()
             val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -392,21 +396,18 @@ class UrlConnectionNativeHttpTransportTest {
                                 error
                             }
                         }
+                    // The hook fires once the worker holds the response stream
+                    // and is about to read: the request reached the server and
+                    // the response headers arrived on the way here.
                     assertTrue(
+                        "the worker never entered the body read",
                         withContext(Dispatchers.IO) {
-                            server.received.await(5, TimeUnit.SECONDS)
+                            bodyReadStarted.await(5, TimeUnit.SECONDS)
                         },
                     )
-                    // Wait for the server to signal that it has written the headers and first chunk,
-                    // then give the worker time to enter the body read loop and consume the initial bytes.
-                    assertTrue(
-                        withContext(Dispatchers.IO) {
-                            server.responseSent.await(5, TimeUnit.SECONDS)
-                        },
-                    )
-                    Thread.sleep(100)
-                    // The worker is now reading the (trickling) body; cancel
-                    // the host while it does.
+                    // The body never completes, so the worker cannot leave the
+                    // read loop before this cancel: cancel the host while it
+                    // reads.
                     cancellation.cancel()
 
                     val result = withTimeout(10_000) { pendingRequest.await() }
@@ -533,14 +534,7 @@ private class LocalHttpServer(
     val url: String = "http://127.0.0.1:${server.localPort}/start"
     val received = CountDownLatch(1)
     val disconnected = CountDownLatch(1)
-    
-    /**
-     * Signals when the server has written the headers and first body chunk.
-     * The test uses this to synchronize before canceling, ensuring the worker has entered
-     * the body read loop.
-     */
-    val responseSent = CountDownLatch(1)
-    
+
     private val worker =
         Thread {
             try {
@@ -559,10 +553,7 @@ private class LocalHttpServer(
                             socket.getOutputStream().use { output ->
                                 output.write(response.toByteArray(StandardCharsets.ISO_8859_1))
                                 output.flush()
-                                
-                                // Signal that the initial response (headers + first chunk) has been sent.
-                                responseSent.countDown()
-                                
+
                                 if (drip) {
                                     // One byte every 200 ms keeps the connection
                                     // and read timeouts from firing on their own;
