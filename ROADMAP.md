@@ -126,8 +126,9 @@ This roadmap tracks work remaining for the initial scope in
   28 or lower — 97.1% in Google's October 2026 distribution data, versus
   56.4% for API 34. Manufacturer-dependent updates for older devices are
   accepted and documented in the README support policy. For Windows, support
-  Microsoft-supported Windows client versions (25H2 and newer as of the check
-  date) and review the support matrix at each release. A preliminary
+  Microsoft-supported Windows 11 client versions listed in the
+  [minimum OS support policy](README.md#minimum-os-support-policy) and review
+  the support matrix at each release. A preliminary
   recheck on 2026-12-13 against Apple's security releases, the December 2026
   Android Security Bulletin and device distribution, and the Windows 11
   lifecycle kept every floor, and the Windows list now names the supported
