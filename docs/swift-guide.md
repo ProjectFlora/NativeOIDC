@@ -93,6 +93,23 @@ Manager installation. If you integrated the archive's Swift sources directly
 into the app target, omit that import; every other line of the examples is
 unchanged.
 
+### Migrating from v0.11.0
+
+The change that applies to every surface (the 60-second per-request
+deadline) is in the [shared user guide](user-guide.md#migrating-from-v0110).
+In Swift code:
+
+- `URLSessionNativeHttpTransport` bounds every request with a 60-second
+  overall deadline. A body that kept delivering data past 60 seconds
+  previously kept the load running until the inherited 7-day
+  `timeoutIntervalForResource` (Foundation's default); it now fails with
+  `FfiError.TransportFailure` after 60 seconds. The request is not retried.
+- The public initializer is unchanged and the inactivity timeout
+  (`timeoutIntervalForRequest`) is preserved from the supplied
+  configuration; a host that needs a different overall bound implements
+  `NativeHttpTransport` itself. Authorization and callback waiting, and
+  custom transports, are unchanged.
+
 ### Migrating from v0.10.0
 
 The changes that apply to every surface (`max_age`, registration errors, and
@@ -162,7 +179,13 @@ let cancellation = FfiCancellationHandle()
 `NativeHttpTransport` is a callback interface, not a concrete type — instantiate
 the shipped `URLSessionNativeHttpTransport` (shown above) or implement the
 protocol for custom networking. A custom transport must return HTTP redirects
-without following them and propagate cancellation.
+without following them and propagate cancellation. The shipped transport
+bounds every request with a 60-second overall deadline, from dispatch through
+reading the complete response body: it sets `timeoutIntervalForResource`
+to the deadline (like its existing `urlCache` and cache-policy overrides) and
+preserves the inactivity timeout (`timeoutIntervalForRequest`) from the
+supplied configuration. A host that needs a different bound implements the
+protocol itself.
 
 ### Service configuration
 
@@ -688,7 +711,14 @@ let clientId = registered.clientId
 
 `cancel()` on the adapter or cancellation of the surrounding Swift task stops
 active work where supported; it cannot undo a request the provider already
-processed. Handles are shared signals and the host owns timeout policy. See
+processed. Handles are shared signals and the host owns the timeout policy
+for waiting on the user. There is one library-owned timeout: every HTTP
+request through `URLSessionNativeHttpTransport` is bounded by a 60-second
+overall deadline, from dispatch through reading the complete response body.
+A response that does not complete within the deadline fails with
+`FfiError.TransportFailure` (the request is not retried); a host
+cancellation before the deadline returns `FfiError.Cancelled`. A custom
+transport keeps control of its own timeouts. See
 [Cancellation, timeouts, and errors](user-guide.md#cancellation-timeouts-and-errors).
 
 Closing the browser from inside is not a library action, and the result

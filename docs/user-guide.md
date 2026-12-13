@@ -339,6 +339,11 @@ URLSession and URLConnection implementations can be used. A custom transport
 must return HTTP redirects without following them and propagate cancellation.
 The supplied native transports disable platform HTTP caching; the core owns
 JWKS freshness. Windows operations use their internal runtime and transport.
+Every request through a supplied transport is also bounded by a 60-second
+overall deadline on every platform, from dispatch through reading the
+complete response body; a response that does not complete in time fails with
+the platform's transport failure instead of waiting indefinitely (see
+[Cancellation, timeouts, and errors](#cancellation-timeouts-and-errors)).
 
 ## Authorize and retain state
 
@@ -498,6 +503,21 @@ where supported, but cannot undo a request already processed by the provider.
 macOS and Windows cannot dismiss the external browser; Android does not
 promise to close the Custom Tab. iOS cancels its authentication session.
 
+There is one library-owned timeout: every HTTP request through a supplied
+transport is bounded by a 60-second overall deadline, from dispatch through
+reading the complete response body, on every platform. A response that does
+not complete within the deadline fails with the platform's transport failure
+(Rust `Transport`; `TransportFailure` on the Swift and Kotlin UniFFI
+surfaces; the same error text on Windows), and the request is not retried.
+Before v0.12.0 the same request could wait indefinitely on Windows and
+Android, or run up to 7 days on Apple while a response kept delivering data.
+The host keeps its own timeout policy for waiting on the user during
+authorization and callback waiting, a host cancellation before the deadline
+returns the cancellation result, and a custom transport keeps control of its
+own timeouts. The deadline is fixed at 60 seconds; a host that needs a
+different bound supplies a custom transport
+([#333](https://github.com/ProjectFlora/NativeOIDC/issues/333)).
+
 What happens when the user closes the browser from inside is platform
 behavior, not a library action:
 
@@ -575,6 +595,28 @@ These forms do not cover everything:
   provider description.
 - Field access, Kotlin `componentN()` and `copy()`, and serialization of the
   fields by the host return the values themselves.
+
+## Migrating from v0.11.0
+
+v0.12.0 removes and renames no public name, and the authentication-state
+JSON, the Windows C ABI, and the existing error types are unchanged. One
+behavior changes: every HTTP request through a supplied transport is now
+bounded by a 60-second overall deadline, on every platform, from dispatch
+through reading the complete response body. A response that completes within
+the window is unaffected. A response that stalled before its headers, or a
+body that kept delivering data past 60 seconds, now fails with the existing
+transport failure error instead of waiting indefinitely on Windows and
+Android, or up to 7 days on Apple. The request is not retried, and no public
+configuration was added: a host that needs a different bound implements a
+custom transport. Browser authorization and callback waiting, and custom
+transports, are unchanged (see
+[Cancellation, timeouts, and errors](#cancellation-timeouts-and-errors)).
+Each language guide lists its own migration notes: the
+[Swift](swift-guide.md#migrating-from-v0110),
+[Kotlin](kotlin-guide.md#migrating-from-v0110),
+[Windows C++](windows-cpp-guide.md#migrating-from-v0110), and
+[Windows .NET](windows-dotnet-guide.md#migrating-from-v0110) guides. The
+repository's `CHANGELOG.md` lists every change.
 
 ## Migrating from v0.10.0
 
