@@ -566,10 +566,11 @@
     // MARK: - Read threshold (docs/loopback-callback.md, "Routing a request")
 
     /// A request that reaches the 16 KiB read threshold without `\r\n\r\n`
-    /// gets `400` and the wait continues, even though its path matches. A
-    /// request whose terminator arrives in the read that takes the total past
-    /// 16 KiB is still parsed and completes the wait.
-    func testReadThresholdRejectsUnterminatedRequestAndParsesTerminatorInFinalRead() async throws {
+    /// gets `400` and the wait continues, even though its path matches. The
+    /// total is fixed, so the result does not depend on where TCP read
+    /// boundaries fall; the wait-continues check is the delivery of a later
+    /// matching callback.
+    func testReadThresholdRejectsUnterminatedRequestAndTheWaitContinues() async throws {
       let threshold = 16 * 1024
       let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
       let port = try await listener.start()
@@ -600,20 +601,11 @@
           oversizeResponse.hasPrefix("HTTP/1.1 400"),
           "response was: \(oversizeResponse.prefix(80))")
 
-        // The first part stays one byte below the threshold. After it has
-        // been read, the second part is only the terminator: a single 4-byte
-        // write arrives in one read, which takes the total past 16 KiB, so
-        // the request must still be parsed.
-        let prefix =
-          "GET /oauth/callback?code=final-read&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nX-Padding: "
-        let first = prefix + String(repeating: "b", count: threshold - 1 - prefix.utf8.count)
-        let second = "\r\n\r\n"
-        XCTAssertLessThan(first.utf8.count, threshold)
-        XCTAssertGreaterThan(first.utf8.count + second.utf8.count, threshold)
-        let socket = try Self.openSocket(port: port, request: first)
+        // The wait still accepts a matching callback afterwards.
+        let callback =
+          "GET /oauth/callback?code=after-threshold&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        let socket = try Self.openSocket(port: port, request: callback)
         defer { Darwin.close(socket) }
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        try Self.sendAll(socket: socket, second)
         let response = try Self.readResponse(from: socket)
         XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
       } catch {
@@ -623,7 +615,80 @@
 
       let callback = URLComponents(string: try await callbackTask.value)
       XCTAssertEqual(callback?.path, "/oauth/callback")
-      XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "final-read")
+      XCTAssertEqual(callback?.queryItems?.first { $0.name == "code" }?.value, "after-threshold")
+    }
+
+    /// The ordering cases of the read threshold from
+    /// `docs/loopback-callback.md`, "Routing a request", driven through
+    /// `LoopbackHTTPListener.readDecision` with controlled chunks: no socket,
+    /// no timing, and no dependence on TCP read boundaries. The maximum
+    /// delivery size is `maximumRequestSize` (16 KiB), so a macOS listener
+    /// can receive up to 32767 bytes before it gives up.
+    func testReadDecisionDecidesThresholdAndFinalReadFromControlledChunks() {
+      let threshold = 16 * 1024
+
+      // Below the threshold without a terminator: read again.
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(
+          Data(repeating: 0x61, count: threshold - 1), failed: false, isComplete: false),
+        .keepReading)
+
+      // The threshold reached without a terminator: reject. Both maximum
+      // received totals.
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(
+          Data(repeating: 0x61, count: threshold), failed: false, isComplete: false),
+        .reject)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(
+          Data(repeating: 0x61, count: 32767), failed: false, isComplete: false),
+        .reject)
+
+      // A failed or finished peer rejects even below the threshold.
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(Data(repeating: 0x61, count: 10), failed: true,
+          isComplete: false),
+        .reject)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(Data(repeating: 0x61, count: 10), failed: false,
+          isComplete: true),
+        .reject)
+
+      // A terminator that arrives in the delivery taking the total past the
+      // threshold: the first part stays one byte below the threshold, then a
+      // single 4-byte chunk delivers the terminator (total 16387).
+      var first = Data(repeating: 0x62, count: threshold - 1)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(first, failed: false, isComplete: false),
+        .keepReading)
+      first.append(Data([13, 10, 13, 10]))
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(first, failed: false, isComplete: false),
+        .terminatorFound(at: threshold - 1))
+
+      // A terminator split across two deliveries is still found: the decision
+      // searches everything received so far, not just the last delivery.
+      var split = Data("GET /callback HTTP/1.1\r\nX-Padding: a\r\n\r".utf8)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(split, failed: false, isComplete: false),
+        .keepReading)
+      split.append(10)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(split, failed: false, isComplete: false),
+        .terminatorFound(at: split.count - 4))
+
+      // The macOS side: one 16 KiB delivery containing the terminator takes
+      // the total past 16 KiB and is still parsed; bytes after the terminator
+      // in the same delivery do not change the decision.
+      var accumulated = Data(repeating: 0x64, count: threshold - 100)
+      var delivery = Data([13, 10, 13, 10])
+      delivery.append(Data(repeating: 0x64, count: threshold - 4))
+      accumulated.append(delivery)
+      XCTAssertEqual(delivery.count, threshold)
+      XCTAssertGreaterThan(accumulated.count, threshold)
+      XCTAssertEqual(
+        LoopbackHTTPListener.readDecision(accumulated, failed: false, isComplete: false),
+        .terminatorFound(at: threshold - 100))
     }
 
     // MARK: - Helpers
@@ -726,14 +791,6 @@
         throw URLError(.networkConnectionLost)
       }
       return socket
-    }
-
-    private static func sendAll(socket: Int32, _ text: String) throws {
-      let bytes = Array(text.utf8)
-      let sent = bytes.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, $0.count, 0) }
-      guard sent == bytes.count else {
-        throw URLError(.networkConnectionLost)
-      }
     }
 
     /// Waits until the peer closes `socket`, failing if it sends any byte
