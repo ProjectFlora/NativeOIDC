@@ -6,6 +6,34 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-14
+
+The first stable release: the 0.x pre-1.0 series ends here. This release
+carries the version and documentation preparation only: no public name,
+signature, or error type is added, removed, or renamed, and the
+authentication-state JSON and the Windows C ABI are unchanged from v0.12.0
+([#398](https://github.com/ProjectFlora/NativeOIDC/issues/398)).
+
+### Distribution
+
+- Published as a regular GitHub Release, with the Apple XCFramework, Android
+  AAR, Windows DLL/C ABI package, the documentation set, and SHA-256
+  checksums. The Android library is published to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:1.0.0`.
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
+
 ## [0.12.0] - 2026-12-13
 
 ### Changed
