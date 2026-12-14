@@ -180,6 +180,14 @@ If `main` has advanced since the last successful candidate run, run a new
 candidate at the new head first (see step 2): this run validates the commit
 it dispatches from, not a previously candidate-validated commit.
 
+Comparing `main` against the recorded candidate SHA has a race: if another
+pull request merges between the comparison and the dispatch, the run picks
+up the newer commit, which has no successful candidate run. Hold merges to
+`main` while making the comparison, then confirm the current head of `main`
+(`git rev-parse origin/main`) equals the candidate's recorded source commit,
+and dispatch only when they are equal. If they differ, `main` moved again:
+run a new candidate at the new head before dispatching.
+
 Dispatch from `main` with **publish** checked:
 
 ```sh
