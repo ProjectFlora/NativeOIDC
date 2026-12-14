@@ -814,8 +814,12 @@ recorded that candidate commit
 does not exist yet: before dispatching the publish run, compare its source SHA
 with this record and rerun the check if the source changed (for example after
 a dependency or floor change). The publish run tags its own release commit on
-top of the dispatched source, so this record names the checked source commit,
-not the tag's commit. Repeat the check against the then-current sources when any of these happens:
+top of the dispatched source, so this record names the last in-tree checked
+candidate, not the tag's commit; record the outcome of that pre-publish check
+in the release verification thread
+([#77](https://github.com/ProjectFlora/NativeOIDC/issues/77), or this issue
+while it is open), not on this page. Repeat the check against the
+then-current sources when any of these happens:
 
 - Apple publishes a security release whose iOS/iPadOS or macOS majors no
   longer include 18 or 15.
