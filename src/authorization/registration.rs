@@ -2,10 +2,11 @@ use std::collections::HashSet;
 
 use http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use url::Url;
 
 use super::{
+    json::UniqueJsonObject,
     validation::{parse_oauth_error_fields, validate_bearer_token, validate_redirect_uri},
     ServiceConfiguration,
 };
@@ -148,9 +149,10 @@ impl ClientRegistrationRequest {
 /// helper: a non-empty code plus string-typed optional fields limited to the
 /// RFC 6749 character set. A body that fails the rules is unusable, so
 /// `None` is returned and the caller reports the HTTP status instead of the
-/// provider text.
+/// provider text. A body with duplicate member names is unusable, as on the
+/// token surface.
 fn parse_registration_error(body: &[u8]) -> Option<AuthError> {
-    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let UniqueJsonObject(value) = serde_json::from_slice(body).ok()?;
     let fields = parse_oauth_error_fields(|name| {
         value
             .get(name)
@@ -186,8 +188,10 @@ impl ClientRegistrationResponse {
 }
 
 fn parse_client_registration_response(body: &[u8]) -> Result<ClientRegistrationResponse> {
-    let mut object: Map<String, Value> = serde_json::from_slice(body).map_err(|_| {
-        AuthError::InvalidClientRegistrationResponse("response is not a JSON object")
+    let UniqueJsonObject(mut object) = serde_json::from_slice(body).map_err(|_| {
+        AuthError::InvalidClientRegistrationResponse(
+            "response is not a JSON object with unique member names",
+        )
     })?;
     if object.contains_key("client_secret") {
         return Err(AuthError::InvalidClientRegistrationResponse(
@@ -325,6 +329,90 @@ mod tests {
                 "token endpoint authentication method is not none"
             ))
         ));
+    }
+
+    #[tokio::test]
+    async fn client_registration_rejects_duplicate_member_names() {
+        let configuration = service_configuration()
+            .with_registration_endpoint(Url::parse("https://issuer.example/register").unwrap())
+            .unwrap();
+        let request = || {
+            ClientRegistrationRequest::new(
+                &configuration,
+                vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+            )
+            .unwrap()
+        };
+        // A duplicate member name makes the body unusable on both surfaces, as
+        // on the token response: the last value is never picked silently.
+        let duplicated_success = test_transport(
+            StatusCode::CREATED,
+            br#"{
+                "client_id":"a",
+                "client_id":"b",
+                "application_type":"web",
+                "application_type":"native",
+                "token_endpoint_auth_method":"none"
+            }"#,
+        );
+        assert!(matches!(
+            request()
+                .register(&duplicated_success, CancellationHandle::new())
+                .await,
+            Err(AuthError::InvalidClientRegistrationResponse(
+                "response is not a JSON object with unique member names"
+            ))
+        ));
+
+        let duplicated_client_id = test_transport(
+            StatusCode::CREATED,
+            br#"{
+                "client_id":"a",
+                "client_id":"b",
+                "application_type":"native",
+                "token_endpoint_auth_method":"none"
+            }"#,
+        );
+        assert!(matches!(
+            request()
+                .register(&duplicated_client_id, CancellationHandle::new())
+                .await,
+            Err(AuthError::InvalidClientRegistrationResponse(
+                "response is not a JSON object with unique member names"
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn client_registration_treats_duplicate_error_members_as_unusable() {
+        let configuration = service_configuration()
+            .with_registration_endpoint(Url::parse("https://issuer.example/register").unwrap())
+            .unwrap();
+        let request = || {
+            ClientRegistrationRequest::new(
+                &configuration,
+                vec![Url::parse("com.example.app:/oauth2redirect").unwrap()],
+            )
+            .unwrap()
+        };
+        // Like the token surface, an error body with a duplicate member name
+        // is unusable, so the endpoint reports the HTTP status instead of
+        // either provider value.
+        let bodies = [
+            br#"{"error":"invalid_redirect_uri","error":"invalid_client_metadata"}"#.as_slice(),
+            br#"{"error":"access_denied","error_description":"first","error_description":"second"}"#,
+            br#"{"error":"access_denied","error":"access_denied"}"#,
+        ];
+        for body in bodies {
+            let transport = test_transport(StatusCode::BAD_REQUEST, body);
+            let result = request()
+                .register(&transport, CancellationHandle::new())
+                .await;
+            assert!(
+                matches!(result, Err(AuthError::HttpStatus(StatusCode::BAD_REQUEST))),
+                "accepted {body:?}"
+            );
+        }
     }
 
     #[tokio::test]
