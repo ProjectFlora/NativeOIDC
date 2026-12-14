@@ -811,10 +811,11 @@ it on macOS and Windows for each release. See the
 The final check ran on 2026-12-14 against release candidate `c90f5dd` and
 recorded that candidate commit
 ([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)). The v1.0.0 tag
-does not exist yet: before tagging, check this record against the actual
-release candidate and update it if the candidate changed (for example after a
-dependency or floor change), so the record and the tag point at the same
-commit. Repeat the check against the then-current sources when any of these happens:
+does not exist yet: before dispatching the publish run, compare its source SHA
+with this record and rerun the check if the source changed (for example after
+a dependency or floor change). The publish run tags its own release commit on
+top of the dispatched source, so this record names the checked source commit,
+not the tag's commit. Repeat the check against the then-current sources when any of these happens:
 
 - Apple publishes a security release whose iOS/iPadOS or macOS majors no
   longer include 18 or 15.
