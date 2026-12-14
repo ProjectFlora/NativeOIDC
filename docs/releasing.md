@@ -183,10 +183,18 @@ it dispatches from, not a previously candidate-validated commit.
 Comparing `main` against the recorded candidate SHA has a race: if another
 pull request merges between the comparison and the dispatch, the run picks
 up the newer commit, which has no successful candidate run. Hold merges to
-`main` while making the comparison, then confirm the current head of `main`
-(`git rev-parse origin/main`) equals the candidate's recorded source commit,
-and dispatch only when they are equal. If they differ, `main` moved again:
-run a new candidate at the new head before dispatching.
+`main` while making the comparison, and keep them held until GitHub accepts
+the dispatch. Compare against the live ref of the repository that receives
+the dispatch, not the locally cached remote-tracking ref (`git rev-parse
+origin/main` can be stale):
+
+```sh
+git ls-remote --exit-code origin refs/heads/main
+```
+
+Stop if the lookup fails. Dispatch only when this SHA equals the candidate's
+recorded source commit. If it differs, `main` moved: run a new candidate at
+the new head before dispatching.
 
 Dispatch from `main` with **publish** checked:
 
