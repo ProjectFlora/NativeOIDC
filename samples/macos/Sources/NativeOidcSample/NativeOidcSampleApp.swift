@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// The sample app entry point. The window's content and settings live in
+/// The sample app. The window's content and settings live in
 /// `ContentView` and `SampleModel`; this file only wires the app lifecycle.
-@main
+/// The executable's entry point is `NativeOidcSampleMain` in
+/// `SampleFlowSelfTest.swift`, which starts this app when no self-test flag
+/// is passed.
 struct NativeOidcSampleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = SampleModel()
