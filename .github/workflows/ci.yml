@@ -639,6 +639,13 @@ jobs:
             const lineCoverage = formatCoverage('${{ needs.coverage.outputs.line_coverage }}');
             const functionCoverage = formatCoverage('${{ needs.coverage.outputs.function_coverage }}');
             const { owner, repo } = context.repo;
+            // The per-file HTML report and the raw LCOV (Issue #413), linked
+            // only when the coverage job succeeded and produced them: a
+            // skipped or failed run must not advertise a report that does
+            // not exist. docs/coverage-report.md explains how to open them.
+            const coverageData = coverageResult === 'success'
+              ? `Coverage data: [per-file HTML report and raw LCOV](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/artifacts) (download the \`coverage-html\` and \`lcov-coverage\` artifacts).`
+              : null;
             const body = [
               marker,
               '### CI results',
@@ -647,6 +654,7 @@ jobs:
               '| --- | --- |',
               ...checks.map(([name, result, selected]) => `| ${name} | ${resultLabel(result, selected)} |`),
               `| Coverage | ${resultLabel(coverageResult, coverageSelected)} — lines ${lineCoverage}, functions ${functionCoverage} |`,
+              ...(coverageData ? ['', coverageData] : []),
               '',
               selectionKnown && process.env.SELECTION_REPORT
                 ? process.env.SELECTION_REPORT
