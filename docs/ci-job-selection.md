@@ -60,6 +60,7 @@ change cannot affect it. Every job runs when:
 | `apple` | Apple package and adapters validation (Xcode 26 with iOS 18, Xcode 27 with iOS latest), and the required `Apple validation` check that collects them |
 | `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
 | `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
+| `samples` | macOS sample authorization flow (builds the macOS sample and runs its authorization flow self-test against the local mock provider, headless) |
 
 "Rust" below means `msrv`, `test`, `lint` and `coverage`; "packages" means
 `apple`, `android` and `windows`, the jobs that build and check a release
@@ -97,7 +98,8 @@ package.
 | Apple CI scripts (`apple-phase-timing.sh`, `check-apple-*`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `normalize_*.py`, `package-apple-xcframework.sh`, `rewrite_spm_binary_target.py`, `select_ios_simulator.py`) | `test`, `apple` | |
 | Android CI scripts (`check-android-targets.sh`, `check-android-release-consumer.sh`, `check-android-maven-bundle.sh`) | `test`, `android` | |
 | Windows CI scripts (`package-windows.ps1`, `check-windows-release-consumer.ps1`, `check-authenticode-signature.ps1`) | `test`, `windows` | |
-| Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`, `real_browser_mock_provider.py`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
+| Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
+| `scripts/check-macos-sample-flow.sh`, `scripts/real_browser_mock_provider.py` | `test`, `samples` | The macOS sample flow check and the mock provider it runs against (the `test` job runs the provider's unit tests). |
 | `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
 | `scripts/agent-precheck.sh`, `scripts/agent-claim.sh` | `test` | Precheck and claim script for the agent workflow automations. Only Orca runs them, and no build or package reads them; the `test` job runs their fake-GitHub tests (`scripts/test_agent_*.py`). |
 | `scripts/ci_runner_retry.py` | `test` | Only `ci-runner-retry.yml` runs it, from the default branch after a CI run fails, so no job of the pull request's own run executes it; the `test` job runs its unit tests (`scripts/test_ci_runner_retry.py`). |
@@ -105,7 +107,8 @@ package.
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
 | `AGENTS.md` | none | Instructions that coding agents load; the documentation index does not link it, so it is not in the release documentation set. |
 | `samples/**/README.md` | `test` | A platform guide links the sample README, so the release documentation set ships it and the `test` job builds and checks the set. |
-| `samples/**` (except the rule above) | none | Sample app sources; no CI job builds or runs them (the sample README documents how to build them locally). |
+| `samples/macos/**` (except the rules above) | `samples` | macOS sample sources: the macOS sample job builds the sample and runs its authorization flow self-test (Issue #338). |
+| `samples/**` (except the rules above) | none | Sample app sources; no CI job builds or runs them (the sample README documents how to build them locally). |
 | `README.md`, `ROADMAP.md`, `FEATURE_MATRIX.md`, `docs/**` (except the rules above) | `test` | The release documentation set: the `test` job builds it and checks every link. |
 | `CHANGELOG.md`, `.gitignore` | none | No build, package or check reads them. |
 | Anything else | all | Unclassified. |
@@ -206,6 +209,7 @@ always describe what they run.
 | `ci.yml` `windows_core` | `Windows package validation` (was `Windows core target validation`) | Renamed | Windows-only Rust tests, the Windows package build, the C++ and .NET consumers, and the Authenticode check self-test. Its package directory and artifact are `windows-package` (was `windows-audit-package`; no audit is involved) |
 | `ci.yml` `windows_client` | `Windows 11 client consumers (x64 emulation)` | Kept | The C++ and .NET consumers against `windows-package` on a Windows 11 Arm64 runner |
 | `ci.yml` `android_adapters` | `Android package and adapters validation` (was `Android adapters validation`) | Renamed | Unit tests, emulator tests on API 28 and API 35, the release AAR content checks, and the local Maven publication bundle check |
+| `ci.yml` `macos_sample_flow` | `macOS sample authorization flow` | Added ([#338](https://github.com/ProjectFlora/NativeOIDC/issues/338)) | Builds `samples/macos` and runs `scripts/check-macos-sample-flow.sh`: the sample's `--run-flow` self-test (success and cancellation flows) against the local mock provider, headless |
 | `ci.yml` `lint` | `Formatting and Clippy` | Kept | `cargo fmt --check` and `cargo clippy` |
 | `ci.yml` `coverage` | `Coverage` | Kept | `cargo llvm-cov` and its summary |
 | `ci.yml` `ci_result` | `CI result` | Kept | `scripts/select_ci_jobs.py verify` over every job |
@@ -261,6 +265,7 @@ out part of what it runs; every other step was kept.
 | `ci.yml` `android_adapters` | `Generate a throwaway signing key` | Kept | A temporary GnuPG key for the bundle signatures |
 | `ci.yml` `android_adapters`, `release.yml` `android` | `Verify the local Maven publication bundle` (was `Verify Maven Central publication contents`) | Renamed | `check-android-maven-bundle.sh`; it checks a locally staged bundle and does not look at Maven Central |
 | `ci.yml` `android_adapters` | `Show the signed Central bundle` | Kept | Lists the bundle that would be uploaded to Central in the summary |
+| `ci.yml` `macos_sample_flow` | `Build the sample and run its authorization flow` | Added ([#338](https://github.com/ProjectFlora/NativeOIDC/issues/338)) | `scripts/check-macos-sample-flow.sh` |
 | `ci.yml` `coverage` | `Generate LCOV report` | Kept | `cargo llvm-cov --lcov` |
 | `ci.yml` `coverage` | `Report coverage summary` | Kept | `cargo llvm-cov report`, written to the summary and the job outputs |
 | `ci.yml` `ci_result` | `Require every selected job to pass` | Kept | `select_ci_jobs.py verify` over every job |
@@ -328,6 +333,7 @@ other script was kept.
 | `check-apple-static-link-smoke.sh` | Links and runs the macOS flow smoke against the staged static library |
 | `check-authenticode-signature.ps1` | Checks a PE file's Authenticode signature |
 | `check-gpg-keyserver.sh` | Checks that the signing key resolves at the key server |
+| `check-macos-sample-flow.sh` | Builds the macOS sample and runs its `--run-flow` authorization flow self-test against the local mock provider |
 | `check-ios-authorization-flow.sh` | Runs the iOS authorization flow on a simulator |
 | `check-release-docs.py` | Validates a built documentation set |
 | `check-spm-bindings.sh` | Requires the checked-in Swift bindings to match a fresh generation |
@@ -377,8 +383,10 @@ kept; `test_check_android_maven_publication_status.py` tests
 
 `main` requires the checks `MSRV`, `Rust, Python, docs, and bindings`,
 `Apple validation`, `Android package and adapters validation`,
-`Windows package validation`, `Formatting and Clippy`, and `Coverage`. When
-a required job is renamed, the maintainer replaces its old name with the new
+`Windows package validation`, `Formatting and Clippy`, and `Coverage`.
+`macOS sample authorization flow` is not among them: its failure does not
+block a merge (Issue #338). When a required job is renamed, the maintainer
+replaces its old name with the new
 one in the branch protection before the rename merges: a job that no longer
 reports the old name would leave it pending forever and block every pull
 request.
