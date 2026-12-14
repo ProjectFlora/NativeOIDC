@@ -184,9 +184,10 @@ this diff).
 ### Assets
 
 Downloaded from the candidate run's workflow artifacts on 2026-12-14 (14-day
-retention; the publish run rebuilds from the same source) and inspected
-against the matrix above. The artifact names are the release asset names. No
-drift from the matrix was found.
+retention; the publish run rebuilds from `main` at dispatch time, whose
+source SHA the post-publication checks below record) and inspected against
+the matrix above. The artifact names are the release asset names. No drift
+from the matrix was found.
 
 | Asset | SHA-256 | Inspected contents |
 | --- | --- | --- |
@@ -210,8 +211,9 @@ above:
 - Rust toolchain: 1.100.0 (0ef1bc386 2026-11-09)
 - Apple build/tests and release consumer: macOS 27.0.1 (26A434), image
   `xcode-27-arm64` (20261123.0387.2), arm64, Xcode 27.2.0 (27B52); the iOS
-  flow ran on the iOS 27.2 simulator runtime; the consumer links the
-  `arm64-apple-ios18.0.0-simulator` library and runs on the macOS host
+  flow ran on the iOS 27.2 simulator runtime. The consumer smoke test runs
+  on macOS with the macOS slice. A separate check links the
+  `arm64-apple-ios18.0.0-simulator` slice
 - Apple iOS 18 minimum check: macOS 26.7.3 (25G342), image `macos-26-arm64`,
   arm64, Xcode 26.6.0 (17F113), iOS 18.6 simulator runtime
   (`SimRuntime.iOS-18-6`)
@@ -240,9 +242,20 @@ verified execution on the minimum OS or on client hardware:
   documented)
 - The real system-browser flow is not automated; the manual per-release
   verification runs before the publish run
-- The SPM consumer links an iOS simulator library and runs on macOS, not on
-  iOS (accepted, documented)
-- Post-publication checks remain open: the published checksums, the
-  published-release consumer workflow (including its SPM consumer), and the
-  Maven Central publication match (#81 is complete, so the Maven check
-  applies). They compare against this record after the publish run.
+- The SPM consumer runs on macOS with the macOS slice; a separate check
+  builds against the iOS simulator slice without running it. Execution on
+  iOS itself is not verified (accepted, documented)
+- Post-publication checks remain open. The publish run dispatches from its
+  own `main` source SHA: record that SHA alongside the candidate SHA
+  `c90f5ddd8a61e52a39291afafd02c26a043c75c0` when it is dispatched, and
+  update this record after the tag. The documentation build embeds the
+  dispatched source commit (the Docs ZIP README names it), so the published
+  documentation checksum and commit line differ from the candidate's by
+  design even when publication is correct. Check the published ZIPs against
+  the publish run's `SHA256SUMS` and the published docs against that run's
+  source revision; the candidate digests above stay the inspection baseline
+  for contents (slices, minimums, ABIs, architecture), and any other
+  difference is reconciled before closing #77. The published-release
+  consumer workflow (including its SPM consumer) and the Maven Central
+  publication match (#81 is complete, so the Maven check applies) also
+  remain open
