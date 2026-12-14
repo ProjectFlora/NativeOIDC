@@ -808,9 +808,13 @@ it on macOS and Windows for each release. See the
 [release support matrix](docs/support-matrix.md) for coverage limits and
 [live identity-provider coverage](docs/live-idp-interoperability.md).
 
-The final check ran against the release candidate `c90f5dd` immediately
-before the v1.0.0 tag, whatever its date, and recorded the candidate commit
-([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)). Repeat the check against the then-current sources when any of these happens:
+The final check ran on 2026-12-14 against release candidate `c90f5dd` and
+recorded that candidate commit
+([#78](https://github.com/ProjectFlora/NativeOIDC/issues/78)). The v1.0.0 tag
+does not exist yet: before tagging, check this record against the actual
+release candidate and update it if the candidate changed (for example after a
+dependency or floor change), so the record and the tag point at the same
+commit. Repeat the check against the then-current sources when any of these happens:
 
 - Apple publishes a security release whose iOS/iPadOS or macOS majors no
   longer include 18 or 15.
