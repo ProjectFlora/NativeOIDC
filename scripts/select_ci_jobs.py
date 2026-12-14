@@ -127,6 +127,7 @@ RULES = (
     # release documentation set ships them and the `test` job checks them.
     (("docs/agent-workflows/**",), frozenset(), "agent workflow documentation (not in the release documentation set)"),
     (("AGENTS.md",), frozenset(), "instructions for coding agents (not in the release documentation set)"),
+    (("CONTRIBUTING.md",), frozenset(), "contribution and branch-management guide (not in the release documentation set)"),
     (("scripts/agent-precheck.sh", "scripts/agent-claim.sh"), {"test"},
      "agent workflow precheck and claim script (run only by Orca automations; the test job runs their fake-GitHub tests)"),
     (("scripts/ci_runner_retry.py",), {"test"},
