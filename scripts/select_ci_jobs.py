@@ -94,11 +94,15 @@ RULES = (
     (("scripts/check-spm-manifest.sh", "scripts/update-package-swift.py"), {"test", "spm_manifest"},
      "Swift package manifest check"),
     (("scripts/test_normalize_zip.py",), {"test", "apple"}, "zip normalizer tests (real ditto runs on macOS)"),
+    # The mock provider shared by the iOS flow check, the real-browser
+    # checks, and the macOS sample flow check.
+    (("scripts/mock_oauth_provider_common.py",), {"test", "apple", "samples"},
+     "shared mock provider code"),
     (("scripts/apple-phase-timing.sh", "scripts/check-apple-adapters.sh",
       "scripts/check-apple-release-consumer.sh", "scripts/check-apple-static-link-smoke.sh",
       "scripts/check-ios-authorization-flow.sh", "scripts/check-spm-package.sh",
       "scripts/install-ios-simulator-runtime.sh", "scripts/ios-mock-oauth-provider.py",
-      "scripts/mock_oauth_provider_common.py", "scripts/normalize_xcframework_plist.py",
+      "scripts/normalize_xcframework_plist.py",
       "scripts/normalize_zip.py", "scripts/package-apple-xcframework.sh",
       "scripts/rewrite_spm_binary_target.py", "scripts/select_ios_simulator.py",
       "scripts/test_ios_mock_oauth_provider.py"),
