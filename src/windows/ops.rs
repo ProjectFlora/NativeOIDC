@@ -211,9 +211,9 @@ where
     }
     ensure_unique_parameter_names(&request.additional_parameters)?;
     ensure_unique_parameter_names(&request.additional_token_parameters)?;
+    let redirect_template = parse_redirect_template(&request.redirect_uri)?;
     let transport = ReqwestTransport::new()?;
     let configuration = authorization_configuration(&request, &transport, &cancellation).await?;
-    let redirect_template = parse_redirect_template(&request.redirect_uri)?;
 
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
@@ -258,6 +258,7 @@ pub(super) async fn refresh_with_windows_request(
     if cancellation.is_cancelled() {
         return Err(AuthError::Cancelled.into());
     }
+    ensure_unique_parameter_names(&request.additional_parameters)?;
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Oidc,
@@ -266,7 +267,6 @@ pub(super) async fn refresh_with_windows_request(
         &cancellation,
     )
     .await?;
-    ensure_unique_parameter_names(&request.additional_parameters)?;
     let additional_parameters: BTreeMap<String, String> = request
         .additional_parameters
         .into_iter()
@@ -296,6 +296,10 @@ where
     if cancellation.is_cancelled() {
         return Err(AuthError::Cancelled.into());
     }
+    let redirect_template = match request.post_logout_redirect_uri.as_deref() {
+        Some(post_logout_redirect_uri) => Some(parse_redirect_template(post_logout_redirect_uri)?),
+        None => None,
+    };
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::EndSession,
@@ -316,13 +320,12 @@ where
     if let Some(id_token_hint) = request.id_token_hint {
         end_session_request = end_session_request.with_id_token_hint(id_token_hint)?;
     }
-    let Some(post_logout_redirect_uri) = request.post_logout_redirect_uri else {
+    let Some(redirect_template) = redirect_template else {
         let session = end_session_request.begin()?;
         open_browser(session.end_session_url())?;
         return Ok(None);
     };
 
-    let redirect_template = parse_redirect_template(&post_logout_redirect_uri)?;
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
     let mut redirect_uri = redirect_template;
@@ -358,6 +361,17 @@ pub(super) async fn revoke_with_windows_request(
     if cancellation.is_cancelled() {
         return Err(AuthError::Cancelled.into());
     }
+    let token_type_hint = match request.token_type_hint.as_deref() {
+        None => None,
+        Some("access_token") => Some(RevocationTokenType::AccessToken),
+        Some("refresh_token") => Some(RevocationTokenType::RefreshToken),
+        Some(_) => {
+            return Err(AuthError::InvalidInput(
+                "token type hint must be access_token or refresh_token",
+            )
+            .into());
+        }
+    };
     let transport = ReqwestTransport::new()?;
     let configuration = build_configuration(
         ConfigurationKind::Revocation,
@@ -373,17 +387,6 @@ pub(super) async fn revoke_with_windows_request(
         &cancellation,
     )
     .await?;
-    let token_type_hint = match request.token_type_hint.as_deref() {
-        None => None,
-        Some("access_token") => Some(RevocationTokenType::AccessToken),
-        Some("refresh_token") => Some(RevocationTokenType::RefreshToken),
-        Some(_) => {
-            return Err(AuthError::InvalidInput(
-                "token type hint must be access_token or refresh_token",
-            )
-            .into());
-        }
-    };
     revoke_token(
         &configuration,
         &request.client_id,
@@ -430,6 +433,26 @@ mod tests {
         assert!(matches!(
             revoke_with_windows_request(request, cancellation).await,
             Err(WindowsOperationError::Core(AuthError::Cancelled))
+        ));
+    }
+
+    #[tokio::test]
+    async fn revoke_rejects_invalid_token_type_hint_before_discovery() {
+        let request = WindowsRevocationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            revocation_endpoint: None,
+            client_id: "native-client".to_owned(),
+            token: "refresh-token".to_owned(),
+            token_type_hint: Some("id_token".to_owned()),
+        };
+
+        assert!(matches!(
+            revoke_with_windows_request(request, CancellationHandle::new()).await,
+            Err(WindowsOperationError::Core(AuthError::InvalidInput(
+                "token type hint must be access_token or refresh_token"
+            )))
         ));
     }
 
@@ -784,6 +807,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn authorize_rejects_invalid_redirect_uri_before_discovery() {
+        let request = WindowsAuthorizationRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://localhost/oauth/callback".to_owned(),
+            scopes: vec!["openid".to_owned()],
+            max_age_seconds: None,
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
+        };
+
+        assert!(matches!(
+            authorize_with_browser(request, CancellationHandle::new(), |_| Ok(())).await,
+            Err(WindowsOperationError::InvalidRedirectUri)
+        ));
+    }
+
+    #[tokio::test]
     async fn authorization_configuration_applies_the_requests_iss_requirement() {
         fn request(required: bool) -> WindowsAuthorizationRequest {
             WindowsAuthorizationRequest {
@@ -1005,6 +1051,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refresh_rejects_duplicate_additional_parameter_names_before_discovery() {
+        let request = WindowsRefreshRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            jwks_uri: None,
+            client_id: "native-client".to_owned(),
+            state: AuthenticationState::new(TokenResponse {
+                access_token: "access".to_owned(),
+                token_type: "Bearer".to_owned(),
+                expires_in: None,
+                refresh_token: Some("refresh-token".to_owned()),
+                scope: None,
+                id_token: None,
+                additional_parameters: BTreeMap::new(),
+            })
+            .unwrap(),
+            additional_parameters: vec![
+                WindowsParameter {
+                    name: "prompt".to_owned(),
+                    value: "none".to_owned(),
+                },
+                WindowsParameter {
+                    name: "prompt".to_owned(),
+                    value: "consent".to_owned(),
+                },
+            ],
+            trusted_audiences: Vec::new(),
+        };
+
+        assert!(matches!(
+            refresh_with_windows_request(request, CancellationHandle::new()).await,
+            Err(WindowsOperationError::DuplicateParameter)
+        ));
+    }
+
+    #[tokio::test]
     async fn end_session_honors_cancellation_before_network_setup() {
         let cancellation = CancellationHandle::new();
         cancellation.cancel();
@@ -1114,6 +1197,28 @@ mod tests {
                 value: "logout-extra".to_owned(),
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn end_session_rejects_invalid_post_logout_redirect_uri_before_discovery() {
+        let request = WindowsEndSessionRequest {
+            issuer: Some("https://issuer.example".to_owned()),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            end_session_endpoint: None,
+            client_id: "native-client".to_owned(),
+            id_token_hint: None,
+            post_logout_redirect_uri: Some("http://localhost/logout/callback".to_owned()),
+        };
+
+        assert!(matches!(
+            end_session_with_browser(request, CancellationHandle::new(), |_| Ok::<
+                (),
+                WindowsOperationError,
+            >(()))
+            .await,
+            Err(WindowsOperationError::InvalidRedirectUri)
+        ));
     }
 
     #[test]
