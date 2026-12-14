@@ -1,6 +1,16 @@
 import Foundation
 import NativeOIDC
 
+/// The result of the most recent flow run. The GUI reports the same state
+/// through `statusText` and `resultText`; the `--run-flow` self-test mode
+/// (see `SampleFlowSelfTest.swift`) asserts on this instead of reading the
+/// strings.
+enum FlowOutcome {
+    case signedIn
+    case cancelled
+    case failed
+}
+
 /// Runs the sample's authorization flow and reports its state to the view.
 ///
 /// The flow mirrors the Swift guide's macOS example: discovery (own provider)
@@ -16,11 +26,27 @@ final class SampleModel: ObservableObject {
         "Ready. Pick a provider mode, fill in the settings, and tap Sign in."
     @Published private(set) var resultText = ""
 
-    private let adapter = MacOSAuthorizationAdapter()
+    private let adapter: MacOSAuthorizationAdapter
     private var discoveryCancellation: FfiCancellationHandle?
     private var operationTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var timedOut = false
+
+    /// The result of the most recent flow run, nil until one finishes. The
+    /// `--run-flow` self-test mode asserts on it; only tests read it.
+    @Published private(set) var lastOutcome: FlowOutcome?
+
+    /// Creates the model with the default adapter, which opens the
+    /// authorization URL with the system browser.
+    init() {
+        adapter = MacOSAuthorizationAdapter()
+    }
+
+    /// Creates the model with a caller-built adapter. The self-test injects
+    /// one with a simulated opener (see `SampleFlowSelfTest.swift`).
+    init(adapter: MacOSAuthorizationAdapter) {
+        self.adapter = adapter
+    }
 
     /// Starts one authorization flow. Calls while an operation is in flight are
     /// ignored: the adapter allows only one operation per adapter.
@@ -42,6 +68,7 @@ final class SampleModel: ObservableObject {
         }
         isWaiting = true
         resultText = ""
+        lastOutcome = nil
         timedOut = false
         operationTask = Task { [weak self] in
             guard let self else { return }
@@ -91,6 +118,7 @@ final class SampleModel: ObservableObject {
             let expiresAt = await state.expiresAt()
             statusText = "Authorization complete. Tap Sign in to run the flow again."
             resultText = renderResult(tokens: tokens, expiresAt: expiresAt)
+            lastOutcome = .signedIn
         } catch {
             timeoutTask?.cancel()
             timeoutTask = nil
@@ -166,23 +194,32 @@ final class SampleModel: ObservableObject {
         if timedOut {
             statusText = "Timed out: the callback wait was cancelled."
             resultText = ""
+            lastOutcome = .failed
             return
         }
         if let ffiError = error as? FfiError {
             reportFfiError(ffiError)
+            if case FfiError.Cancelled = ffiError {
+                lastOutcome = .cancelled
+            } else {
+                lastOutcome = .failed
+            }
             return
         }
         if error is CancellationError {
             statusText = "Cancelled: the callback wait was stopped."
             resultText = ""
+            lastOutcome = .cancelled
             return
         }
         if let adapterError = error as? MacOSAuthorizationAdapterError {
             reportAdapterError(adapterError)
+            lastOutcome = .failed
             return
         }
         statusText = "Failed: \(error)"
         resultText = ""
+        lastOutcome = .failed
     }
 
     /// Maps the core `FfiError` cases to on-screen guidance, like the Android
