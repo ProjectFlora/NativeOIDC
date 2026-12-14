@@ -24,8 +24,9 @@ the Android reach from secondary data under a maintainer-approved deviation
 device-reach evidence gap, and the review triggers are in
 [Minimum OS support policy](../README.md#minimum-os-support-policy).
 
-This records the settled development baseline and the procedure for the final
-1.0.0 record. Final release verification is pending. Published v0.4.0 assets
+This records the settled development baseline and the final 1.0.0 record,
+completed on 2026-12-14 (the candidate inspection and the post-publication
+verification below). Published v0.4.0 assets
 predate PR #76; their Android minimum must not be inferred from current main.
 This document records CI configuration; successful execution evidence belongs
 to the accompanying PR checks, not to the source review itself.
@@ -160,7 +161,7 @@ Before tagging 1.0.0, complete this record against one release-candidate commit:
 | Inspected asset names, SHA-256 digests, targets, and minimums | Recorded in the [inspection record](#candidate-100-inspection-record); all assets match the matrix (slices, deployment minimums, minSdk, ABIs, architecture), no drift |
 | Execution gaps and explicit release-time dispositions | Recorded in the [inspection record](#candidate-100-inspection-record) |
 | Final confirmation date and next review trigger | 2026-12-14 (#78); [review triggers](../README.md#minimum-os-support-policy) |
-| Published release checksums and consumer workflow run | Pending publication (#77) |
+| Published release checksums and consumer workflow run | v1.0.0 published 2026-12-14: all four assets match the release SHA256SUMS; published-release consumer validation run [49231492643](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49231492643) succeeded, including the SPM consumer and the Maven Central consumer; the post-publication record below reconciles every difference against the candidate baseline |
 
 Recheck Windows client support at every release. Recheck the whole matrix
 immediately before 1.0.0, against the release candidate, and whenever a
@@ -245,17 +246,31 @@ verified execution on the minimum OS or on client hardware:
 - The SPM consumer runs on macOS with the macOS slice; a separate check
   builds against the iOS simulator slice without running it. Execution on
   iOS itself is not verified (accepted, documented)
-- Post-publication checks remain open. The publish run dispatches from its
-  own `main` source SHA: record that SHA alongside the candidate SHA
-  `c90f5ddd8a61e52a39291afafd02c26a043c75c0` when it is dispatched, and
-  update this record after the tag. The documentation build embeds the
-  dispatched source commit (the Docs ZIP README names it), so the published
-  documentation checksum and commit line differ from the candidate's by
-  design even when publication is correct. Check the published ZIPs against
-  the publish run's `SHA256SUMS` and the published docs against that run's
-  source revision; the candidate digests above stay the inspection baseline
-  for contents (slices, minimums, ABIs, architecture), and any other
-  difference is reconciled before closing #77. The published-release
-  consumer workflow (including its SPM consumer) and the Maven Central
-  publication match (#81 is complete, so the Maven check applies) also
-  remain open
+- Post-publication checks completed 2026-12-14. The publish run
+  [49226726211](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49226726211)
+  dispatched from `main` source
+  `b6881bafa90d45bf79c071348e7af7f3ee74627e`, recorded alongside the
+  candidate SHA `c90f5ddd8a61e52a39291afafd02c26a043c75c0` in #77 before
+  dispatch; the pre-publish OS check was rerun against that source
+  (documentation-only diff; every floor kept, recorded in #77). The run
+  created the release commit
+  `3c87340c4b8f56d3b28dfdfb86a6510460c78b09` on top of that source,
+  changing only `Package.swift`, and tagged it `v1.0.0`; its binary target
+  URL and checksum match the published Apple archive
+  (`adba570f0e9e54b3aee264592ff44b69ecb7528cfb4aad6bf2fb75abebae3def`).
+  All four published assets match the release `SHA256SUMS`. Against the
+  candidate baseline above: the Apple archive and the AAR are
+  byte-identical; the published Windows archive differs only in the PE
+  time-date stamp and the PDB debug metadata (GUID and age) — 24 bytes,
+  with the `.text` section and every other section byte-identical; the
+  published documentation set differs only in the commit line (naming the
+  publish source `b6881ba…`, by design, since the documentation build
+  embeds the dispatched source commit) and the repository snapshot's
+  documentation changes, with every other file identical. The
+  published-release consumer validation run
+  [49231492643](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49231492643)
+  succeeded, including the SPM consumer and the Maven Central Android
+  consumer. The Maven Central publication was verified directly: the AAR
+  is byte-identical to the release asset, with the POM and Gradle module
+  metadata published for
+  `net.project-flora.nativeoidc:native-oidc-android:1.0.0`
