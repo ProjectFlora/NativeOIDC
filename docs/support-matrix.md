@@ -179,7 +179,7 @@ consumer, and validation jobs succeeded; the publish jobs were skipped.
 Regular CI on the same commit:
 [49176284598](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176284598)
 (succeeded; the job selection skipped the Android and Apple package jobs for
-this documentation-only diff).
+this diff).
 
 ### Assets
 
