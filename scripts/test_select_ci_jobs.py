@@ -19,8 +19,10 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/agent-claim.sh"), {"test"})
 
     def test_sample_sources_run_nothing_but_the_readme_runs_tests(self):
-        # No CI job builds the sample apps; their READMEs are linked from the
-        # platform guides, so the release documentation set ships them.
+        # No CI job builds the iOS, Android, and Windows sample apps; their
+        # READMEs are linked from the platform guides, so the release
+        # documentation set ships them. The macOS sample is the exception
+        # (test_macos_sample_sources_run_the_samples_job below).
         self.assertEqual(selected("samples/android/app/build.gradle.kts",
                                   "samples/android/app/src/main/AndroidManifest.xml",
                                   "samples/android/app/src/main/kotlin/net/projectflora/nativeoidc/sample/MainActivity.kt"), set())
@@ -31,13 +33,6 @@ class RepresentativeChangeTests(unittest.TestCase):
                                   "samples/windows/dotnet/Program.cs",
                                   "samples/windows/dotnet/.gitignore"), set())
         self.assertEqual(selected("samples/windows/README.md"), {"test"})
-        self.assertEqual(selected("samples/macos/Package.swift",
-                                  "samples/macos/Sources/NativeOidcSample/NativeOidcSampleApp.swift",
-                                  "samples/macos/Sources/NativeOidcSample/ContentView.swift",
-                                  "samples/macos/Sources/NativeOidcSample/SampleModel.swift",
-                                  "samples/macos/Sources/NativeOidcSample/SampleSettings.swift",
-                                  "samples/macos/.gitignore"), set())
-        self.assertEqual(selected("samples/macos/README.md"), {"test"})
         self.assertEqual(selected("samples/ios/NativeOidcSample.xcodeproj/project.pbxproj",
                                   "samples/ios/NativeOidcSample-Info.plist",
                                   "samples/ios/NativeOidcSample/NativeOidcSampleApp.swift",
@@ -47,6 +42,20 @@ class RepresentativeChangeTests(unittest.TestCase):
                                   "samples/ios/.gitignore"), set())
         self.assertEqual(selected("samples/ios/README.md"), {"test"})
 
+    def test_macos_sample_sources_run_the_samples_job(self):
+        # The `samples` job builds the macOS sample and runs its
+        # authorization flow self-test (Issue #338).
+        self.assertEqual(selected("samples/macos/Package.swift",
+                                  "samples/macos/Sources/NativeOidcSample/NativeOidcSampleApp.swift",
+                                  "samples/macos/Sources/NativeOidcSample/ContentView.swift",
+                                  "samples/macos/Sources/NativeOidcSample/SampleFlowSelfTest.swift",
+                                  "samples/macos/Sources/NativeOidcSample/SampleModel.swift",
+                                  "samples/macos/Sources/NativeOidcSample/SampleSettings.swift",
+                                  "samples/macos/.gitignore"), {"samples"})
+        # The README stays documentation: the release documentation set
+        # ships it and the `test` job checks it.
+        self.assertEqual(selected("samples/macos/README.md"), {"test"})
+
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.
         self.assertEqual(selected("README.md", "docs/user-guide.md", "ROADMAP.md", "FEATURE_MATRIX.md"), {"test"})
@@ -55,7 +64,7 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_check_release_docs.py"), {"test"})
 
     def test_shared_rust_core_runs_every_platform(self):
-        self.assertEqual(selected("src/authorization/session.rs"), ALL - {"licenses", "spm_manifest"})
+        self.assertEqual(selected("src/authorization/session.rs"), ALL - {"licenses", "spm_manifest", "samples"})
 
     def test_windows_rust_module_runs_rust_checks_and_windows_only(self):
         self.assertEqual(selected("src/windows/loopback.rs"), {"msrv", "test", "lint", "coverage", "windows"})
@@ -125,6 +134,8 @@ class SharedInputTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_apple_phase_timing.py"), {"test"})
         self.assertEqual(selected("scripts/ci_runner_retry.py"), {"test"})
         self.assertEqual(selected("scripts/test_ci_runner_retry.py"), {"test"})
+        self.assertEqual(selected("scripts/check-macos-sample-flow.sh"), {"test", "samples"})
+        self.assertEqual(selected("scripts/real_browser_mock_provider.py"), {"test", "samples"})
 
     def test_unknown_paths_run_everything(self):
         self.assertEqual(selected("rust-toolchain.toml"), ALL)

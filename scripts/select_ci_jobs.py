@@ -36,6 +36,7 @@ JOBS = (
     "apple",
     "android",
     "windows",
+    "samples",
 )
 ALL = frozenset(JOBS)
 RUST = frozenset({"msrv", "test", "lint", "coverage"})
@@ -108,6 +109,11 @@ RULES = (
     (("scripts/package-windows.ps1", "scripts/check-windows-release-consumer.ps1",
       "scripts/check-authenticode-signature.ps1"),
      {"test", "windows"}, "Windows CI script"),
+    # The macOS sample flow check and the provider it runs against: the
+    # `samples` job builds and runs the sample, the `test` job runs the
+    # provider's unit tests.
+    (("scripts/check-macos-sample-flow.sh", "scripts/real_browser_mock_provider.py"),
+     {"test", "samples"}, "macOS sample flow check or its mock provider"),
     # Used only by the release workflows, which keep their full checks, or
     # by the manual real-browser verification; the `test` job runs their
     # unit tests.
@@ -115,7 +121,7 @@ RULES = (
       "scripts/check-android-maven-consumer.sh", "scripts/check-android-maven-publication-status.sh",
       "scripts/verify-android-maven-consumer.sh", "scripts/check-gpg-keyserver.sh",
       "scripts/check-macos-real-browser.sh", "scripts/check-windows-real-browser.ps1",
-      "scripts/mock_oauth_provider_common.py", "scripts/real_browser_mock_provider.py",
+      "scripts/mock_oauth_provider_common.py",
       "scripts/openpgp_key.py", "scripts/test_*.py"),
      {"test"}, "release-only or manual script, or script unit test"),
     (("scripts/build-release-docs.py", "scripts/check-release-docs.py"), {"test"},
@@ -123,8 +129,10 @@ RULES = (
     # Documentation. The documentation index and the files it links make up
     # the release documentation set, which the `test` job builds and checks.
     # Agent workflow notes and the sample sources: no CI job builds or runs
-    # them. The sample READMEs are linked from the platform guides, so the
-    # release documentation set ships them and the `test` job checks them.
+    # them, except the macOS sample, which the `samples` job builds and runs
+    # (Issue #338). The sample READMEs are linked from the platform guides,
+    # so the release documentation set ships them and the `test` job checks
+    # them.
     (("docs/agent-workflows/**",), frozenset(), "agent workflow documentation (not in the release documentation set)"),
     (("AGENTS.md",), frozenset(), "instructions for coding agents (not in the release documentation set)"),
     (("scripts/agent-precheck.sh", "scripts/agent-claim.sh"), {"test"},
@@ -132,6 +140,7 @@ RULES = (
     (("scripts/ci_runner_retry.py",), {"test"},
      "runner-acquisition retry script (run only by ci-runner-retry.yml from the default branch; the test job runs its unit tests)"),
     (("samples/**/README.md",), {"test"}, "sample README, linked from a platform guide (release documentation set)"),
+    (("samples/macos/**",), {"samples"}, "macOS sample sources (the macOS sample flow job builds and runs them)"),
     (("samples/**",), frozenset(), "sample app sources (no CI job builds them)"),
     (("README.md", "ROADMAP.md", "FEATURE_MATRIX.md", "docs/**"), {"test"}, "release documentation set"),
     # Documentation that no build, package or check reads.
@@ -307,6 +316,7 @@ JOB_GROUPS = {
     "android_adapters": "android",
     "windows_core": "windows",
     "windows_client": "windows",
+    "macos_sample_flow": "samples",
 }
 
 
