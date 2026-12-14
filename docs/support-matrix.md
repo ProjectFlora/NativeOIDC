@@ -153,12 +153,12 @@ Before tagging 1.0.0, complete this record against one release-candidate commit:
 
 | Final release record | Status |
 | --- | --- |
-| Candidate version and full commit SHA | Pending (#77) |
+| Candidate version and full commit SHA | `1.0.0`, `c90f5ddd8a61e52a39291afafd02c26a043c75c0`; candidate run [49176396981](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176396981) (2026-12-14, `publish: false`); [inspection record](#candidate-100-inspection-record) |
 | Lifecycle/reach sources, checked date, and final OS decisions | Final check 2026-12-14 against release candidate `c90f5dd` (#78): [Minimum OS support policy](../README.md#minimum-os-support-policy); Android reach recorded from secondary data under a maintainer-approved deviation (evidence gap recorded) |
-| Actual CI host/runtime versions and successful regular CI run | Pending for release candidate (#77) |
-| Candidate release workflow run and consumer results | Pending (#77) |
-| Inspected asset names, SHA-256 digests, targets, and minimums | Pending (#77) |
-| Execution gaps and explicit release-time dispositions | Pending (#77) |
+| Actual CI host/runtime versions and successful regular CI run | Regular CI [49176284598](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176284598) succeeded on the candidate (including the Windows 11 client consumers job); candidate run host/runtime versions in the [inspection record](#candidate-100-inspection-record) |
+| Candidate release workflow run and consumer results | Run [49176396981](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176396981) succeeded: all build, consumer, and validation jobs passed; the publish jobs were skipped (`publish: false`); [inspection record](#candidate-100-inspection-record) |
+| Inspected asset names, SHA-256 digests, targets, and minimums | Recorded in the [inspection record](#candidate-100-inspection-record); all assets match the matrix (slices, deployment minimums, minSdk, ABIs, architecture), no drift |
+| Execution gaps and explicit release-time dispositions | Recorded in the [inspection record](#candidate-100-inspection-record) |
 | Final confirmation date and next review trigger | 2026-12-14 (#78); [review triggers](../README.md#minimum-os-support-policy) |
 | Published release checksums and consumer workflow run | Pending publication (#77) |
 
@@ -168,3 +168,81 @@ lifecycle change, native dependency, toolchain, or runner change may
 invalidate a minimum or its verification; the
 [review triggers](../README.md#minimum-os-support-policy) recorded with the
 rechecks list these changes.
+
+## Candidate 1.0.0 inspection record
+
+Inspected on 2026-12-14 (#77). Candidate: version `1.0.0`, commit
+`c90f5ddd8a61e52a39291afafd02c26a043c75c0`. Candidate run
+[49176396981](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176396981)
+(dispatched from main on 2026-12-13T23:04Z, `publish: false`): all build,
+consumer, and validation jobs succeeded; the publish jobs were skipped.
+Regular CI on the same commit:
+[49176284598](https://github.com/ProjectFlora/NativeOIDC/actions/runs/49176284598)
+(succeeded; the job selection skipped the Android and Apple package jobs for
+this documentation-only diff).
+
+### Assets
+
+Downloaded from the candidate run's workflow artifacts on 2026-12-14 (14-day
+retention; the publish run rebuilds from the same source) and inspected
+against the matrix above. The artifact names are the release asset names. No
+drift from the matrix was found.
+
+| Asset | SHA-256 | Inspected contents |
+| --- | --- | --- |
+| `NativeOIDC-Apple-1.0.0.zip` | `adba570f0e9e54b3aee264592ff44b69ecb7528cfb4aad6bf2fb75abebae3def` | XCFramework slices `ios-arm64` (platform IOS, minos 18.0), `ios-arm64-simulator` (platform IOSSIMULATOR, minos 18.0), `macos-arm64_x86_64` (universal; arm64 and x86_64 both minos 15.0, checked with `vtool` on extracted objects); generated Swift API and the platform adapters in `Swift/`; LICENSE, THIRD_PARTY_LICENSES.txt, the Rust standard-library copyright notice, and README |
+| `native-oidc-android-1.0.0.aar` | `4a44843156f5de1122c4b1fc20edc769be95301dced0f1f97a85dec36cef8577` | `AndroidManifest.xml` with `minSdkVersion="28"`, package `net.projectflora.nativeoidc`; `jni/arm64-v8a/libnative_oidc.so` (ELF aarch64) and `jni/x86_64/libnative_oidc.so` (ELF x86-64); `classes.jar` with the adapter classes and the generated UniFFI API |
+| `native-oidc-windows-1.0.0.zip` | `2cbf5b305a27d424524d286abbd780bf70d89d22de9682f019d827938d006792` | `native_oidc.dll` (PE32+ x86-64), import library, C header, .NET wrapper (`NativeOidcWindows.cs`/`.csproj`), license notices |
+| `NativeOIDC-Docs-1.0.0.zip` | `1415373ed1aba8b891fff0a04054ffc51f37f57dcd100bb11a244038b3e0969e` | README naming version `1.0.0`, commit `c90f5ddd8a61e52a39291afafd02c26a043c75c0`, and rustc 1.100.0; the documentation set and the repository snapshot of that commit (304 files) |
+
+The candidate run's `Package.swift` artifact (from the "Prepare and validate
+release Package.swift" job) points its binary target at
+`v1.0.0/NativeOIDC-Apple-1.0.0.zip` with checksum
+`adba570f0e9e54b3aee264592ff44b69ecb7528cfb4aad6bf2fb75abebae3def`, matching
+the candidate Apple archive. The release commit's `Package.swift` and the
+published-release SPM consumer are confirmed after publication.
+
+### Execution environments
+
+From the candidate run's job logs (2026-12-13/14) and the regular CI run
+above:
+
+- Rust toolchain: 1.100.0 (0ef1bc386 2026-11-09)
+- Apple build/tests and release consumer: macOS 27.0.1 (26A434), image
+  `xcode-27-arm64` (20261123.0387.2), arm64, Xcode 27.2.0 (27B52); the iOS
+  flow ran on the iOS 27.2 simulator runtime; the consumer links the
+  `arm64-apple-ios18.0.0-simulator` library and runs on the macOS host
+- Apple iOS 18 minimum check: macOS 26.7.3 (25G342), image `macos-26-arm64`,
+  arm64, Xcode 26.6.0 (17F113), iOS 18.6 simulator runtime
+  (`SimRuntime.iOS-18-6`)
+- Android build/tests and release consumer: ubuntu-26.04, NDK 27.2.12479018,
+  emulator API 28 `google_apis_playstore` x86_64
+- Windows build/tests and release consumers: Windows Server 2025 (10.0.26100),
+  image `windows-2025-vs2026`, MSVC x64; the consumer process and OS are X64
+- Windows 11 client consumers (regular CI, x64 under emulation): Microsoft
+  Windows 11 Enterprise (10.0.26200), image `windows-11-vs2026-arm64`
+  (20261207.238.1)
+
+### Execution gaps and release-time dispositions
+
+These are the gaps the matrix above already documents; they are recorded here
+as the release-time dispositions for this candidate. None is treated as
+verified execution on the minimum OS or on client hardware:
+
+- No physical iOS device execution; simulator only (accepted, documented)
+- Android execution is the x86_64 API 28 emulator; the arm64-v8a library
+  ships in the AAR but was not executed on an arm64 device (accepted,
+  documented)
+- The Windows release consumers run on Windows Server 2025 x64, not a
+  supported client edition; client-edition coverage is the regular CI's
+  Windows 11 client consumers job (x64 under emulation), which passed on the
+  candidate tree (run 49176284598); there is no native ARM64 target (accepted,
+  documented)
+- The real system-browser flow is not automated; the manual per-release
+  verification runs before the publish run
+- The SPM consumer links an iOS simulator library and runs on macOS, not on
+  iOS (accepted, documented)
+- Post-publication checks remain open: the published checksums, the
+  published-release consumer workflow (including its SPM consumer), and the
+  Maven Central publication match (#81 is complete, so the Maven check
+  applies). They compare against this record after the publish run.
