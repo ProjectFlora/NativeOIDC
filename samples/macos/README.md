@@ -153,6 +153,61 @@ endpoints; your own provider uses discovery from the issuer.
 - The wait lives in the app process: if the process dies while the browser is
   open, the pending authorization is lost and you start a new one.
 
+## Self-test mode (`--run-flow`)
+
+The executable runs the complete flow headlessly, without a window or an
+opened browser. From the repository root, the harness builds the sample,
+starts the local mock provider, runs the self-test, and verifies the
+provider's result:
+
+```sh
+scripts/check-macos-sample-flow.sh
+```
+
+The mode itself (`--run-flow --mock-base-url URL [--client-id ID]`) runs the
+same flow code the GUI uses (`SampleModel.runFlow`) twice:
+
+1. **Success flow**: the adapter's browser-opening seam
+   (`MacOSAuthorizationAdapter.init(openAuthorizationURL:)`) gets a closure
+   that fetches the authorization URL with `URLSession` instead of opening
+   the system browser. The provider redirects to the loopback callback just
+   as it does for a browser, and the flow must sign in (callback validated,
+   code exchanged). This is the same seam the SDK's own CI flow checks use
+   (`native/apple/MacOSAuthorizationFlowSmoke.swift`).
+2. **Cancellation flow**: the opener opens nothing — like a user who never
+   completes sign-in — and the run cancels. The flow must end as cancelled.
+
+It exits 0 only when both flows behave as expected. The client ID must be the
+one the mock pins (`real-browser-check`); the harness passes it for you.
+
+## CI verification
+
+The `macOS sample authorization flow` CI job
+(`.github/workflows/ci.yml`, job selection in
+[docs/ci-job-selection.md](../../docs/ci-job-selection.md)) runs
+`scripts/check-macos-sample-flow.sh` on a macOS runner whenever a change can
+affect the sample or its check (Issue #338).
+
+Decisions this records:
+
+- **The CI check uses a simulated browser opener, not a real browser
+  launch.** The #65 trial showed GitHub-hosted macOS runners load the
+  authorization URL in the default browser without first-run prompts, so a
+  real-browser job is possible; it was rejected because a browser-side
+  dependency makes the job slower and flakier, and because per
+  [docs/real-browser-verification.md](../../docs/real-browser-verification.md)
+  a CI job would not replace the manual real-browser check anyway. The real
+  browser path stays a manual, recorded release check.
+- **Rollout policy for the other samples.** iOS: the iOS sample uses
+  `ASWebAuthenticationSession`, which runs headlessly on a simulator (as
+  `scripts/check-ios-authorization-flow.sh` does for the SDK), so the same
+  self-test plus a simulator job is the next feasible step. Android: Custom
+  Tabs run on the emulators CI already uses, and the sample carries a
+  built-in mock provider, so an emulator run of the sample's flow is
+  feasible. Windows: add a self-test mode first; the #65 trial showed the
+  Windows 11 runners load authorization URLs in Edge. Each platform gets its
+  own job when its self-test mode exists; nothing here blocks them.
+
 ## Errors
 
 The core throws the `FfiError` cases (`InvalidInput`, `InvalidResponse`,
@@ -168,12 +223,19 @@ them as-is but never acts on them.
 
 ## Verified environment
 
-NativeOIDC 0.12.0 has not been run in this sample yet: the version pin was
-updated for v0.12.0, which changes no API, without a macOS build. 0.11.0,
-whose API changes need no source change here, was not run either, nor was
-0.10.0 (its pin and the sources were updated
-for the `InvalidInput` rename and the removed `Transport` case without a
-build). The last recorded run, with NativeOIDC 0.9.0, follows.
+NativeOIDC 0.12.0 (the published package the manifest pins) was run on
+macOS 27.2.1 (Apple silicon) with Swift 6.4.2 through the `--run-flow`
+self-test (2026-12-14): `scripts/check-macos-sample-flow.sh` built the
+sample and verified the success flow (callback received, code exchanged,
+token response rendered) and the cancellation flow (cancelled) against the
+local mock provider; the CI job `macOS sample authorization flow` runs the
+same check. The run inside the app window (the token summary, Cancel, and a
+second sign-in) has not been recorded yet.
+
+Before that, 0.11.0 (whose API changes need no source change here) and
+0.10.0 (its pin and the sources were updated for the `InvalidInput` rename
+and the removed `Transport` case) were not run either. The last recorded
+app run, with NativeOIDC 0.9.0, follows.
 
 The sample was verified with NativeOIDC 0.9.0 (the published package) on
 macOS 27.2.1 (Apple silicon) with Swift 6.4.2: `swift build` completed and the
