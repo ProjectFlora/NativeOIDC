@@ -90,11 +90,21 @@ full build.
 
 ```sh
 gh workflow run release.yml --ref main -f version=X.Y.Z -f publish=false
-gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+The dispatch does not return the run's id, and `gh run list --limit 1` can
+return an earlier run while the new one is not visible yet. Find the new run
+under **Actions > Release** (or with
+`gh run list --workflow release.yml --limit 5 --json databaseId,status,headSha`),
+and verify that its inputs (`version`, `publish: false`) and its source
+commit are the ones this dispatch means to validate before watching it:
+
+```sh
+gh run watch {run-id}
 ```
 
 Or, in GitHub: **Actions > Release > Run workflow**, choose the branch, enter
-the version, and leave **publish** unchecked.
+the version, and leave **publish** unchecked, then open the run it starts.
 
 Confirm that every job succeeds, including **Prepare and validate release
 Package.swift** (`spm_manifest`). That job's log shows the rewritten
@@ -154,7 +164,11 @@ dispatch it only from `main` or a fully trusted branch.
 
 Record the candidate: note the dispatched source commit SHA and the run URL
 in the release tracking issue, so the publication can be traced back to the
-commit the candidate validated.
+commit the candidate validated. Record it only after verifying, on the run
+itself, that its inputs and source SHA match the dispatch and that its
+conclusion is successful — another run can share the source SHA, and
+recording it would satisfy the step 3 check even when the intended candidate
+failed.
 
 If `main` advances after a successful candidate run, dispatch a new candidate
 at the new head before publishing. The workflow does not publish an artifact
