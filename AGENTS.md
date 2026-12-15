@@ -18,7 +18,7 @@ Design rules that are easy to break:
 - Host apps own persistence and encryption of the auth state. Do not add storage to the library
 - Platform minimums (iOS/iPadOS 18, macOS 15, Android API 28) are decided. Do not change them without an issue
 
-Docs: [docs/README.md](docs/README.md) (index), [ROADMAP.md](ROADMAP.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md).
+Docs: [docs/README.md](docs/README.md) (index), [ROADMAP.md](ROADMAP.md), [FEATURE_MATRIX.md](FEATURE_MATRIX.md), [CONTRIBUTING.md](CONTRIBUTING.md) (branch and release policy).
 
 ## Checks
 
