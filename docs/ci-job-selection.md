@@ -6,7 +6,7 @@ Windows and Android validation, while a change to the shared Rust core still
 runs every platform. The release workflows (`release.yml`,
 `release-consumer.yml`) are not affected: they always run their full
 validation.
-The CodeQL workflow (`.github/workflows/codeql.yml`) reuses the `apple`
+The CodeQL workflow (`.github/workflows/codeql.yml`) uses the `swift_codeql`
 group to decide whether a pull request runs its Swift analysis; every other
 CodeQL language, and every push to `main` and weekly run, ignores the
 selection (see `docs/ci-toolchains.md`, "CodeQL").
@@ -31,9 +31,10 @@ The selector is conservative. It skips a job only when it can name why the
 change cannot affect it. Every job runs when:
 
 - a path matches no rule ("unclassified path"),
-- the change touches `.github/**`, the selector or its tests, `Cargo.toml`,
-  `Cargo.lock`, the Cargo build script (`build.rs`, `build_support/**`) or
-  `.gitattributes`,
+- the change touches the selector or its tests, `Cargo.toml`, `Cargo.lock`,
+  the Cargo build script (`build.rs`, `build_support/**`) or `.gitattributes`,
+- the change touches a workflow or composite action (a workflow change runs
+  every CI job; the CodeQL Swift job narrows this, see below),
 - the diff cannot be computed (see below), or
 - the `Select CI jobs` job itself fails, even if it wrote some outputs before
   failing.
@@ -61,6 +62,7 @@ change cannot affect it. Every job runs when:
 | `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
 | `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
 | `samples` | macOS sample authorization flow (builds the macOS sample and runs its authorization flow self-test against the local mock provider, headless) |
+| `swift_codeql` | The CodeQL workflow's `Analyze (swift)` job (`.github/workflows/codeql.yml`), which only a pull request can skip |
 
 "Rust" below means `msrv`, `test`, `lint` and `coverage`; "packages" means
 `apple`, `android` and `windows`, the jobs that build and check a release
@@ -68,34 +70,39 @@ package.
 
 | Changed path | Groups | Why |
 | --- | --- | --- |
-| `.github/**` | all | A workflow change can change any check, so it is not judged by the rules it may itself break. |
+| `.github/workflows/codeql.yml` | all | The CodeQL workflow. |
+| `.github/actions/setup-xcode/**`, `.github/actions/setup-rust-toolchain/**`, `.github/actions/setup-cargo-tools/**` | all | Composite actions the CI jobs and the Swift CodeQL job use. |
+| `.github/**` | all except `swift_codeql` | A workflow change can change any check, so it is not judged by the rules it may itself break. Changes outside the CodeQL workflow and the actions above never reach the traced Swift build, so they do not select the CodeQL Swift job (#422). |
 | `scripts/select_ci_jobs.py`, `scripts/test_select_ci_jobs.py` | all | The selector itself. |
 | `Cargo.toml`, `Cargo.lock` | all | Dependencies, features and version feed every build, the license notices and the Swift package manifest check. |
 | `build.rs`, `build_support/**` | all | Cargo runs the build script for every target; on Windows MSVC targets it links the DLL's version resource. |
 | `.gitattributes` | all | Line endings of checked-out build inputs (for example `about.hbs`). |
 | `src/windows/**` | Rust, `windows` | Compiled only for Windows and for tests (`#[cfg(any(windows, test))]` in `src/lib.rs`), so it is in neither the Apple and Android libraries nor the generated bindings. |
-| `src/**` (other) | Rust, packages | The shared core every platform links, and the source of the UniFFI bindings. |
-| `uniffi-bindgen.rs` | Rust, `apple`, `android` | Generates the Swift and Kotlin bindings. |
+| `src/**` (other) | Rust, packages, `swift_codeql` | The shared core every platform links, and the source of the UniFFI bindings: packaging regenerates them from the checkout, and the CodeQL Swift job's traced static-link smoke compiles the generated bindings and imports the generated FFI header. |
+| `uniffi-bindgen.rs` | Rust, `apple`, `android`, `swift_codeql` | Generates the Swift and Kotlin bindings; the generated Swift bindings are inputs the CodeQL Swift job traces. |
 | `tests/live-idp/**` | none | Manual live-IdP fixture; no CI job uses it. |
 | `tests/**`, `examples/**` | Rust | Rust integration tests and examples. |
 | `deny.toml` | `licenses`, `test` | `cargo deny` reads it, and the release documentation set ships it. |
 | `about.toml`, `about.hbs` | `licenses`, packages | Every package ships the generated third-party notices. |
 | `LICENSE` | packages | Shipped in every package, and the package checks look for it. |
-| `Package.swift` | `apple`, `spm_manifest` | Swift package build and manifest check. |
-| `Sources/NativeOIDC/native_oidc.swift` | `apple`, `test` | Generated bindings, compared with a fresh generation. The drift diff now runs in the `test` job, so `native_oidc.swift` (the checked-in copy) selects `test` as well as `apple`. |
-| `Sources/**`, `SwiftTests/**`, `native/apple/**`, `native/consumer-smoke/apple/**` | `apple`, `test` | Apple adapters, XCTest (including the tests #167 moves there), smoke tests and the release consumer. The guides link some of these files, so the release documentation set ships them. |
+| `Package.swift` | `apple`, `spm_manifest`, `swift_codeql` | Swift package build and manifest check; the CodeQL Swift job builds the package. |
+| `Sources/NativeOIDC/native_oidc.swift` | `apple`, `test`, `swift_codeql` | Generated bindings, compared with a fresh generation. The drift diff now runs in the `test` job, so `native_oidc.swift` (the checked-in copy) selects `test` as well as `apple`. The CodeQL Swift job compiles the checked-in copy. |
+| `Sources/**`, `SwiftTests/**` | `apple`, `test`, `swift_codeql` | Apple adapters, XCTest (including the tests #167 moves there). The guides link some of these files, so the release documentation set ships them. The CodeQL Swift job traces their macOS and iOS simulator builds. |
+| `native/apple/MacOSAuthorizationFlowSmoke.swift` | `apple`, `test`, `swift_codeql` | The static-link smoke source, which the CodeQL Swift job compiles. |
+| `native/apple/**`, `native/consumer-smoke/apple/**` | `apple`, `test` | Apple adapters, the iOS flow smoke, and the release consumer. The guides link some of these files, so the release documentation set ships them. |
 | `docs/swift-xcframework.md` | `apple`, `test` | Shipped as the Apple package's README, and in the release documentation set. |
 | `docs/windows-cpp-guide.md` | `windows`, `test` | The Windows C++ consumer compiles and runs the guide's `cpp` blocks; the release documentation set ships it. |
 | `docs/windows-dotnet-guide.md` | `windows`, `test` | The Windows .NET guide fixture compiles and runs the guide's `csharp` blocks; the release documentation set ships it. |
 | `native/android/**`, `native/consumer-smoke/android/**` | `android`, `test` | Android adapter, unit and emulator tests (including the API 35 run from #166), and the release consumer. The guides link some of these files. |
 | `native/windows/**`, `native/consumer-smoke/windows/**` | `windows`, `test` | Windows header, .NET wrapper, consumers. `native/windows/README.md` is shipped in the Windows package; the header, the wrapper and the guide examples are in the release documentation set. |
-| `scripts/generate-bindings.sh` | `test`, `apple`, `android` | Binding generation. |
+| `scripts/generate-bindings.sh` | `test`, `apple`, `android`, `swift_codeql` | Binding generation; an input of the bindings the CodeQL Swift job traces. |
 | `scripts/generate-third-party-licenses.sh` | `test`, `licenses`, packages | License notices. |
 | `scripts/check-spm-bindings.sh` | `test` | Swift bindings check, now runs inside the `test` job after binding generation reuses its output. |
 | `scripts/check-action-pinning.sh` | `test` | Action pinning check (#336): the `test` job runs it as a named step; its unit tests run with every `scripts/test_*.py`. |
 | `scripts/check-spm-manifest.sh`, `scripts/update-package-swift.py` | `test`, `spm_manifest` | |
 | `scripts/test_normalize_zip.py` | `test`, `apple` | Its real-`ditto` tests run only on macOS. |
-| Apple CI scripts (`apple-phase-timing.sh`, `check-apple-*`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `normalize_*.py`, `package-apple-xcframework.sh`, `rewrite_spm_binary_target.py`, `select_ios_simulator.py`) | `test`, `apple` | |
+| Scripts the CodeQL Swift job runs (`package-apple-xcframework.sh`, `apple-phase-timing.sh`, `normalize_xcframework_plist.py`, `normalize_zip.py`, `rewrite_spm_binary_target.py`, `check-apple-static-link-smoke.sh`) | `test`, `apple`, `swift_codeql` | The packaging and the traced steps of `analyze_swift` (#422). The flow checks the packaging runs do not produce anything the traced build compiles, so they stay on the plain Apple rule. |
+| Apple CI scripts (`check-apple-adapters.sh`, `check-apple-release-consumer.sh`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `select_ios_simulator.py`) | `test`, `apple` | |
 | Android CI scripts (`check-android-targets.sh`, `check-android-release-consumer.sh`, `check-android-maven-bundle.sh`) | `test`, `android` | |
 | Windows CI scripts (`package-windows.ps1`, `check-windows-release-consumer.ps1`, `check-authenticode-signature.ps1`) | `test`, `windows` | |
 | Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
@@ -150,6 +157,12 @@ which the workflow checks in two places:
 Both run `scripts/select_ci_jobs.py verify` with the workflow's `needs`
 context, and both run with `always()`, so a cancelled run makes them fail
 instead of leaving them pending.
+
+The CodeQL workflow has no verify job: `Analyze (swift)` reads the
+`swift_codeql` output directly, and a skip by its `if` reports as successful,
+so the run completes and code scanning still reports for every other language
+(#422). A pull request the selection skips is still analyzed on the push to
+`main`.
 
 The other required checks keep their names and are each a single job, so a
 failure in one of them is reported by that check. When the selection fails,
