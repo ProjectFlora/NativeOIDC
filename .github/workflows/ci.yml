@@ -391,6 +391,10 @@ jobs:
           # AAR outputs, and the upload must be exactly the unit-test JUnit
           # XML (#426, as the #414 trial upload).
           disable_search: true
+          # The action's default report type is coverage; the JUnit XML must
+          # be submitted as test results to populate Test Analytics (#426,
+          # Orca Bot review on this PR).
+          report_type: test_results
           flags: android-unit
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false

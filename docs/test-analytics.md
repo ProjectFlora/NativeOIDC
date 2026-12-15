@@ -18,6 +18,8 @@ The upload step in that job:
 - reuses the SHA-pinned `codecov/codecov-action@v7.1.1` of the coverage trial (#416),
 - uploads exactly the unit-test JUnit XML (`disable_search: true`, an explicit
   file glob), so no other file in the job directory is picked up,
+- submits the XML as test results, not coverage (`report_type: test_results`,
+  the action's default otherwise),
 - passes the repository `CODECOV_TOKEN` secret: the org's Codecov policy
   requires a token for uploads it treats as protected-branch commits (#414),
 - never changes the job result (`fail_ci_if_error: false`), and
