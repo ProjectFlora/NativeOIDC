@@ -567,6 +567,10 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: lcov.info
+          # No automatic discovery: the job directory also holds
+          # coverage-summary.txt, and the trial must upload exactly the same
+          # input the comparison script reads (Orca Bot review on #416).
+          disable_search: true
           # The org requires tokens for uploads it treats as protected-branch
           # commits, so the trial passes the repository token from secrets
           # (maintainer-set, #414 option B). Same-repository PRs only, which
