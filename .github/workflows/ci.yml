@@ -567,6 +567,11 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: lcov.info
+          # The org requires tokens for uploads it treats as protected-branch
+          # commits, so the trial passes the repository token from secrets
+          # (maintainer-set, #414 option B). Same-repository PRs only, which
+          # is all this PR-only step runs on.
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
       # The script alternative from #414: changed-line coverage from the LCOV
       # above and the PR diff, posted as its own comment to compare with
