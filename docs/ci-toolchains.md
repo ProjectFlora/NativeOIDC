@@ -271,12 +271,17 @@ default setup is enabled.
 |---|---|---|---|---|
 | `analyze_source` | `actions`, `c-cpp`, `csharp`, `python`, `rust` | `none` | `ubuntu-latest` | none (the same mode default setup used). The `csharp` leg first runs `native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1` with `pwsh` to write the `csharp` blocks of `docs/windows-dotnet-guide.md` into `target/codeql-dotnet-guide/`: the .NET guide fixtures generate that code in an MSBuild target, which `build-mode: none` does not run, so without it the guide's `MyApp` types stay unresolved and C# analysis quality drops (#352) |
 | `analyze_kotlin` | `java-kotlin` | `manual` | `ubuntu-latest` | `setup-android` (no NDK) and `setup-rust-toolchain`; the bindings are generated before CodeQL starts tracing, then `gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache` compiles `native/android/src/main`. `--no-build-cache` keeps the Gradle cache that `setup-gradle` restores from skipping the compile CodeQL must observe |
-| `analyze_swift` | `swift` | `manual` | `macos-26` (Xcode 26; see [Xcode 26 exceptions](#xcode-26-exceptions)) | `scripts/package-apple-xcframework.sh` packages the XCFramework from this checkout before CodeQL starts tracing; `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
+| `analyze_swift` | `swift` | `manual` | `macos-26` (Xcode 26; see [Xcode 26 exceptions](#xcode-26-exceptions)) | `scripts/package-apple-xcframework.sh --skip-ios-flow` packages the XCFramework from this checkout before CodeQL starts tracing (the iOS simulator authorization flow is omitted there, #423); `scripts/rewrite_spm_binary_target.py` points the checkout's `Package.swift` at that archive; then, traced, `swift build --build-tests` (macOS: `Sources/NativeOIDC`, `SwiftTests`), an `xcodebuild` iOS simulator build (the `#if os(iOS)` adapter), and `scripts/check-apple-static-link-smoke.sh` (`native/apple/MacOSAuthorizationFlowSmoke.swift`) |
 
 The Swift build runs in the checkout, not in the temporary package copy that
 `scripts/check-spm-package.sh` uses, because CodeQL analyzes only files under
-the checkout. The packaging runs untraced, so cargo and the iOS simulator
-flow check stay outside the CodeQL tracer.
+the checkout. The packaging runs untraced, so its cargo builds stay outside
+the CodeQL tracer. Its iOS simulator authorization flow check is omitted in
+this job (`--skip-ios-flow`, #423): the `ci.yml` `apple_adapters` lane and
+`release.yml` already run it, and its simulator boot and app removal
+dominated the packaging step, while the job's traced builds do not run it.
+The macOS static-link smoke check still runs both untraced in the packaging
+and traced as a build step of the job.
 
 **Checking what the manual builds cover:** the `CodeQL scanned N out of M
 <language> files` line, and the code scanning tool status page, report file
