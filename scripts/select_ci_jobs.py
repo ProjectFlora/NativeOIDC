@@ -73,7 +73,11 @@ RULES = (
     # (`#[cfg(any(windows, test))]` in src/lib.rs), so Apple, Android and
     # the generated Swift bindings never contain it.
     (("src/windows/**",), RUST | {"windows"}, "Windows Rust module"),
-    (("src/**",), RUST | PACKAGES, "shared Rust core"),
+    # The packaging runs generate-bindings.sh on the checkout, and the traced
+    # static-link smoke compiles the generated bindings and imports the
+    # generated FFI header, so a Rust change to an exported UniFFI type can
+    # change what the CodeQL Swift job traces (Issue #422).
+    (("src/**",), RUST | PACKAGES | {"swift_codeql"}, "shared Rust core"),
     (("uniffi-bindgen.rs",), RUST | {"apple", "android", "swift_codeql"},
      "UniFFI binding generator (generates the bindings the Swift CodeQL job traces)"),
     (("tests/live-idp/**",), frozenset(), "manual live-IdP fixture, not run in CI"),

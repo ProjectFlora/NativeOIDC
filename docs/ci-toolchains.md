@@ -315,13 +315,13 @@ the CI job selection (`scripts/select_ci_jobs.py`, see
 Swift sources and tests, the generated bindings and their generator,
 `Package.swift`, the static-link smoke source, the packaging and traced
 scripts the job runs, and `codeql.yml` and the composite actions the job
-uses. Changes that never reach the traced build — other workflow files and
-actions, and the shared Rust core (the job compiles the checked-in bindings
-against an untraced prebuilt archive, so a Rust change reaches the analysis
-only through regenerated bindings) — skip it. A path that matches no rule,
-and a selection that fails or is cancelled, still runs the job. Pushes to
-`main` and the weekly run always analyze Swift, so a pull request the
-selection skips is still analyzed once it merges.
+uses. The shared Rust core selects it too: packaging regenerates the UniFFI
+bindings from the checkout, and the traced static-link smoke compiles the
+generated bindings. Changes that never reach the traced build — other
+workflow files and actions — skip it. A path that matches no rule, and a
+selection that fails or is cancelled, still runs the job. Pushes to `main`
+and the weekly run always analyze Swift, so a pull request the selection
+skips is still analyzed once it merges.
 
 Measured on PR #341 (2026-12-07), which introduced the workflow:
 

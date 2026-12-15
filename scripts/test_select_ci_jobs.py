@@ -65,11 +65,10 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_check_release_docs.py"), {"test"})
 
     def test_shared_rust_core_runs_every_platform(self):
-        # The traced Swift build compiles the checked-in bindings against a
-        # prebuilt archive, so the Rust core does not select swift_codeql
-        # (Issue #422); regenerated bindings do.
+        # The traced static-link smoke compiles the bindings regenerated from
+        # the Rust sources, so the core also selects swift_codeql (Issue #422).
         self.assertEqual(selected("src/authorization/session.rs"),
-                         ALL - {"licenses", "spm_manifest", "samples", "swift_codeql"})
+                         ALL - {"licenses", "spm_manifest", "samples"})
 
     def test_windows_rust_module_runs_rust_checks_and_windows_only(self):
         self.assertEqual(selected("src/windows/loopback.rs"), {"msrv", "test", "lint", "coverage", "windows"})
@@ -125,6 +124,7 @@ class RepresentativeChangeTests(unittest.TestCase):
                      "Package.swift",
                      "native/apple/MacOSAuthorizationFlowSmoke.swift",
                      "uniffi-bindgen.rs",
+                     "src/authorization/session.rs",
                      "scripts/generate-bindings.sh",
                      "scripts/package-apple-xcframework.sh",
                      "scripts/apple-phase-timing.sh",
@@ -142,7 +142,7 @@ class RepresentativeChangeTests(unittest.TestCase):
         for path in (".github/workflows/ci.yml",
                      "docs/coverage-report.md",
                      "scripts/diff_coverage.py",
-                     "src/authorization/session.rs",
+                     "src/windows/loopback.rs",
                      "samples/macos/Sources/NativeOidcSample/ContentView.swift",
                      "native/apple/MacOSRealBrowserCheck.swift",
                      "native/consumer-smoke/apple/Package.swift",

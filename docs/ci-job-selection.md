@@ -78,7 +78,7 @@ package.
 | `build.rs`, `build_support/**` | all | Cargo runs the build script for every target; on Windows MSVC targets it links the DLL's version resource. |
 | `.gitattributes` | all | Line endings of checked-out build inputs (for example `about.hbs`). |
 | `src/windows/**` | Rust, `windows` | Compiled only for Windows and for tests (`#[cfg(any(windows, test))]` in `src/lib.rs`), so it is in neither the Apple and Android libraries nor the generated bindings. |
-| `src/**` (other) | Rust, packages | The shared core every platform links, and the source of the UniFFI bindings. |
+| `src/**` (other) | Rust, packages, `swift_codeql` | The shared core every platform links, and the source of the UniFFI bindings: packaging regenerates them from the checkout, and the CodeQL Swift job's traced static-link smoke compiles the generated bindings and imports the generated FFI header. |
 | `uniffi-bindgen.rs` | Rust, `apple`, `android`, `swift_codeql` | Generates the Swift and Kotlin bindings; the generated Swift bindings are inputs the CodeQL Swift job traces. |
 | `tests/live-idp/**` | none | Manual live-IdP fixture; no CI job uses it. |
 | `tests/**`, `examples/**` | Rust | Rust integration tests and examples. |
