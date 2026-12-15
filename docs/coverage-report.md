@@ -25,7 +25,8 @@ nothing.
 ## Reading the HTML report
 
 Download the `coverage-html` artifact from the run's artifacts page, unzip
-it, and open `html/index.html` in a browser:
+it, and open `index.html` at the root of the extracted contents in a
+browser:
 
 - **Index page**: one row per source file with Function, Line, and Region
   coverage percentages and counts, plus a Totals row.
