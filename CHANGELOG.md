@@ -6,6 +6,48 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-15
+
+A patch release after the first stable release. No public name, signature,
+or error type is added, removed, or renamed over v1.0.0, and the
+authentication-state JSON and the Windows C ABI are unchanged.
+
+### Fixed
+
+- The Windows adapter validates local input before discovery in the
+  refresh, revoke, and redirect-URI template operations: an invalid request
+  with an issuer no longer sends a discovery request and reports a transport
+  error instead of the real input error. The checks run at the operation
+  entry, matching the authorize duplicate-name check and the UniFFI
+  refresh/revoke contract
+  ([#408](https://github.com/ProjectFlora/NativeOIDC/issues/408)).
+- Client registration response bodies with duplicate JSON member names are
+  rejected instead of silently keeping the last member: an error body with a
+  duplicate member is reported as an HTTP status error, and a success body
+  with one fails with `InvalidClientRegistrationResponse`, matching the
+  token response behavior
+  ([#407](https://github.com/ProjectFlora/NativeOIDC/issues/407)).
+
+### Distribution
+
+- Published as a regular GitHub Release, with the Apple XCFramework, Android
+  AAR, Windows DLL/C ABI package, the documentation set, and SHA-256
+  checksums. The Android library is published to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:1.0.1`.
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
+
 ## [1.0.0] - 2026-12-14
 
 The first stable release: the 0.x pre-1.0 series ends here. This release
