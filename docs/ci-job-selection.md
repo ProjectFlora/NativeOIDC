@@ -104,6 +104,7 @@ package.
 | `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
 | `scripts/agent-precheck.sh`, `scripts/agent-claim.sh` | `test` | Precheck and claim script for the agent workflow automations. Only Orca runs them, and no build or package reads them; the `test` job runs their fake-GitHub tests (`scripts/test_agent_*.py`). |
 | `scripts/ci_runner_retry.py` | `test` | Only `ci-runner-retry.yml` runs it, from the default branch after a CI run fails, so no job of the pull request's own run executes it; the `test` job runs its unit tests (`scripts/test_ci_runner_retry.py`). |
+| `scripts/diff_coverage.py` | `coverage` | Changed-line coverage prototype for #414; only the coverage job's trial step runs it. |
 | Any other file under `scripts/` | all | Unclassified. |
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
 | `AGENTS.md` | none | Instructions that coding agents load; the documentation index does not link it, so it is not in the release documentation set. |
