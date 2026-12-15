@@ -149,12 +149,14 @@ jobs:
       - uses: $/.github/actions/setup-cargo-tools
         with:
           tools: cargo-about
-      # Package before CodeQL starts tracing, so that the cargo builds and
-      # the simulator flow check run untraced.
+      # Package before CodeQL starts tracing, so that the cargo builds run
+      # untraced. The iOS simulator authorization flow is skipped here
+      # (#423): the ci.yml apple_adapters lane and release.yml run it, and
+      # its simulator boot and app removal dominated the packaging step.
       - name: Package the Apple XCFramework from this checkout
         run: |
           rm -rf target/apple/release-package
-          scripts/package-apple-xcframework.sh 0.0.0-ci
+          scripts/package-apple-xcframework.sh --skip-ios-flow 0.0.0-ci
       - name: Point Package.swift at the packaged archive
         run: |
           cp target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip .

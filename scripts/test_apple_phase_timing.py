@@ -278,6 +278,105 @@ class ScriptOrderTestCase(unittest.TestCase):
 
 
 @unittest.skipUnless(BASH, "bash is not installed")
+class PackageSkipIosFlowGuardTestCase(unittest.TestCase):
+    """The real skip guard, run with both flag values against a stubbed flow."""
+
+    def guard_block(self):
+        lines = script_lines("package-apple-xcframework.sh")
+        start = first_line(lines, 'if [[ "$skip_ios_flow" == true ]]')
+        end = next(index for index in range(start, len(lines))
+                   if lines[index].strip() == "fi")
+        return "\n".join(lines[start:end + 1])
+
+    def run_guard(self, skip):
+        # The guard's flow call is a repo-relative path, so the run happens
+        # in a directory whose scripts/ holds a stub that records it ran.
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = os.path.join(directory, "scripts")
+            os.mkdir(scripts)
+            stub = os.path.join(scripts, "check-ios-authorization-flow.sh")
+            with open(stub, "w", encoding="utf-8") as handle:
+                handle.write("#!/usr/bin/env bash\necho stub-ran-ios-flow\n")
+            os.chmod(stub, 0o755)
+            body = ("set -euo pipefail\n"
+                    "skip_ios_flow=" + ("true" if skip else "false") + "\n"
+                    + self.guard_block() + "\n")
+            return subprocess.run((BASH, "-c", body), cwd=directory,
+                                  capture_output=True, text=True)
+
+    def test_the_flag_skips_the_stubbed_flow(self):
+        result = self.run_guard(True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("skipped (--skip-ios-flow)", result.stdout)
+        self.assertNotIn("stub-ran-ios-flow", result.stdout)
+
+    def test_without_the_flag_the_stubbed_flow_runs(self):
+        result = self.run_guard(False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("stub-ran-ios-flow", result.stdout)
+        self.assertNotIn("skipped", result.stdout)
+
+    def test_static_link_smoke_call_is_not_guarded(self):
+        # The smoke call sits before the guard block, so it runs with and
+        # without the flag; the stubbed runs above cover the guard itself.
+        lines = script_lines("package-apple-xcframework.sh")
+        guard = first_line(lines, 'if [[ "$skip_ios_flow" == true ]]')
+        calls = [index for index, line in enumerate(lines)
+                 if line.strip().startswith("scripts/check-apple-static-link-smoke.sh")]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertLess(calls[0], guard)
+
+
+@unittest.skipUnless(BASH, "bash is not installed")
+class PackageArgumentParsingTestCase(unittest.TestCase):
+    """The packaging script's real argument parsing, run with each argument set."""
+
+    def parsing_block(self):
+        lines = script_lines("package-apple-xcframework.sh")
+        start = first_line(lines, "usage() {")
+        default = first_line(lines, 'version=${version:-0.0.0-ci}', start)
+        end = next(index for index in range(default, len(lines))
+                   if lines[index].strip() == "fi")
+        return "\n".join(lines[start:end + 1])
+
+    def run_parsing(self, *arguments):
+        body = ("set -euo pipefail\n" + self.parsing_block() + "\n"
+                'echo "skip=$skip_ios_flow version=$version"\n')
+        return subprocess.run((BASH, "-c", body, "package-apple-xcframework.sh") + arguments,
+                              capture_output=True, text=True)
+
+    def test_no_arguments_select_the_default_version(self):
+        result = self.run_parsing()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "skip=false version=0.0.0-ci\n")
+
+    def test_the_flag_and_a_version(self):
+        result = self.run_parsing("--skip-ios-flow", "1.2.3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "skip=true version=1.2.3\n")
+
+    def test_a_lone_empty_argument_keeps_the_historical_default(self):
+        result = self.run_parsing("")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "skip=false version=0.0.0-ci\n")
+
+    def test_an_empty_argument_does_not_clear_the_one_version_limit(self):
+        result = self.run_parsing("", "1.2.3")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Usage:", result.stderr)
+
+    def test_two_versions_are_refused(self):
+        result = self.run_parsing("1.2.3", "4.5.6")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Usage:", result.stderr)
+
+    def test_an_unknown_flag_is_refused(self):
+        result = self.run_parsing("--bogus")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Usage:", result.stderr)
+
+
+@unittest.skipUnless(BASH, "bash is not installed")
 class IOSFlowArgumentsTestCase(unittest.TestCase):
     """The iOS flow's optional archive argument is checked before any work."""
 
