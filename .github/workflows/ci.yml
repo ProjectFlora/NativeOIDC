@@ -374,6 +374,30 @@ jobs:
         with:
           tools: cargo-about
       - run: ./native/android/gradlew -p native/android testDebugUnitTest
+      # Codecov Test Analytics (#426): the JUnit XML of the unit-test run
+      # above, uploaded with a distinct flag. The step runs even when the
+      # tests failed (!cancelled()), so a failed run still reports its
+      # results; the upload never changes the job result
+      # (fail_ci_if_error: false, as the #414 coverage trial). Same-repository
+      # PRs and main pushes pass the repository token the org policy
+      # requires; fork PRs have no secret and attempt a tokenless upload,
+      # which the policy may reject without affecting CI.
+      - name: Upload Android unit-test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: native/android/build/test-results/testDebugUnitTest/*.xml
+          # No automatic discovery: the job directory also holds Gradle and
+          # AAR outputs, and the upload must be exactly the unit-test JUnit
+          # XML (#426, as the #414 trial upload).
+          disable_search: true
+          # The action's default report type is coverage; the JUnit XML must
+          # be submitted as test results to populate Test Analytics (#426,
+          # Orca Bot review on this PR).
+          report_type: test_results
+          flags: android-unit
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - id: android_release_aar
         run: ./native/android/gradlew -p native/android assembleRelease
       - id: android_emulator_kvm
