@@ -496,8 +496,17 @@ jobs:
       line_coverage: ${{ steps.coverage_summary.outputs.line_coverage }}
       function_coverage: ${{ steps.coverage_summary.outputs.function_coverage }}
     runs-on: ubuntu-latest
+    # Trial steps for #414 post the changed-line table as a PR comment; the
+    # job-level permissions replace the workflow default, so contents stays.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Trial for #414: the changed-line script diffs against the base
+          # branch, which a depth-1 checkout does not have the history for.
+          fetch-depth: 0
       - uses: $/.github/actions/setup-rust-toolchain
         with:
           components: llvm-tools-preview
@@ -548,6 +557,46 @@ jobs:
           path: lcov.info
           if-no-files-found: error
           retention-days: 14
+      # Trial steps for #414, both PR-only so pushes to main upload nothing.
+      # Codecov needs the GitHub App installed and the org connected on
+      # codecov.io before an upload is accepted; until then the upload fails
+      # and fail_ci_if_error keeps the job green. Public-repo PR-branch
+      # uploads need no token.
+      - name: Upload LCOV to Codecov (trial)
+        if: github.event_name == 'pull_request'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: lcov.info
+          fail_ci_if_error: false
+      # The script alternative from #414: changed-line coverage from the LCOV
+      # above and the PR diff, posted as its own comment to compare with
+      # Codecov's. The comment marker makes re-runs update instead of stack.
+      - name: Changed-line coverage (trial)
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          marker='<!-- native-oidc-diff-coverage-trial -->'
+          python3 scripts/diff_coverage.py \
+            --lcov lcov.info \
+            --base "origin/${BASE_REF}" \
+            --head "${GITHUB_SHA}" > diff-coverage-table.md
+          { echo "$marker"; cat diff-coverage-table.md; } > diff-coverage-comment.md
+          # Collect every matching id first: piping --paginate into head can
+          # kill gh with SIGPIPE under pipefail once head exits.
+          ids=$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${marker}\")) | .id")
+          existing=$(printf '%s\n' "$ids" | sed -n '1p')
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" \
+              -F body=@diff-coverage-comment.md
+          else
+            gh pr comment "${PR_NUMBER}" --body-file diff-coverage-comment.md
+          fi
 
   # One check for the whole run: it passes only when every job passed or was
   # skipped because the selection left it out, and names each job that
