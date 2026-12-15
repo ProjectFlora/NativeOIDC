@@ -6,7 +6,7 @@ on:
       version:
         description: Published release version to validate
         required: true
-        default: 0.12.0
+        default: 1.0.1
         type: string
 
 permissions:

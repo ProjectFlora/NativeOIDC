@@ -271,7 +271,12 @@ authorize request, and reads a registration error body only from a 400 or
 [v1.0.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.0.0)
 is the first stable release and ends the 0.x pre-1.0 series: it adds,
 removes, or renames no public name and changes no behavior over v0.12.0 (see
-`CHANGELOG.md`).
+`CHANGELOG.md`). The
+[v1.0.1 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.0.1)
+is a patch after it: the Windows adapter validates local input before
+discovery in the refresh, revoke, and redirect-URI template operations, and
+client registration response bodies with duplicate JSON member names are
+rejected, with no other change over v1.0.0.
 The release workflow is dispatched manually with a SemVer version that matches
 the crate version. A run without `publish` validates and packages a release
 candidate. A `publish` run must be dispatched from `main`: it writes the Apple
@@ -319,24 +324,24 @@ For SPM, change the package URL and the product name together, for example
 release is breaking, `.upToNextMinor(from: "0.6.0")` does not move to v0.7.0
 on its own.
 
-## Download and verify v1.0.0
+## Download and verify v1.0.1
 
-The v1.0.0 links below work once the release workflow publishes v1.0.0
-([#398](https://github.com/ProjectFlora/NativeOIDC/issues/398) tracks it).
+The v1.0.1 links below work once the release workflow publishes v1.0.1
+([#418](https://github.com/ProjectFlora/NativeOIDC/issues/418) tracks it).
 Until then, download the latest published release,
-[v0.12.0](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0), and
-replace `1.0.0` with `0.12.0` in the asset names.
+[v1.0.0](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.0.0), and
+replace `1.0.1` with `1.0.0` in the asset names.
 
 The following versioned assets are available from GitHub Releases, independently
 of the temporary CI validation artifacts:
 
 | Asset | Download |
 | --- | --- |
-| Apple XCFramework and generated Swift API | [NativeOIDC-Apple-1.0.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.0/NativeOIDC-Apple-1.0.0.zip) |
-| Android AAR | [native-oidc-android-1.0.0.aar](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.0/native-oidc-android-1.0.0.aar) |
-| Windows DLL/C ABI and C++/.NET interop files | [native-oidc-windows-1.0.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.0/native-oidc-windows-1.0.0.zip) |
-| Documentation set: guides, references, examples, and the Rust API reference | [NativeOIDC-Docs-1.0.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.0/NativeOIDC-Docs-1.0.0.zip) |
-| SHA-256 checksums for all four assets | [SHA256SUMS](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.0/SHA256SUMS) |
+| Apple XCFramework and generated Swift API | [NativeOIDC-Apple-1.0.1.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.1/NativeOIDC-Apple-1.0.1.zip) |
+| Android AAR | [native-oidc-android-1.0.1.aar](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.1/native-oidc-android-1.0.1.aar) |
+| Windows DLL/C ABI and C++/.NET interop files | [native-oidc-windows-1.0.1.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.1/native-oidc-windows-1.0.1.zip) |
+| Documentation set: guides, references, examples, and the Rust API reference | [NativeOIDC-Docs-1.0.1.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.1/NativeOIDC-Docs-1.0.1.zip) |
+| SHA-256 checksums for all four assets | [SHA256SUMS](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.0.1/SHA256SUMS) |
 
 From v0.9.0, `NativeOIDC-Docs-<version>.zip` replaces
 `NativeOIDC-API-Docs-<version>.zip`, which releases up to v0.8.0 publish
@@ -353,7 +358,7 @@ Download the desired asset and `SHA256SUMS` from the same release. For example,
 from the directory containing the Android AAR and checksum file:
 
 ```sh
-grep -F '  native-oidc-android-1.0.0.aar' SHA256SUMS | shasum -a 256 -c -
+grep -F '  native-oidc-android-1.0.1.aar' SHA256SUMS | shasum -a 256 -c -
 ```
 
 Use the exact downloaded asset name when verifying another package. GitHub
@@ -470,8 +475,8 @@ host-side smoke of the generated API, and builds for the iOS simulator.
 ## Apple binary package
 
 - Build a package for a specific version with
-  `scripts/package-apple-xcframework.sh 1.0.0`. It creates
-  `target/apple/release-package/NativeOIDC-Apple-1.0.0.zip`, containing an
+  `scripts/package-apple-xcframework.sh 1.0.1`. It creates
+  `target/apple/release-package/NativeOIDC-Apple-1.0.1.zip`, containing an
   `NativeOIDC.xcframework` with static Rust libraries for iOS device,
   iOS simulator, and universal macOS, the generated Swift API source, the
   platform adapters (the same sources the Swift package target compiles),
@@ -485,7 +490,7 @@ host-side smoke of the generated API, and builds for the iOS simulator.
   first.
   The CI `apple-xcframework` artifact is for validation and expires after
   14 days. Use the published Apple archive and `SHA256SUMS` linked in
-  [Download and verify v1.0.0](#download-and-verify-v100) for distribution.
+  [Download and verify v1.0.1](#download-and-verify-v101) for distribution.
 
 ## Apple Swift Package Manager (SPM)
 
@@ -497,7 +502,7 @@ product. The package supports iOS/iPadOS 18 and later and macOS 15 and later.
 
 In Xcode, choose **File > Add Package Dependencies...**, enter
 `https://github.com/ProjectFlora/NativeOIDC`, set **Dependency Rule** to
-**Up to Next Minor Version** from `1.0.0`, and add the `NativeOIDC` library
+**Up to Next Minor Version** from `1.0.1`, and add the `NativeOIDC` library
 to your app target.
 
 In a `Package.swift` manifest, add the package dependency and the
@@ -507,7 +512,7 @@ In a `Package.swift` manifest, add the package dependency and the
 dependencies: [
     .package(
         url: "https://github.com/ProjectFlora/NativeOIDC",
-        .upToNextMinor(from: "1.0.0")
+        .upToNextMinor(from: "1.0.1")
     ),
 ],
 targets: [
@@ -638,15 +643,15 @@ the adapter.
 
   Earlier versions are available only as GitHub Release assets, as described
   in the next item.
-- Download `native-oidc-android-1.0.0.aar` from the
-  [published release](#download-and-verify-v100), verify its checksum, and copy
+- Download `native-oidc-android-1.0.1.aar` from the
+  [published release](#download-and-verify-v101), verify its checksum, and copy
   it into the Android app's `libs` directory.
   Because a raw AAR has no dependency metadata, also declare the runtime
   dependencies used by this module:
 
   ```kotlin
   dependencies {
-      implementation(files("libs/native-oidc-android-1.0.0.aar"))
+      implementation(files("libs/native-oidc-android-1.0.1.aar"))
       implementation("net.java.dev.jna:jna:5.12.0@aar")
       implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
       implementation("androidx.browser:browser:1.8.0")
@@ -770,7 +775,7 @@ and kept every floor; it is recorded in
 | iOS / iPadOS | 18 | Checked 2026-12-14 against the [Apple security releases](https://support.apple.com/en-us/100100) page: the latest iOS/iPadOS security releases, on 2026-11-09, are 27.2.1, 26.7.3, and [18.7.12](https://support.apple.com/en-us/149717), and no iOS/iPadOS security release has followed. No iOS 17 or iPadOS 17 security release appears after iPadOS 17.7.11 (2026-05-11). The minimum follows the oldest security-updated major generation; 18 is kept. |
 | macOS | 15 (Sequoia) | Checked 2026-12-14 against the [Apple security releases](https://support.apple.com/en-us/100100) page: the latest macOS security releases, on 2026-11-09, are Golden Gate 27.2.1, Tahoe 26.7.3, and [Sequoia 15.8.3](https://support.apple.com/en-us/149720), and no macOS security release has followed. No Sonoma 14 security release appears after 14.8.9 (2026-08-06). Sequoia is in its final security-support year; see the review triggers below. 15 is kept. |
 | Android | API 28 (Android 9) | The [December 2026 Android Security Bulletin](https://source.android.com/docs/security/bulletin/2026/2026-12-01) (patch level 2026-12-01, published 2026-12-07, updated 2026-12-09) patches AOSP 14, 15, 16, and 17, the same set as the preliminary check; checked 2026-12-14. The library dependencies are unchanged (jna 5.12.0, kotlinx-coroutines-android 1.10.2, androidx.browser 1.8.0), and minSdk 28 is consistent across the library, the consumer smoke app, and the CI and NDK target configuration (NDK r27.2 at API level 28, compileSdk 35). Reach, checked 2026-12-14: the secondary [apilevels.com](https://apilevels.com/) data (Statcounter web traffic, October 2026, updated 2026-11-03) puts API 28+ at 98.2% cumulative (API 29+ 96.6%, API 34+ 69.4%), and Google's October 2026 device distribution recorded with the 2026-11-12 decision (Android Studio data) put API 28+ at 97.1% and API 34+ at 56.4%; both meet the 95% reach target at API 28. **Evidence gap (approved deviation):** the final check requires a dated Google Play device distribution snapshot, but the public [Android device dashboard](https://developer.android.com/about/dashboards) no longer exposes per-API figures (its platform-version section points to the Android Studio wizard and Play Console; the dashboard data frame returned 502 on 2026-12-14), and Play Console "Reach and devices" needs an account that is not set up yet. The maintainer approved recording the secondary data instead on 2026-12-14; add a dated Play Console snapshot here if one becomes available before the publish run. |
-| Windows | Microsoft-supported Windows 11 client versions (x64), reviewed at each release | Checked 2026-12-14; unchanged from the preliminary record. From the [Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) (updated 2026-12-12) and the [Home and Pro](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro) and [Enterprise and Education](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-enterprise-and-education) lifecycles: Home/Pro editions 25H2 (until 2027-10-12), 26H1 (until 2028-03-14; new devices only), and 26H2 (until 2028-10-10); Enterprise/Education editions 24H2 (until 2027-10-12), 25H2 (until 2028-10-10), 26H1 (until 2029-03-13), and 26H2 (until 2029-10-09); Enterprise LTSC 2024 (until 2029-10-09) and IoT Enterprise LTSC 2024 (until 2034-10-10). 24H2 Home/Pro support ended 2026-10-13, and 23H2 support ended for every edition (Enterprise/Education on 2026-11-10). No fixed minimum OS version. |
+| Windows | Microsoft-supported Windows 11 client versions (x64), reviewed at each release | Rechecked 2026-12-15 for v1.0.1; unchanged from the 2026-12-14 check. From the [Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information) (updated 2026-12-12) and the [Home and Pro](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-home-and-pro) and [Enterprise and Education](https://learn.microsoft.com/en-us/lifecycle/products/windows-11-enterprise-and-education) lifecycles: Home/Pro editions 25H2 (until 2027-10-12), 26H1 (until 2028-03-14; new devices only), and 26H2 (until 2028-10-10); Enterprise/Education editions 24H2 (until 2027-10-12), 25H2 (until 2028-10-10), 26H1 (until 2029-03-13), and 26H2 (until 2029-10-09); Enterprise LTSC 2024 (until 2029-10-09) and IoT Enterprise LTSC 2024 (until 2034-10-10). 24H2 Home/Pro support ended 2026-10-13, and 23H2 support ended for every edition (Enterprise/Education on 2026-11-10). No fixed minimum OS version. |
 
 The Apple versions above are a dated snapshot, not fixed promises. macOS 15
 (Sequoia) is expected to leave Apple's security updates around autumn 2027,
