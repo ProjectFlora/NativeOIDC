@@ -580,7 +580,7 @@ jobs:
         run: |
           {
             echo
-            echo "Per-file HTML report: download the \`coverage-html\` artifact from the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts); the raw LCOV is the \`lcov-coverage\` artifact. Both are kept for 14 days. See docs/coverage-report.md."
+            echo "Per-file HTML report: download the \`coverage-html\` artifact from the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); the raw LCOV is the \`lcov-coverage\` artifact. Both are kept for 14 days. See docs/coverage-report.md."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # One check for the whole run: it passes only when every job passed or was
@@ -643,9 +643,11 @@ jobs:
             // The per-file HTML report and the raw LCOV (Issue #413), linked
             // only when the coverage job succeeded and produced them: a
             // skipped or failed run must not advertise a report that does
-            // not exist. docs/coverage-report.md explains how to open them.
+            // not exist. The run page lists the artifacts (the run's
+            // /artifacts path is not a page GitHub serves);
+            // docs/coverage-report.md explains how to open them.
             const coverageData = coverageResult === 'success'
-              ? `Coverage data: [per-file HTML report and raw LCOV](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}/artifacts) (download the \`coverage-html\` and \`lcov-coverage\` artifacts).`
+              ? `Coverage data: [per-file HTML report and raw LCOV](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}) (download the \`coverage-html\` and \`lcov-coverage\` artifacts).`
               : null;
             const body = [
               marker,
