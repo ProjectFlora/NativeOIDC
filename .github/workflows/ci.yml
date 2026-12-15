@@ -542,12 +542,46 @@ jobs:
           test -n "$function_coverage"
           echo "line_coverage=$line_coverage" >> "$GITHUB_OUTPUT"
           echo "function_coverage=$function_coverage" >> "$GITHUB_OUTPUT"
+      # The browsable per-file report (Issue #413). `report` reuses the
+      # profdata of the test execution above, so this is a third view of the
+      # same run as the LCOV and the text summary, with no second test pass.
+      # The output is target/llvm-cov/html: an index with per-file function,
+      # line, and region coverage, and annotated source pages with line hit
+      # counts. docs/coverage-report.md explains how reviewers use it.
+      - name: Generate HTML coverage report
+        run: |
+          cargo llvm-cov report --html
+
+          # A downloaded copy of the report must still identify its run: the
+          # artifact page names the run, this file names the commit and the
+          # run URL inside the downloaded directory.
+          {
+            echo "Repository: ${GITHUB_REPOSITORY}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "Tool: $(cargo llvm-cov --version)"
+            echo "Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > target/llvm-cov/html/coverage-report-info.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-html
+          path: target/llvm-cov/html
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lcov-coverage
           path: lcov.info
           if-no-files-found: error
           retention-days: 14
+      # After both uploads: a failed step stops the job, so a run that could
+      # not produce the artifacts never advertises them (Issue #413).
+      - name: Record the coverage artifacts in the summary
+        run: |
+          {
+            echo
+            echo "Per-file HTML report: download the \`coverage-html\` artifact from the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); the raw LCOV is the \`lcov-coverage\` artifact. Both are kept for 14 days. See docs/coverage-report.md."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # One check for the whole run: it passes only when every job passed or was
   # skipped because the selection left it out, and names each job that
@@ -606,6 +640,15 @@ jobs:
             const lineCoverage = formatCoverage('${{ needs.coverage.outputs.line_coverage }}');
             const functionCoverage = formatCoverage('${{ needs.coverage.outputs.function_coverage }}');
             const { owner, repo } = context.repo;
+            // The per-file HTML report and the raw LCOV (Issue #413), linked
+            // only when the coverage job succeeded and produced them: a
+            // skipped or failed run must not advertise a report that does
+            // not exist. The run page lists the artifacts (the run's
+            // /artifacts path is not a page GitHub serves);
+            // docs/coverage-report.md explains how to open them.
+            const coverageData = coverageResult === 'success'
+              ? `Coverage data: [per-file HTML report and raw LCOV](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}) (download the \`coverage-html\` and \`lcov-coverage\` artifacts).`
+              : null;
             const body = [
               marker,
               '### CI results',
@@ -614,6 +657,7 @@ jobs:
               '| --- | --- |',
               ...checks.map(([name, result, selected]) => `| ${name} | ${resultLabel(result, selected)} |`),
               `| Coverage | ${resultLabel(coverageResult, coverageSelected)} — lines ${lineCoverage}, functions ${functionCoverage} |`,
+              ...(coverageData ? ['', coverageData] : []),
               '',
               selectionKnown && process.env.SELECTION_REPORT
                 ? process.env.SELECTION_REPORT
