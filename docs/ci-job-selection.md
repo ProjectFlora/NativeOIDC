@@ -31,9 +31,10 @@ The selector is conservative. It skips a job only when it can name why the
 change cannot affect it. Every job runs when:
 
 - a path matches no rule ("unclassified path"),
-- the change touches `.github/**`, the selector or its tests, `Cargo.toml`,
-  `Cargo.lock`, the Cargo build script (`build.rs`, `build_support/**`) or
-  `.gitattributes`,
+- the change touches the selector or its tests, `Cargo.toml`, `Cargo.lock`,
+  the Cargo build script (`build.rs`, `build_support/**`) or `.gitattributes`,
+- the change touches a workflow or composite action (a workflow change runs
+  every CI job; the CodeQL Swift job narrows this, see below),
 - the diff cannot be computed (see below), or
 - the `Select CI jobs` job itself fails, even if it wrote some outputs before
   failing.
