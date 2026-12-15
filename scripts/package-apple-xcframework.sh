@@ -40,6 +40,7 @@ usage() {
 
 skip_ios_flow=false
 version=""
+positional=false
 for arg in "$@"; do
     case "$arg" in
         --skip-ios-flow)
@@ -49,9 +50,14 @@ for arg in "$@"; do
             usage
             ;;
         *)
-            if [[ -n "$version" ]]; then
+            # A positional argument counts toward the one-version limit
+            # whatever its value: an explicit empty one does not clear the
+            # limit for a following argument (the default below still covers
+            # a lone empty argument, as ${version:-...} always did).
+            if [[ "$positional" == true ]]; then
                 usage
             fi
+            positional=true
             version="$arg"
             ;;
     esac
