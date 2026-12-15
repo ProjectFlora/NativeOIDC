@@ -92,12 +92,16 @@ full build.
 gh workflow run release.yml --ref main -f version=X.Y.Z -f publish=false
 ```
 
-The dispatch does not return the run's id, and `gh run list --limit 1` can
-return an earlier run while the new one is not visible yet. Find the new run
-under **Actions > Release** (or with
-`gh run list --workflow release.yml --limit 5 --json databaseId,status,headSha`),
-and verify that its inputs (`version`, `publish: false`) and its source
-commit are the ones this dispatch means to validate before watching it:
+`gh workflow run` returns the created run's URL when it is available; keep
+it, because it binds everything below to this dispatch. If no URL is
+printed, find the run under **Actions > Release** (or with
+`gh run list --workflow release.yml --limit 5 --json databaseId,status,headSha,createdAt`)
+and identify it by the dispatch actor and time window, then verify its
+inputs (`version`, `publish: false`) and its source commit. Stop and
+investigate if the evidence does not single out one run: two dispatches of
+the same inputs on the same commit are indistinguishable by inputs alone,
+and watching the wrong one records a run that passed while the intended
+candidate is queued or failed. Then watch the identified run:
 
 ```sh
 gh run watch {run-id}
