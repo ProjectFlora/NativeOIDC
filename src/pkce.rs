@@ -52,4 +52,14 @@ mod tests {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)));
     }
+
+    #[test]
+    fn random_token_is_unpadded_url_safe_and_unique() {
+        let token = random_token().unwrap();
+        assert_eq!(token.len(), 43);
+        assert!(token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)));
+        assert_ne!(token, random_token().unwrap());
+    }
 }
