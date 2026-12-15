@@ -130,6 +130,8 @@ RULES = (
      {"test"}, "release-only or manual script, or script unit test"),
     (("scripts/build-release-docs.py", "scripts/check-release-docs.py"), {"test"},
      "release documentation set scripts (run by the test job)"),
+    (("scripts/diff_coverage.py",), {"coverage"},
+     "changed-line coverage script (#414 trial, run by the coverage job)"),
     # Documentation. The documentation index and the files it links make up
     # the release documentation set, which the `test` job builds and checks.
     # Agent workflow notes and the sample sources: no CI job builds or runs
