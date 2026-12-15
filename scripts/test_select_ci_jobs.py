@@ -1,11 +1,12 @@
 import importlib.util
 import os
+import re
 import subprocess
 import tempfile
 import unittest
 
 import select_ci_jobs
-from select_ci_jobs import ALL, JOBS, classify, compute, select, verify
+from select_ci_jobs import ALL, CI, JOBS, classify, compute, select, verify
 
 
 def selected(*paths):
@@ -64,20 +65,27 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_check_release_docs.py"), {"test"})
 
     def test_shared_rust_core_runs_every_platform(self):
-        self.assertEqual(selected("src/authorization/session.rs"), ALL - {"licenses", "spm_manifest", "samples"})
+        # The traced Swift build compiles the checked-in bindings against a
+        # prebuilt archive, so the Rust core does not select swift_codeql
+        # (Issue #422); regenerated bindings do.
+        self.assertEqual(selected("src/authorization/session.rs"),
+                         ALL - {"licenses", "spm_manifest", "samples", "swift_codeql"})
 
     def test_windows_rust_module_runs_rust_checks_and_windows_only(self):
         self.assertEqual(selected("src/windows/loopback.rs"), {"msrv", "test", "lint", "coverage", "windows"})
 
     def test_swift_adapter_runs_apple_only(self):
-        self.assertEqual(selected("Sources/NativeOIDC/MacOSAuthorizationAdapter.swift"), {"apple", "test"})
+        self.assertEqual(selected("Sources/NativeOIDC/MacOSAuthorizationAdapter.swift"),
+                         {"apple", "test", "swift_codeql"})
 
     def test_swift_tests_run_apple(self):
         # #167 moves macOS smoke checks into SwiftTests.
-        self.assertEqual(selected("SwiftTests/NativeOIDCTests/NewTests.swift"), {"apple", "test"})
+        self.assertEqual(selected("SwiftTests/NativeOIDCTests/NewTests.swift"),
+                         {"apple", "test", "swift_codeql"})
 
     def test_generated_swift_bindings_run_apple_and_binding_check(self):
-        self.assertEqual(selected("Sources/NativeOIDC/native_oidc.swift"), {"apple", "test"})
+        self.assertEqual(selected("Sources/NativeOIDC/native_oidc.swift"),
+                         {"apple", "test", "swift_codeql"})
 
     def test_android_emulator_tests_run_android_only(self):
         # #166 runs these on API 28 and API 35.
@@ -89,9 +97,59 @@ class RepresentativeChangeTests(unittest.TestCase):
     def test_windows_adapter_runs_windows_only(self):
         self.assertEqual(selected("native/windows/dotnet/NativeOidcWindows.cs"), {"windows", "test"})
 
-    def test_workflow_change_runs_everything(self):
-        self.assertEqual(selected(".github/workflows/ci.yml"), ALL)
-        self.assertEqual(selected(".github/workflows/release.yml"), ALL)
+    def test_workflow_change_runs_every_ci_job(self):
+        # Workflow and action changes other than the CodeQL workflow and the
+        # actions the Swift analysis job uses select every CI job, but not
+        # the Swift CodeQL group (Issue #422).
+        for path in (".github/workflows/ci.yml", ".github/workflows/release.yml",
+                     ".github/workflows/release-consumer.yml",
+                     ".github/workflows/dependency-audit.yml",
+                     ".github/workflows/ci-runner-retry.yml",
+                     ".github/actions/setup-android/action.yml"):
+            self.assertEqual(selected(path), CI, path)
+
+    def test_codeql_workflow_and_swift_job_actions_run_everything(self):
+        self.assertEqual(selected(".github/workflows/codeql.yml"), ALL)
+        for path in (".github/actions/setup-xcode/action.yml",
+                     ".github/actions/setup-rust-toolchain/action.yml",
+                     ".github/actions/setup-cargo-tools/action.yml"):
+            self.assertEqual(selected(path), ALL, path)
+
+    def test_swift_codeql_inputs_select_the_group(self):
+        # Issue #422: what the traced Swift build compiles, and the scripts
+        # and workflow behind it, select the Swift CodeQL group. Each of
+        # these paths also selects `apple`, whose selection is unchanged.
+        for path in ("Sources/NativeOIDC/MacOSAuthorizationAdapter.swift",
+                     "Sources/NativeOIDC/native_oidc.swift",
+                     "SwiftTests/NativeOIDCTests/NativeOIDCTests.swift",
+                     "Package.swift",
+                     "native/apple/MacOSAuthorizationFlowSmoke.swift",
+                     "uniffi-bindgen.rs",
+                     "scripts/generate-bindings.sh",
+                     "scripts/package-apple-xcframework.sh",
+                     "scripts/apple-phase-timing.sh",
+                     "scripts/normalize_xcframework_plist.py",
+                     "scripts/normalize_zip.py",
+                     "scripts/rewrite_spm_binary_target.py",
+                     "scripts/check-apple-static-link-smoke.sh"):
+            groups = selected(path)
+            self.assertIn("swift_codeql", groups, path)
+            self.assertIn("apple", groups, path)
+
+    def test_unrelated_changes_skip_swift_codeql(self):
+        # The coverage-only change set behind Issue #422, and the other
+        # changes that never reach the traced Swift build.
+        for path in (".github/workflows/ci.yml",
+                     "docs/coverage-report.md",
+                     "scripts/diff_coverage.py",
+                     "src/authorization/session.rs",
+                     "samples/macos/Sources/NativeOidcSample/ContentView.swift",
+                     "native/apple/MacOSRealBrowserCheck.swift",
+                     "native/consumer-smoke/apple/Package.swift",
+                     "scripts/check-ios-authorization-flow.sh",
+                     "scripts/generate-third-party-licenses.sh",
+                     "docs/swift-xcframework.md"):
+            self.assertNotIn("swift_codeql", selected(path), path)
 
     def test_selector_change_runs_everything(self):
         self.assertEqual(selected("scripts/select_ci_jobs.py"), ALL)
@@ -119,7 +177,7 @@ class SharedInputTests(unittest.TestCase):
         self.assertEqual(selected("about.hbs"), {"licenses", "apple", "android", "windows"})
 
     def test_package_manifest_runs_apple_and_manifest_check(self):
-        self.assertEqual(selected("Package.swift"), {"apple", "spm_manifest"})
+        self.assertEqual(selected("Package.swift"), {"apple", "spm_manifest", "swift_codeql"})
 
     def test_scripts_also_run_script_unit_tests(self):
         self.assertEqual(selected("scripts/package-windows.ps1"), {"test", "windows"})
@@ -127,10 +185,10 @@ class SharedInputTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_select_ios_simulator.py"), {"test"})
         self.assertEqual(selected("scripts/check-macos-real-browser.sh"), {"test"})
         self.assertEqual(selected("native/apple/MacOSRealBrowserCheck.swift"), {"apple", "test"})
-        self.assertEqual(selected("scripts/generate-bindings.sh"), {"test", "apple", "android"})
-        self.assertEqual(selected("scripts/apple-phase-timing.sh"), {"test", "apple"})
-        self.assertEqual(selected("scripts/check-apple-static-link-smoke.sh"), {"test", "apple"})
-        self.assertEqual(selected("scripts/rewrite_spm_binary_target.py"), {"test", "apple"})
+        self.assertEqual(selected("scripts/generate-bindings.sh"), {"test", "apple", "android", "swift_codeql"})
+        self.assertEqual(selected("scripts/apple-phase-timing.sh"), {"test", "apple", "swift_codeql"})
+        self.assertEqual(selected("scripts/check-apple-static-link-smoke.sh"), {"test", "apple", "swift_codeql"})
+        self.assertEqual(selected("scripts/rewrite_spm_binary_target.py"), {"test", "apple", "swift_codeql"})
         self.assertEqual(selected("scripts/test_apple_phase_timing.py"), {"test"})
         self.assertEqual(selected("scripts/ci_runner_retry.py"), {"test"})
         self.assertEqual(selected("scripts/test_ci_runner_retry.py"), {"test"})
@@ -233,7 +291,7 @@ class DiffRangeTests(GitRepositoryTestCase):
         self.commit("src/lib.rs")  # on the base branch: not part of the PR
         self.git("merge", "-q", "--no-ff", "-m", "merge", "feature")
         jobs, context = compute("pull_request", {})
-        self.assertEqual(set(jobs), {"apple", "test"})
+        self.assertEqual(set(jobs), {"apple", "test", "swift_codeql"})
         self.assertEqual(context["files"], ["Sources/NativeOIDC/IOSAuthorizationAdapter.swift"])
 
     def test_pull_request_without_merge_commit_runs_everything(self):
@@ -319,6 +377,27 @@ class ReportTests(unittest.TestCase):
         report = select_ci_jobs.report_markdown(select_ci_jobs.select_all("first push"),
                                                 {"mode": "all", "reason": "first push", "files": []})
         self.assertIn("All jobs run: first push.", report)
+
+
+class CodeqlWorkflowTests(unittest.TestCase):
+    def test_analyze_swift_references_select_the_group(self):
+        # Every script and composite action the analyze_swift job references
+        # must select the swift_codeql group, so the selection cannot drift
+        # from the workflow (Issue #422).
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, ".github", "workflows", "codeql.yml"), encoding="utf-8") as handle:
+            body = handle.read().split("\n  analyze_swift:\n", 1)[1]
+        # Comment lines mention scripts the job does not run (for example
+        # generate-third-party-licenses.sh next to setup-cargo-tools).
+        job = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith("#"))
+        scripts = set(re.findall(r"scripts/[\w][\w.-]*", job))
+        actions = set(re.findall(r"\$/\.github/actions/([\w-]+)", job))
+        self.assertTrue(scripts and actions, "no references found: the test no longer parses the workflow")
+        for script in sorted(scripts):
+            self.assertIn("swift_codeql", classify(script)[0], script)
+        for action in sorted(actions):
+            path = f".github/actions/{action}/action.yml"
+            self.assertIn("swift_codeql", classify(path)[0], path)
 
 
 if __name__ == "__main__":

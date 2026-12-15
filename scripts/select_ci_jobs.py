@@ -37,19 +37,32 @@ JOBS = (
     "android",
     "windows",
     "samples",
+    # The CodeQL workflow's Swift job (codeql.yml, analyze_swift), which only
+    # a pull request can skip (Issue #422).
+    "swift_codeql",
 )
 ALL = frozenset(JOBS)
 RUST = frozenset({"msrv", "test", "lint", "coverage"})
 # The packaging jobs embed LICENSE and the cargo-about notices.
 PACKAGES = frozenset({"apple", "android", "windows"})
+# Every job ci.yml and the release workflows run. The Swift CodeQL job is
+# not among them: only the swift_codeql group decides it (Issue #422).
+CI = ALL - {"swift_codeql"}
 
 # (patterns, jobs, reason). Order matters: the first rule whose pattern
 # matches a path decides that path, so specific rules come before the
 # directory-wide ones that would also match.
 RULES = (
     # CI definition and the selector itself: a mistake here could hide a
-    # failure, so they run everything.
-    ((".github/**",), ALL, "CI workflow"),
+    # failure, so they run everything. The CodeQL workflow and the actions
+    # the Swift analysis job uses also select the Swift CodeQL group; other
+    # workflow and action changes never reach the traced Swift build, so
+    # they select the CI jobs but not `swift_codeql` (Issue #422).
+    ((".github/workflows/codeql.yml",), ALL, "CodeQL workflow"),
+    ((".github/actions/setup-xcode/**", ".github/actions/setup-rust-toolchain/**",
+      ".github/actions/setup-cargo-tools/**"),
+     ALL, "composite action used by the CI jobs and the Swift CodeQL job"),
+    ((".github/**",), CI, "CI workflow"),
     (("scripts/select_ci_jobs.py", "scripts/test_select_ci_jobs.py"), ALL, "CI job selector"),
     # Shared build inputs.
     (("Cargo.toml", "Cargo.lock"), ALL, "Cargo manifest or lockfile"),
@@ -61,21 +74,30 @@ RULES = (
     # the generated Swift bindings never contain it.
     (("src/windows/**",), RUST | {"windows"}, "Windows Rust module"),
     (("src/**",), RUST | PACKAGES, "shared Rust core"),
-    (("uniffi-bindgen.rs",), RUST | {"apple", "android"}, "UniFFI binding generator"),
+    (("uniffi-bindgen.rs",), RUST | {"apple", "android", "swift_codeql"},
+     "UniFFI binding generator (generates the bindings the Swift CodeQL job traces)"),
     (("tests/live-idp/**",), frozenset(), "manual live-IdP fixture, not run in CI"),
     (("tests/**", "examples/**"), RUST, "Rust tests or examples"),
     # License inputs.
     (("deny.toml",), {"licenses", "test"}, "cargo-deny policy"),
     (("about.toml", "about.hbs"), {"licenses"} | PACKAGES, "third-party notice template"),
     (("LICENSE",), PACKAGES, "LICENSE shipped in every package"),
-    # Swift package and Apple adapters.
-    (("Package.swift",), {"apple", "spm_manifest"}, "Swift package manifest"),
-    (("Sources/NativeOIDC/native_oidc.swift",), {"apple", "test"}, "generated Swift bindings"),
+    # Swift package and Apple adapters. The `swift_codeql` group covers what
+    # the CodeQL Swift job traces: the checked-in Swift sources and tests,
+    # the generated bindings and their generator, and the package manifest
+    # (Issue #422, docs/ci-job-selection.md).
+    (("Package.swift",), {"apple", "spm_manifest", "swift_codeql"}, "Swift package manifest"),
+    (("Sources/NativeOIDC/native_oidc.swift",), {"apple", "test", "swift_codeql"},
+     "generated Swift bindings"),
     # The `test` job builds and checks the release documentation set, which
     # ships the files the documentation links (scripts/build-release-docs.py),
     # so the rules for those files also select it.
-    (("Sources/**", "SwiftTests/**", "native/apple/**", "native/consumer-smoke/apple/**"),
-     {"apple", "test"}, "Apple adapters, tests or consumer"),
+    (("Sources/**", "SwiftTests/**"), {"apple", "test", "swift_codeql"},
+     "Apple adapters or tests"),
+    (("native/apple/MacOSAuthorizationFlowSmoke.swift",), {"apple", "test", "swift_codeql"},
+     "static-link smoke source (the Swift CodeQL job compiles it)"),
+    (("native/apple/**", "native/consumer-smoke/apple/**"), {"apple", "test"},
+     "Apple adapters, tests or consumer"),
     (("docs/swift-xcframework.md",), {"apple", "test"}, "README shipped in the Apple package"),
     (("docs/windows-cpp-guide.md",), {"windows", "test"}, "C++ guide compiled by the Windows consumer"),
     (("docs/windows-dotnet-guide.md",), {"windows", "test"}, ".NET guide compiled by the Windows consumer"),
@@ -86,7 +108,8 @@ RULES = (
     (("native/windows/**", "native/consumer-smoke/windows/**"), {"windows", "test"}, "Windows adapter or consumer"),
     # Scripts. The `test` job runs every scripts/test_*.py, so each script
     # also selects it.
-    (("scripts/generate-bindings.sh",), {"test", "apple", "android"}, "binding generation script"),
+    (("scripts/generate-bindings.sh",), {"test", "apple", "android", "swift_codeql"},
+     "binding generation script (input of the bindings the Swift CodeQL job traces)"),
     (("scripts/generate-third-party-licenses.sh",), {"test", "licenses"} | PACKAGES, "license notice script"),
     (("scripts/check-spm-bindings.sh",), {"test"}, "Swift bindings check"),
     (("scripts/check-action-pinning.sh",), {"test"},
@@ -98,13 +121,23 @@ RULES = (
     # checks, and the macOS sample flow check.
     (("scripts/mock_oauth_provider_common.py",), {"test", "apple", "samples"},
      "shared mock provider code"),
-    (("scripts/apple-phase-timing.sh", "scripts/check-apple-adapters.sh",
-      "scripts/check-apple-release-consumer.sh", "scripts/check-apple-static-link-smoke.sh",
+    # The CodeQL Swift job (codeql.yml, analyze_swift, Issue #422): packages
+    # the XCFramework with package-apple-xcframework.sh (which sources
+    # apple-phase-timing.sh and normalizes the archive with the normalize_*
+    # scripts), points Package.swift at it with rewrite_spm_binary_target.py,
+    # and then the traced builds compile the package and run
+    # check-apple-static-link-smoke.sh. The packaging-run flow checks do not
+    # produce anything the traced build compiles, so they stay on the plain
+    # Apple rule below.
+    (("scripts/package-apple-xcframework.sh", "scripts/apple-phase-timing.sh",
+      "scripts/normalize_xcframework_plist.py", "scripts/normalize_zip.py",
+      "scripts/rewrite_spm_binary_target.py", "scripts/check-apple-static-link-smoke.sh"),
+     {"test", "apple", "swift_codeql"}, "script the Swift CodeQL job runs"),
+    (("scripts/check-apple-adapters.sh",
+      "scripts/check-apple-release-consumer.sh",
       "scripts/check-ios-authorization-flow.sh", "scripts/check-spm-package.sh",
       "scripts/install-ios-simulator-runtime.sh", "scripts/ios-mock-oauth-provider.py",
-      "scripts/normalize_xcframework_plist.py",
-      "scripts/normalize_zip.py", "scripts/package-apple-xcframework.sh",
-      "scripts/rewrite_spm_binary_target.py", "scripts/select_ios_simulator.py",
+      "scripts/select_ios_simulator.py",
       "scripts/test_ios_mock_oauth_provider.py"),
      {"test", "apple"}, "Apple CI script"),
     (("scripts/check-android-targets.sh", "scripts/check-android-release-consumer.sh",
