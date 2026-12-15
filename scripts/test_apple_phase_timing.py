@@ -277,6 +277,26 @@ class ScriptOrderTestCase(unittest.TestCase):
         self.assertFalse([line for line in setup if line.startswith('rm -f "$APPLE_PHASE_TIMING_FILE"')])
 
 
+class PackageSkipIosFlowTestCase(unittest.TestCase):
+    """--skip-ios-flow guards the iOS flow call; the macOS smoke check always runs."""
+
+    def test_ios_flow_call_is_inside_the_skip_guard(self):
+        lines = script_lines("package-apple-xcframework.sh")
+        guard = first_line(lines, 'if [[ "$skip_ios_flow" == true ]]')
+        calls = [index for index, line in enumerate(lines)
+                 if line.strip().startswith("scripts/check-ios-authorization-flow.sh")]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertGreater(calls[0], guard)
+
+    def test_static_link_smoke_call_is_not_guarded(self):
+        lines = script_lines("package-apple-xcframework.sh")
+        guard = first_line(lines, 'if [[ "$skip_ios_flow" == true ]]')
+        calls = [index for index, line in enumerate(lines)
+                 if line.strip().startswith("scripts/check-apple-static-link-smoke.sh")]
+        self.assertEqual(len(calls), 1, calls)
+        self.assertLess(calls[0], guard)
+
+
 @unittest.skipUnless(BASH, "bash is not installed")
 class IOSFlowArgumentsTestCase(unittest.TestCase):
     """The iOS flow's optional archive argument is checked before any work."""

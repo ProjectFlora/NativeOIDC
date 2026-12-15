@@ -14,7 +14,11 @@ set -euo pipefail
 # 4. Verify: the macOS static-link smoke test
 #    (scripts/check-apple-static-link-smoke.sh) and the iOS simulator
 #    authorization flow (scripts/check-ios-authorization-flow.sh), which
-#    records its simulator phases separately.
+#    records its simulator phases separately. --skip-ios-flow omits the
+#    latter (#423): the CodeQL packaging step uses it, because the
+#    ci.yml apple_adapters lane and release.yml already run the flow and
+#    its simulator boot and app removal dominated the packaging time
+#    there. The macOS static-link smoke check always runs.
 # 5. Archive: the release zip and its determinism self-test.
 #
 # Each verification script also runs on its own against an existing staging.
@@ -29,10 +33,32 @@ if [[ "$(uname -s)" != Darwin ]]; then
     exit 1
 fi
 
-version=${1:-0.0.0-ci}
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
-    echo "Usage: $0 [version]" >&2
+usage() {
+    echo "Usage: $0 [--skip-ios-flow] [version]" >&2
     exit 2
+}
+
+skip_ios_flow=false
+version=""
+for arg in "$@"; do
+    case "$arg" in
+        --skip-ios-flow)
+            skip_ios_flow=true
+            ;;
+        -*)
+            usage
+            ;;
+        *)
+            if [[ -n "$version" ]]; then
+                usage
+            fi
+            version="$arg"
+            ;;
+    esac
+done
+version=${version:-0.0.0-ci}
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+    usage
 fi
 
 output_root="$repo_root/target/apple/release-package"
@@ -185,9 +211,16 @@ phase_begin "Verify: macOS static-link smoke"
 scripts/check-apple-static-link-smoke.sh
 phase_end
 
-# The iOS flow records its own phases (app build, simulator selection, boot,
-# install, launch, result) in the same table.
-scripts/check-ios-authorization-flow.sh
+if [[ "$skip_ios_flow" == true ]]; then
+    # The CodeQL packaging step skips the flow (#423): its simulator boot
+    # and app removal dominated the packaging time there, and the flow is
+    # already covered by the ci.yml apple_adapters lane and release.yml.
+    echo "iOS simulator authorization flow: skipped (--skip-ios-flow)"
+else
+    # The iOS flow records its own phases (app build, simulator selection, boot,
+    # install, launch, result) in the same table.
+    scripts/check-ios-authorization-flow.sh
+fi
 
 phase_begin "Archive: zip and determinism self-test"
 
