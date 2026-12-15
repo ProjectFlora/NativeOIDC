@@ -311,12 +311,17 @@ with a read-only token and no secrets. Only the analysis jobs get
 
 **Swift on pull requests:** `analyze_swift` runs on a pull request only when
 the CI job selection (`scripts/select_ci_jobs.py`, see
-`docs/ci-job-selection.md`) selects the `apple` group: the Swift sources and
-tests, `native/apple`, `Package.swift`, the shared Rust core and the binding
-generator, the Apple scripts, and any `.github/**` change. The `changes` job
-of `codeql.yml` runs the same selection; if it fails or is cancelled, the
-Swift job runs. Pushes to `main` and the weekly run always analyze Swift, so a
-pull request the selection skips is still analyzed once it merges.
+`docs/ci-job-selection.md`) selects the `swift_codeql` group (#422): the
+Swift sources and tests, the generated bindings and their generator,
+`Package.swift`, the static-link smoke source, the packaging and traced
+scripts the job runs, and `codeql.yml` and the composite actions the job
+uses. Changes that never reach the traced build — other workflow files and
+actions, and the shared Rust core (the job compiles the checked-in bindings
+against an untraced prebuilt archive, so a Rust change reaches the analysis
+only through regenerated bindings) — skip it. A path that matches no rule,
+and a selection that fails or is cancelled, still runs the job. Pushes to
+`main` and the weekly run always analyze Swift, so a pull request the
+selection skips is still analyzed once it merges.
 
 Measured on PR #341 (2026-12-07), which introduced the workflow:
 
