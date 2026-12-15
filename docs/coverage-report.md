@@ -81,6 +81,9 @@ numbers agree.
 ## Follow-ups
 
 Per-file and changed-line summaries are the next step once this report is
-in use; the workflow and job structure these reports run in are described in
+in use; the changed-line prototype `scripts/diff_coverage.py`
+([#414](https://github.com/ProjectFlora/NativeOIDC/issues/414)) runs as a
+trial step of the `Coverage` job, and the workflow and job structure these
+reports run in are described in
 [CI job selection](ci-job-selection.md), and the tool versions in
 [CI toolchains](ci-toolchains.md).
