@@ -101,6 +101,8 @@ Build checks, mock-provider tests, and real-provider/device verification are
 different kinds of evidence. Consult the [coverage matrix](api-coverage.md)
 and [interoperability limits](live-idp-interoperability.md) before treating an
 example or CI fixture as a compatibility guarantee. The
+[coverage reports](coverage-report.md) explain the per-PR code-coverage
+table, HTML report, and raw LCOV the CI produces. The
 [OIDC platform evaluation](oidc-platform-evaluation.md) records, for v0.9.0,
 the feature coverage per environment, the differences from the
 specifications, the release each follow-up belongs to, and which of them

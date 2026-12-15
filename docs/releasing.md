@@ -26,6 +26,21 @@ material (nothing to sign with) or a key it cannot fingerprint (an
 unsupported version, or a truncated or malformed packet), so those break the
 run early instead of at the Maven signing step.
 
+### Verification levels
+
+Three different verifications apply to release work; keep them apart:
+
+| Level | What runs | When |
+| --- | --- | --- |
+| Routine CI | The jobs a change can affect ([ci-job-selection.md](ci-job-selection.md)) | Every pull request and every merge to `main` |
+| Candidate validation | The Release workflow with `publish: false` (step 2) | Before publication, and for any change to the release pipeline |
+| Formal publication | The Release workflow with `publish: true` (step 3), dispatched explicitly by a maintainer | Once per release |
+
+A merged pull request that passed routine CI is not a candidate
+validation, and a successful candidate run is not a publication: only the
+step 3 dispatch publishes, and it rebuilds and revalidates everything from
+the commit it dispatches from.
+
 ## 1. Prepare the release
 
 In a pull request to `main`:
@@ -75,11 +90,25 @@ full build.
 
 ```sh
 gh workflow run release.yml --ref main -f version=X.Y.Z -f publish=false
-gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+```
+
+`gh workflow run` returns the created run's URL when it is available; keep
+it, because it binds everything below to this dispatch. If no URL is
+printed, find the run under **Actions > Release** (or with
+`gh run list --workflow release.yml --limit 5 --json databaseId,status,headSha,createdAt`)
+and identify it by the dispatch actor and time window, then verify its
+inputs (`version`, `publish: false`) and its source commit. Stop and
+investigate if the evidence does not single out one run: two dispatches of
+the same inputs on the same commit are indistinguishable by inputs alone,
+and watching the wrong one records a run that passed while the intended
+candidate is queued or failed. Then watch the identified run:
+
+```sh
+gh run watch {run-id}
 ```
 
 Or, in GitHub: **Actions > Release > Run workflow**, choose the branch, enter
-the version, and leave **publish** unchecked.
+the version, and leave **publish** unchecked, then open the run it starts.
 
 Confirm that every job succeeds, including **Prepare and validate release
 Package.swift** (`spm_manifest`). That job's log shows the rewritten
@@ -137,6 +166,20 @@ step summary lists the decision, its evidence, and the bundle's files. Like
 the key server check, it holds the signing key and the Portal token, so
 dispatch it only from `main` or a fully trusted branch.
 
+Record the candidate: note the dispatched source commit SHA and the run URL
+in the release tracking issue, so the publication can be traced back to the
+commit the candidate validated. Record it only after verifying, on the run
+itself, that its inputs and source SHA match the dispatch and that its
+conclusion is successful — another run can share the source SHA, and
+recording it would satisfy the step 3 check even when the intended candidate
+failed.
+
+If `main` advances after a successful candidate run, dispatch a new candidate
+at the new head before publishing. The workflow does not publish an artifact
+validated at a different commit — the publish run rebuilds and revalidates
+everything from the commit it dispatches from — so the new head must pass its
+own candidate run first (see step 3).
+
 ## 3. Publish
 
 Before dispatching, confirm the signing key's public part is resolvable at
@@ -150,6 +193,26 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 The fingerprint is the one `gpg --list-keys --fingerprint` shows for the
 key in the `GPG_PRIVATE_KEY` secret. Expect `200`.
+
+If `main` has advanced since the last successful candidate run, run a new
+candidate at the new head first (see step 2): this run validates the commit
+it dispatches from, not a previously candidate-validated commit.
+
+Comparing `main` against the recorded candidate SHA has a race: if another
+pull request merges between the comparison and the dispatch, the run picks
+up the newer commit, which has no successful candidate run. Hold merges to
+`main` while making the comparison, and keep them held until GitHub accepts
+the dispatch. Compare against the live ref of the repository that receives
+the dispatch, not the locally cached remote-tracking ref (`git rev-parse
+origin/main` can be stale):
+
+```sh
+git ls-remote --exit-code origin refs/heads/main
+```
+
+Stop if the lookup fails. Dispatch only when this SHA equals the candidate's
+recorded source commit. If it differs, `main` moved: run a new candidate at
+the new head before dispatching.
 
 Dispatch from `main` with **publish** checked:
 
@@ -334,6 +397,34 @@ In the same pull request:
   describes, and update its "Verified environment" section with the version
   and the environment used. Record what you could not run, instead of
   leaving the old record.
+
+## Maintenance branches
+
+The release workflow publishes only from `main`: a publish run is refused
+unless it is dispatched from `main` and the dispatched commit is on `main`
+(see [The Maven Central state](#the-maven-central-state)). A maintenance
+branch therefore changes what this document can promise, and it is worth one
+only when an older series has real fix demand — users still on it, fixes
+that must ship without waiting for the next release cut from `main` — not
+in anticipation.
+
+When a maintenance branch such as `maint/1.0` is justified:
+
+- Start it from the highest release tag of that series (for `maint/1.0`,
+  the latest `v1.0.x` tag), so the branch carries exactly the released
+  state.
+- Land each fix on `main` first when it applies there, then cherry-pick it
+  to the maintenance branch, so the two never diverge silently. Each pick
+  goes through a pull request with the routine CI like any other change.
+- Delete the maintenance branch when the series is no longer supported.
+
+Publication from a maintenance branch is not supported today and needs its
+own design and validation before use: the release commit, the tag, the
+release-notes range, and the Maven publication are all built around a
+dispatch from `main` (see [Why CI creates the tag](#why-ci-creates-the-tag)
+and [Release notes range](#release-notes-range)). Until such a path exists
+and is validated, fixes for an older line ride the next release cut from
+`main`.
 
 ## License notices
 
