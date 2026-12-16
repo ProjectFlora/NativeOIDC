@@ -1,19 +1,19 @@
 # Live identity-provider interoperability status
 
 This document records live identity-provider interoperability that is
-explicitly unverified for the 1.0.0 release. It complements the local
-mock-provider checks in CI; it does not introduce provider-specific behavior
-into the library.
+explicitly unverified for the 1.0.0 release, and defines the live validation
+effort planned after 1.0.0. It complements the local mock-provider checks in
+CI; it does not introduce provider-specific behavior into the library.
 
 ## Scope and recording policy
 
 The project does not operate dedicated IdP tenants, Keycloak hosting, or
-mobile callback-domain infrastructure solely for library validation.
-Consequently, no live provider or real-device result is required for 1.0.0,
-and the matrix below remains **not verified**.
+mobile callback-domain infrastructure for the 1.0.0 release. Consequently, no
+live provider or real-device result is required for 1.0.0, and the matrix
+below remains **not verified** until the
+[post-1.0.0 validation effort](#post-100-validation-effort) records evidence.
 
-If a future release explicitly scopes a live interoperability effort, validate
-these providers:
+The post-1.0.0 effort validates these providers:
 
 | Provider | Purpose |
 | --- | --- |
@@ -33,10 +33,60 @@ and a status of **passed**, **limited**, **failed**, or **not verified**. A
 limited or failed result must link to an issue that explains the constraint or
 fix.
 
-## Prerequisites for future live validation
+## Post-1.0.0 validation effort
 
-The following requirements apply only if the project resumes live
-interoperability validation:
+Decided 2026-12-16
+([#67](https://github.com/ProjectFlora/NativeOIDC/issues/67)): after 1.0.0,
+the project carries out live validation across the full scope. That scope is
+every provider above on iOS/iPadOS, Android, macOS, and Windows, with real
+devices for the mobile rows, cases LIP-01 through LIP-06, and the redirects in
+[Platform redirect coverage](#platform-redirect-coverage). The effort is not a
+1.0.0 release gate, and until a row records evidence it stays
+**not verified**.
+
+The work is split into these issues:
+
+| Workstream | Issue | Depends on |
+| --- | --- | --- |
+| HTTPS callback domain and physical-device validation apps | [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) | None |
+| Provider environments: HTTPS Keycloak, Entra ID and Auth0 test tenants, public clients, test users | [#437](https://github.com/ProjectFlora/NativeOIDC/issues/437) | Mobile redirect registration needs #436 |
+| LIP-01–06 on macOS and Windows (loopback) | [#438](https://github.com/ProjectFlora/NativeOIDC/issues/438) | #437 |
+| LIP-01–06 on iOS/iPadOS and Android real devices (verified links) | [#439](https://github.com/ProjectFlora/NativeOIDC/issues/439) | #436, #437 |
+
+The validation runs manually on maintainer-controlled machines and devices.
+It adds no CI workflow (see [CI boundary](#ci-boundary)). A result that would
+need provider detection, provider defaults, or a provider-specific protocol
+branch is recorded as limited or failed with a linked issue. It still goes
+through the provider-specific behavior decision in
+[ROADMAP.md](../ROADMAP.md#confirmed-decisions); it is not added as part of
+this effort.
+
+### Credential ownership and log safety
+
+- **Ownership:** the project maintainer role owns the callback domain, the
+  provider tenants and realms, the clients, and the test users, and is
+  responsible for creating, rotating, and removing them.
+- **Storage:** test-user credentials and provider administrator credentials
+  are kept only in the maintainer's approved secret store. Never put them in
+  this repository, GitHub Issues or pull requests, GitHub Actions secrets or
+  variables, test output, or screenshots.
+- **Administrator accounts:** provider administrator accounts use
+  multi-factor authentication and are not used as test users.
+- **Rotation:** rotate test-user passwords after each validation campaign, at
+  least every 90 days while the tenants exist, and immediately when exposure
+  is suspected. At the end of a campaign, revoke the sessions and refresh
+  tokens it issued.
+- **Log safety:** keep library and HTTP logging at its defaults and do not
+  store HTTP traces or proxy captures. Before recording evidence, remove
+  authorization codes, tokens, `state`, `nonce`, PKCE verifiers, cookies, and
+  user identifiers. Evidence contains only the fields listed in
+  [Scope and recording policy](#scope-and-recording-policy).
+- **Decommissioning:** delete the test users, clients, and tenants or realms,
+  and retire the callback domain's association files, when the effort ends.
+
+### Prerequisites
+
+The following requirements apply to the post-1.0.0 effort:
 
 - Create isolated test tenants or realms and native **public** clients for
   each provider. Do not configure a client secret.
@@ -91,7 +141,7 @@ docker compose --env-file tests/live-idp/keycloak/.env \
   -f tests/live-idp/keycloak/docker-compose.yml down
 ```
 
-## Cases for future live validation
+## Live validation cases
 
 | ID | Flow | Expected result |
 | --- | --- | --- |
@@ -112,16 +162,18 @@ and callback delivery.
 Ordinary pull-request CI uses local mock providers only. It must not depend on
 live IdP availability or access live-tenant credentials.
 
-No live IdP workflow is part of the current release scope. Do not add one
-without an explicit decision to operate the required environments and to
-define credential ownership, rotation, and log-safety controls.
+No live IdP workflow is part of the current release scope, and the
+post-1.0.0 effort runs manually without one. Do not add one without an
+explicit decision to run live validation in CI; the
+[credential ownership and log-safety rules](#credential-ownership-and-log-safety)
+above cover manual runs only.
 
 GitHub-hosted simulator and emulator jobs are regression checks; they do not
 establish real-device verified-link or App Link interoperability.
 
 ## Platform redirect coverage
 
-| Platform | Expected redirect validation if live testing resumes |
+| Platform | Expected redirect validation in the post-1.0.0 effort |
 | --- | --- |
 | iOS / iPadOS | Verified HTTPS callback with the associated domain on a real device; custom URI scheme fallback. |
 | Android | Verified App Link with the release-signing certificate on a real device; custom URI scheme fallback. |
@@ -139,23 +191,22 @@ recorded validation evidence.
 
 | Provider | Platform | Redirect | Cases | Status | Evidence / limitation |
 | --- | --- | --- | --- | --- | --- |
-| Keycloak | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Keycloak | Android | App Link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Keycloak | macOS | Loopback | LIP-01–06 | not verified | Dedicated IdP infrastructure is not operated |
-| Keycloak | Windows | Loopback | LIP-01–06 | not verified | Dedicated IdP infrastructure is not operated |
-| Microsoft Entra ID | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Microsoft Entra ID | Android | App Link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Microsoft Entra ID | macOS | Loopback | LIP-01–06 | not verified | Dedicated IdP test tenant is not operated |
-| Microsoft Entra ID | Windows | Loopback | LIP-01–06 | not verified | Dedicated IdP test tenant is not operated |
-| Auth0 | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Auth0 | Android | App Link | LIP-01–06 | not verified | Dedicated IdP and callback-domain infrastructure is not operated |
-| Auth0 | macOS | Loopback | LIP-01–06 | not verified | Dedicated IdP test tenant is not operated |
-| Auth0 | Windows | Loopback | LIP-01–06 | not verified | Dedicated IdP test tenant is not operated |
+| Keycloak | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Keycloak | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Keycloak | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Keycloak | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Microsoft Entra ID | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Microsoft Entra ID | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Microsoft Entra ID | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Microsoft Entra ID | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Auth0 | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Auth0 | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
+| Auth0 | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Auth0 | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
 
 ## Release status
 
 Live identity-provider interoperability is not a 1.0.0 release gate. The
 unverified matrix is a documented limitation, not evidence of compatibility.
-If the project resumes live validation, record its evidence and limitations in
-this document before representing a provider or platform integration as
-validated.
+Record the post-1.0.0 effort's evidence and limitations in this document
+before representing a provider or platform integration as validated.
