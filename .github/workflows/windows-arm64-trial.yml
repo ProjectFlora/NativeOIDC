@@ -10,6 +10,11 @@ name: Windows ARM64 trial
 
 on:
   workflow_dispatch:
+  # Temporary while the trial evidence is collected on the issue branch
+  # (workflow_dispatch needs the workflow on the default branch); removed
+  # before the PR is finalized.
+  push:
+    branches: [issue-68-windows-arm64-trial]
 
 permissions:
   contents: read
