@@ -16,6 +16,8 @@ pub struct EndSessionRequest {
     end_session_endpoint: Url,
     client_id: String,
     id_token_hint: Option<String>,
+    logout_hint: Option<String>,
+    ui_locales: Option<String>,
     post_logout_redirect_uri: Option<Url>,
 }
 
@@ -40,6 +42,8 @@ impl EndSessionRequest {
             end_session_endpoint,
             client_id,
             id_token_hint: None,
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: None,
         })
     }
@@ -51,6 +55,26 @@ impl EndSessionRequest {
             return Err(AuthError::InvalidInput("ID Token hint must not be empty"));
         }
         self.id_token_hint = Some(id_token_hint);
+        Ok(self)
+    }
+
+    /// Adds an optional hint about the end-user to the logout request.
+    pub fn with_logout_hint(mut self, logout_hint: impl Into<String>) -> Result<Self> {
+        let logout_hint = logout_hint.into();
+        if logout_hint.trim().is_empty() {
+            return Err(AuthError::InvalidInput("logout hint must not be empty"));
+        }
+        self.logout_hint = Some(logout_hint);
+        Ok(self)
+    }
+
+    /// Adds a space-separated list of preferred user-interface locales.
+    pub fn with_ui_locales(mut self, ui_locales: impl Into<String>) -> Result<Self> {
+        let ui_locales = ui_locales.into();
+        if ui_locales.trim().is_empty() {
+            return Err(AuthError::InvalidInput("UI locales must not be empty"));
+        }
+        self.ui_locales = Some(ui_locales);
         Ok(self)
     }
 
@@ -74,6 +98,12 @@ impl EndSessionRequest {
             query.append_pair("client_id", &self.client_id);
             if let Some(id_token_hint) = &self.id_token_hint {
                 query.append_pair("id_token_hint", id_token_hint);
+            }
+            if let Some(logout_hint) = &self.logout_hint {
+                query.append_pair("logout_hint", logout_hint);
+            }
+            if let Some(ui_locales) = &self.ui_locales {
+                query.append_pair("ui_locales", ui_locales);
             }
             if let Some(redirect_uri) = &self.post_logout_redirect_uri {
                 query.append_pair("post_logout_redirect_uri", redirect_uri.as_str());
@@ -248,6 +278,51 @@ mod tests {
     }
 
     #[test]
+    fn end_session_request_sends_logout_hint_and_ui_locales() {
+        let configuration = service_configuration()
+            .with_end_session_endpoint(Url::parse("https://issuer.example/logout").unwrap())
+            .unwrap();
+        let session = EndSessionRequest::new(&configuration, "native-client")
+            .unwrap()
+            .with_logout_hint("user@example.com")
+            .unwrap()
+            .with_ui_locales("en-US de-DE")
+            .unwrap()
+            .begin()
+            .unwrap();
+        let parameters: BTreeMap<_, _> = session
+            .end_session_url()
+            .query_pairs()
+            .into_owned()
+            .collect();
+
+        assert_eq!(
+            parameters.get("logout_hint").map(String::as_str),
+            Some("user@example.com")
+        );
+        assert_eq!(
+            parameters.get("ui_locales").map(String::as_str),
+            Some("en-US de-DE")
+        );
+    }
+
+    #[test]
+    fn end_session_request_rejects_empty_logout_hint_and_ui_locales() {
+        let configuration = service_configuration()
+            .with_end_session_endpoint(Url::parse("https://issuer.example/logout").unwrap())
+            .unwrap();
+        let request = || EndSessionRequest::new(&configuration, "native-client").unwrap();
+        assert!(matches!(
+            request().with_logout_hint(" "),
+            Err(AuthError::InvalidInput("logout hint must not be empty"))
+        ));
+        assert!(matches!(
+            request().with_ui_locales(""),
+            Err(AuthError::InvalidInput("UI locales must not be empty"))
+        ));
+    }
+
+    #[test]
     fn end_session_rejects_missing_or_insecure_endpoints() {
         let configuration = service_configuration();
         assert!(matches!(
@@ -268,7 +343,10 @@ mod tests {
 
         let endpoint_with_reserved_query = configuration
             .with_end_session_endpoint(
-                Url::parse("https://issuer.example/logout?state=attacker").unwrap(),
+                Url::parse(
+                    "https://issuer.example/logout?state=attacker&logout_hint=attacker&ui_locales=attacker",
+                )
+                .unwrap(),
             )
             .unwrap();
         assert!(matches!(
