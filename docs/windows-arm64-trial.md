@@ -87,12 +87,15 @@ Package (from the run's own records):
 | `windows-package-arm64.zip` SHA-256 | `157ABB0FAE1F43C832D5FFD9A08CF5FC53D6F346B6A5A6208EA4638B03F9E978` |
 
 Consumer executables: every executable the consumer check built was recorded
-as `0xAA64` (ARM64) and ran natively — the C++ release consumer, the C++
-guide examples and guide app, the v0.9.0-style compatibility consumer, the
-.NET release consumer, the .NET guide examples and guide app, and the mock
-provider (whose request-sequence checks the consumers drive). The full table
-is in the run's step summary ("Record the consumer executable
-architectures").
+as `0xAA64` (ARM64); the full table is in the run's step summary ("Record the
+consumer executable architectures"). Of those, these ran natively as ARM64
+processes against the candidate package: the mock provider (whose
+request-sequence checks the consumers drive), the C++ release consumer, the
+C++ guide examples, the v0.9.0-style compatibility consumer, the .NET release
+consumer, and the .NET guide examples. The two minimal guide applications
+(`native_oidc_guide_app.exe` and `NativeOidcGuideApp.exe`) were built with
+verified ARM64 PE headers but not run: they open the system browser, which
+the consumer check does not drive.
 
 ## Packaging: how both architectures would ship
 
