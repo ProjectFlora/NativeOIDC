@@ -366,7 +366,8 @@ because `auth_time` keeps the original authentication time.
 Start the platform callback handler or loopback listener before opening the
 external browser. The adapters manage this for authorization. Use verified
 HTTPS callbacks on mobile where configured, with registered custom schemes
-as fallback; desktop adapters use a dynamically allocated IPv4 loopback port.
+as fallback; desktop adapters use a dynamically allocated loopback port
+(IPv4 `127.0.0.1` or IPv6 `::1`).
 The core validates the complete callback and state before code exchange.
 
 Rust callers use `AuthorizationSession::authentication_state` after exchange

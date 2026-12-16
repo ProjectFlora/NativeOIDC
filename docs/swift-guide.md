@@ -280,9 +280,11 @@ the optional endpoints above — is documented in
   domain and the matching server association; for a custom-scheme fallback,
   register the scheme in the app target and with the provider. See
   [Configure authorization callbacks](swift-xcframework.md#configure-authorization-callbacks).
-- **macOS**: the adapter binds an ephemeral port on IPv4 loopback and opens the
+- **macOS**: the adapter binds an ephemeral port on the template's loopback
+  address (IPv4 `127.0.0.1` or IPv6 `::1`) and opens the
   authorization URL in the external browser. Use a loopback redirect template
-  such as `http://127.0.0.1/oauth/callback` in both the provider registration
+  such as `http://127.0.0.1/oauth/callback` or `http://[::1]/oauth/callback`
+  in both the provider registration
   and `redirectUri`. See [loopback callback](loopback-callback.md).
 
 ## Authorization

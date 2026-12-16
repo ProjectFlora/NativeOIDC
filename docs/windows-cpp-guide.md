@@ -255,7 +255,7 @@ struct ProviderConfig {
     std::string revocation_endpoint;
 
     std::string client_id;
-    // Portless http://127.0.0.1 templates; the adapter picks the port.
+    // Portless http://127.0.0.1 or http://[::1] templates; the adapter picks the port.
     std::string redirect_uri;
     std::string post_logout_redirect_uri;  // empty: no post-logout callback
     std::vector<std::string> scopes;
@@ -426,13 +426,14 @@ refresh token request; the examples do not use it.
 ### Loopback redirect
 
 `redirect_uri` and `post_logout_redirect_uri` must be portless
-`http://127.0.0.1/...` URIs. For each operation the adapter binds an
-available port on `127.0.0.1`, puts that port in the URI it sends, and waits
+`http://127.0.0.1/...` or `http://[::1]/...` URIs. For each operation the
+adapter binds an available port on the template's loopback address, puts that
+port in the URI it sends, and waits
 for the browser to return to it. Register the redirect with the provider in
 the form it accepts for loopback clients, usually the portless URI, as
 [RFC 8252 section 7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)
-describes. `localhost`, `[::1]`, a fixed port, HTTPS, and custom schemes are
-rejected. The listener's behavior is specified in
+describes. `localhost`, other addresses, a fixed port, HTTPS, and custom
+schemes are rejected. The listener's behavior is specified in
 [loopback callback](loopback-callback.md).
 
 ## 3. Authorization, tokens, and expiry

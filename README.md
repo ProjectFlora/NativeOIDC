@@ -457,8 +457,10 @@ host-side smoke of the generated API, and builds for the iOS simulator.
   custom URL scheme, and provide an
   `ASWebAuthenticationPresentationContextProviding` implementation.
 - `Sources/NativeOIDC/MacOSAuthorizationAdapter.swift` accepts a redirect
-  template such as `http://127.0.0.1/oauth/callback`, replaces its port with a
-  dynamically allocated port, and binds the listener only to IPv4 loopback.
+  template such as `http://127.0.0.1/oauth/callback` or
+  `http://[::1]/oauth/callback`, replaces its port with a
+  dynamically allocated port, and binds the listener only to the template's
+  loopback address (IPv4 or IPv6).
   Unexpected paths receive 404 while the adapter continues waiting.
 - Cancelling the iOS adapter or Swift task dismisses its authentication
   session; iOS-reported browser dismissal maps to `FfiError.Cancelled`.

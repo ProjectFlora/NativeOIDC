@@ -81,7 +81,7 @@ removed.
 Parameter arrays contain `{ "name": "...", "value": "..." }` objects.
 Duplicate names and reserved token-request parameters are rejected.
 Authorize's redirect and end-session's optional post-logout redirect must
-be portless `http://127.0.0.1/...` templates. The adapter substitutes a free
+be portless `http://127.0.0.1/...` or `http://[::1]/...` templates. The adapter substitutes a free
 port, binds to loopback and checks the callback against that operation.
 End-session callback success returns `state` and `additional_parameters`.
 No redirect means browser launch success, not confirmed provider logout.
