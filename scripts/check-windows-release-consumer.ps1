@@ -74,7 +74,11 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $fixture = Join-Path $repoRoot "native/consumer-smoke/windows"
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("native-oidc-release-consumer-" + [guid]::NewGuid())
 # The .NET runtime identifier and the CMake platform name for -Architecture.
+# The dotnet-guide projects name PlatformTarget and RuntimeIdentifier in their
+# csproj files; the command-line properties below override both, and the x64
+# values match what the csproj files already say.
 $runtimeIdentifier = "win-$Architecture"
+$platformTarget = if ($Architecture -eq "arm64") { "ARM64" } else { "x64" }
 $cmakePlatform = if ($Architecture -eq "arm64") { "ARM64" } else { "x64" }
 
 try {
@@ -141,6 +145,7 @@ try {
     dotnet build (Join-Path $dotnetGuide "examples/NativeOidcGuideExamples.csproj") `
         --configuration Release `
         --runtime $runtimeIdentifier --self-contained true `
+        "--property:PlatformTarget=$platformTarget" `
         "--property:NativeOidcPackage=$($packageRoot.FullName)" `
         "--output=$dotnetGuideBuild"
     if ($LASTEXITCODE -ne 0) { throw ".NET guide examples build failed: $LASTEXITCODE" }
@@ -150,6 +155,7 @@ try {
     dotnet build (Join-Path $dotnetGuide "app/NativeOidcGuideApp.csproj") `
         --configuration Release `
         --runtime $runtimeIdentifier --self-contained true `
+        "--property:PlatformTarget=$platformTarget" `
         "--property:NativeOidcPackage=$($packageRoot.FullName)" `
         "--output=$(Join-Path $workDir "dotnet-guide-app-build")"
     if ($LASTEXITCODE -ne 0) { throw ".NET guide application build failed: $LASTEXITCODE" }

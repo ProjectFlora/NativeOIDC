@@ -4,9 +4,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ProjectFlora.NativeOidc;
 
-if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+// The architecture guard accepts the two distribution architectures of the
+// package under test (x64 today, arm64 in the Issue #68 trial); the build
+// runtime identifier and the trial's PE-machine record are what enforce the
+// intended one.
+if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
 {
-    throw new InvalidOperationException("The Windows release consumer must run as x64.");
+    throw new InvalidOperationException("The Windows release consumer must run as x64 or Arm64.");
 }
 Console.WriteLine($"Windows consumer process: {RuntimeInformation.ProcessArchitecture}; OS: {RuntimeInformation.OSArchitecture}");
 
