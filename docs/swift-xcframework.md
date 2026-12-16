@@ -65,8 +65,9 @@ libraries.
   the matching server association; for a custom-scheme fallback, register the
   scheme in the app target and with the authorization server.
 - On macOS, configure a loopback redirect such as
-  `http://127.0.0.1/oauth/callback`. The adapter binds an ephemeral port on
-  IPv4 loopback and launches the authorization URL in the external browser.
+  `http://127.0.0.1/oauth/callback` or `http://[::1]/oauth/callback`. The
+  adapter binds an ephemeral port on the template's loopback address (IPv4 or
+  IPv6) and launches the authorization URL in the external browser.
 
 Authorization uses the external browser, not a WebView. The host app remains
 responsible for securely persisting and encrypting authentication state. See

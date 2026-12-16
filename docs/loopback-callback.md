@@ -1,7 +1,8 @@
 # Loopback callback listener specification
 
 Desktop authorization receives its callback on a loopback HTTP listener
-(`http://127.0.0.1:<port>/...`). Two independent implementations exist:
+(`http://127.0.0.1:<port>/...` or `http://[::1]:<port>/...`). Two
+independent implementations exist:
 
 - Windows: Rust, [`src/windows/loopback.rs`](../src/windows/loopback.rs)
   (`parse_redirect_template`, `wait_for_callback`,
@@ -32,15 +33,18 @@ states the common behavior, and the difference is listed under
 ### Address, port, and redirect URI template
 
 - The caller supplies a redirect URI template of the form
-  `http://127.0.0.1/<path>[?<query>]`. The template must use the `http`
-  scheme and the host `127.0.0.1`, and must not contain a port, user
-  information, or a fragment. `localhost`, `[::1]`, other addresses, and
+  `http://127.0.0.1/<path>[?<query>]` or `http://[::1]/<path>[?<query>]`
+  (RFC 8252 §7.3 defines the IPv6 loopback form). The template must use the
+  `http` scheme and the host `127.0.0.1` or `[::1]`, and must not contain a
+  port, user information, or a fragment. `localhost`, other addresses, and
   `https` are rejected before the listener is created. An empty path becomes
-  `/`. The portable form spells the host exactly `127.0.0.1` and has no port
-  at all: Windows also accepts the explicit default port `:80` (D11) and
-  other IPv4 spellings of the same address, such as `127.1` (D12).
-- The listener binds TCP on `127.0.0.1` (IPv4 only) with a port chosen by the
-  operating system, so each operation gets its own unused port.
+  `/`. The portable form spells the host exactly `127.0.0.1` or `[::1]` and
+  has no port at all: Windows also accepts the explicit default port `:80`
+  (D11) and other spellings of the same address, such as `127.1` or
+  `[0:0:0:0:0:0:0:1]` (D12).
+- The listener binds TCP on the template's loopback address — `127.0.0.1`
+  (IPv4 only) or `::1` (IPv6 only) — with a port chosen by the operating
+  system, so each operation gets its own unused port.
 - The bound port is substituted into the template, and that URI is sent as
   `redirect_uri` (or `post_logout_redirect_uri`). The listener is ready before
   the browser is opened, so the callback cannot arrive before it is listening.
@@ -81,7 +85,7 @@ A request is handled according to whether its path matches.
 | Unreadable request line (see differences for what each implementation rejects here) | `400 Bad Request` | None; keep waiting |
 | Path does not match | `404 Not Found` | None; keep waiting |
 | Path matches, but the method is not `GET` or the version is not `HTTP/1.0` / `HTTP/1.1` | `400 Bad Request` | **Terminal**: the operation fails with a malformed-callback error |
-| Path matches, but there is not exactly one `Host` header equal to `127.0.0.1:<port>` | `400 Bad Request` | **Terminal** |
+| Path matches, but there is not exactly one `Host` header equal to the bound authority (`127.0.0.1:<port>` or `[::1]:<port>`) | `400 Bad Request` | **Terminal** |
 | Path matches, but the callback URL cannot be built from the target | `400 Bad Request` | **Terminal** |
 | Path matches and the request is well formed | `200 OK`, body `Authorization complete. You may close this window.` | The callback URL is returned for core validation |
 
@@ -181,13 +185,13 @@ Both run on the macOS CI job.
 
 | Item | Rust implementation | Rust test | Swift implementation | Swift check |
 | --- | --- | --- | --- | --- |
-| Template validation | `parse_redirect_template` | `redirect_template_accepts_ipv4_loopback_and_rejects_other_hosts_or_ports` (accepted form, `localhost`, a non-default port, `https`), `redirect_template_follows_the_specification_cases` (empty path, query, `[::1]`, other addresses, user information, a fragment; D11 and D12 accepted) | `MacOSAuthorizationAdapter.loopbackRedirectComponents` | `testRedirectTemplateAcceptsIPv4LoopbackWithoutPort` (accepted form, empty path, query), `testRedirectTemplateRejectsFormsTheSpecificationRejects` (`localhost`, `[::1]`, other addresses, `https`, a port, user information, a fragment; D11 and D12 rejected) |
-| Bind `127.0.0.1` with an OS-chosen port | `authorize_with_browser`, `end_session_with_browser` (`TcpListener::bind`) | `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.init` (`requiredLocalEndpoint`, `acceptLocalOnly`), `start` | `testIndependentListenersBindDifferentPortsAndCancelSeparately` |
-| Port substituted into the redirect URI, listener ready before the browser opens | `authorize_with_browser`, `end_session_with_browser` | `authorization_opens_external_url_and_exchanges_validated_callback`, `end_session_with_redirect_validates_callback` | `MacOSAuthorizationAdapter.authorize` | `main` (full flow against `MacOSMockOAuthProvider`) |
+| Template validation | `parse_redirect_template` | `redirect_template_accepts_ipv4_loopback_and_rejects_other_hosts_or_ports` (accepted form, `localhost`, a non-default port, `https`), `redirect_template_follows_the_specification_cases` (empty path, query, other addresses, user information, a fragment; D11 and D12 accepted), `redirect_template_accepts_ipv6_loopback` (`[::1]` accepted form and empty path, IPv6 D11 and D12, an IPv6 port, `[::2]`, user information, a fragment rejected) | `MacOSAuthorizationAdapter.loopbackRedirectComponents` | `testRedirectTemplateAcceptsIPv4LoopbackWithoutPort` (accepted form, empty path, query), `testRedirectTemplateAcceptsIPv6LoopbackWithoutPort` (the `[::1]` accepted form, empty path, query), `testRedirectTemplateRejectsFormsTheSpecificationRejects` (`localhost`, other addresses, `https`, a port, user information, a fragment; D11 and D12 rejected, including the IPv6 port and `[0:0:0:0:0:0:0:1]` forms) |
+| Bind the template's loopback address with an OS-chosen port | `bind_loopback_listener`, `authorize_with_browser`, `end_session_with_browser` (`TcpListener::bind`) | `bind_loopback_listener_selects_the_address_family_of_the_template`, `independent_loopback_operations_keep_callbacks_and_cancellation_separate` | `LoopbackHTTPListener.init` (`bindIPv6`, `requiredLocalEndpoint`, `acceptLocalOnly`), `start` | `testIndependentListenersBindDifferentPortsAndCancelSeparately`, `testIPv6ListenerDeliversCallbackWithBracketedHost` |
+| Port substituted into the redirect URI, listener ready before the browser opens | `authorize_with_browser`, `end_session_with_browser` | `authorization_opens_external_url_and_exchanges_validated_callback`, `authorization_completes_over_an_ipv6_loopback_listener`, `end_session_with_redirect_validates_callback` | `MacOSAuthorizationAdapter.authorize` | `main` (full flow against `MacOSMockOAuthProvider`) |
 | Header read and read threshold | `read_request_headers` (`read_decision`, `MAX_REQUEST_SIZE`) | `read_threshold_rejects_unterminated_request_and_the_wait_continues` (socket: `400` at exactly 16 KiB, then the wait delivers a later callback), `read_decision_decides_threshold_and_final_read_from_controlled_chunks` (controlled chunks: the threshold reached, a terminator in the read that takes the total past 16 KiB, a terminator split across reads, the Windows maximum read and received sizes) | `LoopbackHTTPListener.receive`, `received` (`readDecision`, `maximumRequestSize`) | `testReadThresholdRejectsUnterminatedRequestAndTheWaitContinues` (socket), `testReadDecisionDecidesThresholdAndFinalReadFromControlledChunks` (controlled chunks, including the macOS maximum delivery and received sizes) |
 | Unrelated path: `404`, keep waiting | `parse_callback_request` (`Unrelated`), `handle_callback_connection` | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received` (`respond(status: 404, ...)`) | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (`/favicon.ico`) |
-| Matching but malformed: terminal | `parse_callback_request` (`Malformed { matches_path: true }`), `handle_callback_connection` | `matching_callback_with_invalid_host_is_terminal` | `LoopbackHTTPListener.received` (`completeCallback(.failure(...))`) | `testMatchingCallbackWithInvalidHostFailsTheWait` |
-| Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback` | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` |
+| Matching but malformed: terminal | `parse_callback_request` (`Malformed { matches_path: true }`), `handle_callback_connection` | `matching_callback_with_invalid_host_is_terminal`, `ipv6_listener_with_a_wrong_host_header_is_terminal` | `LoopbackHTTPListener.received` (`completeCallback(.failure(...))`) | `testMatchingCallbackWithInvalidHostFailsTheWait`, `testIPv6ListenerWithIPv4HostHeaderFailsTheWait` |
+| Matching callback: `200`, URL returned | `parse_callback_request` (`Matching`) | `ignores_unrelated_paths_then_accepts_matching_callback`, `ipv6_listener_delivers_callback_with_bracketed_host` (the bracketed `[::1]:<port>` callback URL) | `LoopbackHTTPListener.received`, `completeCallback`, `resolveCallback` | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath`, `testIPv6ListenerDeliversCallbackWithBracketedHost` |
 | Core validation of the returned URL | `authorize_with_browser` (`parse_redirect`) | `authorization_opens_external_url_and_exchanges_validated_callback`, `integrated_authorize_rejects_a_callback_with_a_mismatched_iss` | `MacOSAuthorizationAdapter.authorize` (`parseRedirect`) | `testStateMismatchIsRejectedAndAdapterCanBeReused` |
 | Slow connection does not block | `wait_for_callback` (`JoinSet`, `CALLBACK_REQUEST_TIMEOUT`) | `stalled_connection_does_not_block_matching_callback` | Independent `NWConnection` per request | `testListenerDeliversCallbackDespiteStalledConnectionAndWrongPath` (stalled socket) |
 | Header timeout: closed without a response, keep waiting | `wait_for_callback` (`CALLBACK_REQUEST_TIMEOUT`) | Not covered | `LoopbackHTTPListener.handle`, `headerTimeoutElapsed` (`defaultHeaderTimeout`) | `testStalledConnectionIsClosedAfterHeaderTimeoutAndCallbackStillSucceeds`, `testListenerUsesTheSpecifiedHeaderTimeoutAndConnectionLimit` |
@@ -220,14 +224,14 @@ operating systems' behavior.
 | D9 | Path comparison against the template | The template path as normalized by the `url` crate (dot segments removed, characters percent-encoded) | `URLComponents.percentEncodedPath` as written in the template, without normalization. A template path with `.` or `..` segments can therefore never match on macOS, because browsers remove dot segments before sending the request |
 | D10 | Loopback post-logout redirect | Supported: `end_session_with_browser` uses the same listener | Not provided by `MacOSAuthorizationAdapter` |
 | D11 | Template with the explicit default port, such as `http://127.0.0.1:80/callback` | Accepted: `Url::parse` drops the default port, so `redirect.port()` is `None`, and the OS-chosen port replaces it. The tests reject only a non-default port (`:8080`) | Rejected: `URLComponents.port` is `80` |
-| D12 | Template host spelled differently from `127.0.0.1`, such as `127.1` or `0x7f.0.0.1` | Accepted: `Url::parse` canonicalizes the IPv4 address before `parse_redirect_template` compares `host_str()`, and the redirect URI sent uses `127.0.0.1` | Rejected: `URLComponents.host` is compared as written |
+| D12 | Template host spelled differently from `127.0.0.1` or `[::1]`, such as `127.1`, `0x7f.0.0.1`, or `[0:0:0:0:0:0:0:1]` | Accepted: `Url::parse` canonicalizes the address before `parse_redirect_template` compares `host_str()`, and the redirect URI sent uses the canonical spelling | Rejected: `URLComponents.host` is compared as written |
 
 D1 (header timeout) and D2 (connection limit) were aligned in
 [#366](https://github.com/ProjectFlora/NativeOIDC/issues/366) and are now
 part of the specification; their numbers are not reused.
 
 Until they are aligned, use redirect URI templates with the host spelled
-`127.0.0.1` and without a port, whose path has no `.` or `..` segments and no characters that need
+`127.0.0.1` or `[::1]` and without a port, whose path has no `.` or `..` segments and no characters that need
 percent-encoding.
 
 Both implementations test the template cases and the read threshold from

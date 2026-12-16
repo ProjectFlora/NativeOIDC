@@ -116,7 +116,7 @@ pub(super) enum WindowsOperationError {
     InvalidIssuer,
     #[error("an endpoint URL is missing or invalid")]
     InvalidEndpoint,
-    #[error("redirect URI must be an unported http://127.0.0.1 loopback URI")]
+    #[error("redirect URI must be an unported http://127.0.0.1 or http://[::1] loopback URI")]
     InvalidRedirectUri,
     #[error("parameter names must be unique")]
     DuplicateParameter,

@@ -114,6 +114,85 @@
       }
     }
 
+    /// RFC 8252 §7.3: an IPv6 listener binds `::1` and delivers a matching
+    /// callback whose `Host` header is `[::1]:<port>`; the returned callback
+    /// URL uses the bracketed form for core validation.
+    func testIPv6ListenerDeliversCallbackWithBracketedHost() async throws {
+      let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback", bindIPv6: true)
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      // Bounds the callback wait so that a regression fails the test instead
+      // of hanging the suite.
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      let socket = try Self.openSocketIPv6(
+        port: port,
+        request:
+          "GET /oauth/callback?code=ipv6&state=state HTTP/1.1\r\nHost: [::1]:\(port)\r\n\r\n"
+      )
+      defer { Darwin.close(socket) }
+      let response = try Self.readResponse(from: socket)
+      XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response)")
+
+      let callbackURL = try await callbackTask.value
+      XCTAssertEqual(
+        callbackURL, "http://[::1]:\(port)/oauth/callback?code=ipv6&state=state")
+    }
+
+    /// The IPv6 side of the invalid-Host rule: an IPv4 `Host` header on a
+    /// matching path of an IPv6 listener is malformed and terminal, like the
+    /// IPv4 case in `testMatchingCallbackWithInvalidHostFailsTheWait`.
+    func testIPv6ListenerWithIPv4HostHeaderFailsTheWait() async throws {
+      let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback", bindIPv6: true)
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      let deadline = Date().addingTimeInterval(5)
+      while !(await listener.isWaitingForCallback) {
+        guard Date() < deadline else {
+          await listener.cancel()
+          XCTFail("listener did not start waiting for its callback")
+          return
+        }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+      do {
+        let socket = try Self.openSocketIPv6(
+          port: port,
+          request:
+            "GET /oauth/callback?code=sample HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
+        )
+        defer { Darwin.close(socket) }
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 400"), "response was: \(response)")
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+      do {
+        _ = try await callbackTask.value
+        XCTFail("a matching request with an invalid Host delivered a callback")
+      } catch MacOSAuthorizationAdapterError.malformedLoopbackRequest {
+      } catch {
+        XCTFail("the callback wait did not fail with a malformed loopback request: \(error)")
+        throw error
+      }
+    }
+
     func testIndependentListenersBindDifferentPortsAndCancelSeparately() async throws {
       let first = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
       let second = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
@@ -522,6 +601,79 @@
       }
     }
 
+    /// The accepted form `http://[::1]/<path>[?<query>]` (RFC 8252 §7.3):
+    /// the listener binds `::1` and the bound port is substituted into the
+    /// redirect URI in its bracketed form.
+    @MainActor
+    func testRedirectTemplateAcceptsIPv6LoopbackWithoutPort() async throws {
+      let cases: [(template: String, path: String, query: String?)] = [
+        ("http://[::1]/oauth/callback", "/oauth/callback", nil),
+        // An empty path becomes `/`.
+        ("http://[::1]", "/", nil),
+        ("http://[::1]/oauth/callback?tenant=a", "/oauth/callback", "tenant=a"),
+      ]
+      for testCase in cases {
+        let opened = OpenedRedirects()
+        let adapter = MacOSAuthorizationAdapter { url in
+          opened.uris.append(try Self.redirectURI(in: url))
+          throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
+        }
+        do {
+          _ = try await adapter.authorize(
+            configuration: try Self.unreachableConfiguration(),
+            options: Self.authorizationOptions(redirectURI: testCase.template),
+            transport: URLSessionNativeHttpTransport())
+          XCTFail("\(testCase.template): authorization succeeded without a browser")
+        } catch MacOSAuthorizationAdapterError.browserCouldNotBeOpened {
+        }
+        XCTAssertEqual(opened.uris.count, 1, testCase.template)
+        let redirect = try XCTUnwrap(
+          opened.uris.first.flatMap(URLComponents.init(string:)), testCase.template)
+        XCTAssertEqual(redirect.scheme, "http", testCase.template)
+        XCTAssertEqual(redirect.host, "[::1]", testCase.template)
+        XCTAssertNotNil(redirect.port, testCase.template)
+        XCTAssertEqual(redirect.percentEncodedPath, testCase.path, testCase.template)
+        XCTAssertEqual(redirect.percentEncodedQuery, testCase.query, testCase.template)
+      }
+    }
+
+    /// The adapter-level IPv6 check (RFC 8252 §7.3): an `http://[::1]`
+    /// template must actually bind the listener on `::1`. The browser hook
+    /// connects to the advertised `[::1]:<port>` over IPv6 and sends a
+    /// matching callback with a mismatched state, so `authorize` fails in
+    /// the core callback validation. A binding regression (the URI
+    /// advertises `[::1]` while the listener stays IPv4) makes the hook's
+    /// connect fail immediately, or its bounded `readResponse` throw, so
+    /// the test fails instead of hanging.
+    @MainActor
+    func testIPv6RedirectTemplateBindsListenerAndReachesCoreValidation() async throws {
+      let adapter = MacOSAuthorizationAdapter { url in
+        let redirect = try Self.redirectURI(in: url)
+        let port = try XCTUnwrap(URLComponents(string: redirect)?.port)
+        let socket = try Self.openSocketIPv6(
+          port: UInt16(port),
+          request:
+            "GET /oauth/callback?code=c&state=another-operation HTTP/1.1\r\nHost: [::1]:\(port)\r\n\r\n"
+        )
+        defer { Darwin.close(socket) }
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response)")
+      }
+      do {
+        _ = try await adapter.authorize(
+          configuration: try Self.unreachableConfiguration(),
+          options: Self.authorizationOptions(redirectURI: "http://[::1]/oauth/callback"),
+          transport: URLSessionNativeHttpTransport())
+        XCTFail("a state-mismatched IPv6 callback was accepted")
+      } catch FfiError.InvalidResponse {
+        // The callback passed through the IPv6 listener and reached the core
+        // callback validation.
+      } catch {
+        XCTFail("expected FfiError.InvalidResponse, got \(error)")
+        throw error
+      }
+    }
+
     /// The rejected forms the specification lists, plus the macOS side of
     /// D11 (explicit default port) and D12 (another spelling of 127.0.0.1).
     /// Each is rejected before the listener starts, so the browser is never
@@ -530,7 +682,6 @@
     func testRedirectTemplateRejectsFormsTheSpecificationRejects() async throws {
       let templates = [
         "http://localhost/oauth/callback",
-        "http://[::1]/oauth/callback",
         "http://127.0.0.2/oauth/callback",
         "http://192.0.2.1/oauth/callback",
         "https://127.0.0.1/oauth/callback",
@@ -542,6 +693,12 @@
         "http://127.0.0.1:80/oauth/callback",
         // D12: macOS compares the host as written; Windows canonicalizes it.
         "http://127.1/oauth/callback",
+        // The IPv6 loopback host is accepted portless only, like IPv4.
+        "http://[::1]:8080/oauth/callback",
+        "http://[::1]:80/oauth/callback",
+        // D12 for IPv6: macOS compares the host as written, so another
+        // spelling of ::1 is rejected; Windows canonicalizes it.
+        "http://[0:0:0:0:0:0:0:1]/oauth/callback",
       ]
       let opened = OpenedRedirects()
       let adapter = MacOSAuthorizationAdapter { url in
@@ -778,6 +935,33 @@
       let connected = withUnsafePointer(to: &address) { pointer in
         pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
           Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      }
+      guard connected == 0 else {
+        Darwin.close(socket)
+        throw URLError(.cannotConnectToHost)
+      }
+      let bytes = Array(request.utf8)
+      let sent = bytes.withUnsafeBytes { Darwin.send(socket, $0.baseAddress, $0.count, 0) }
+      guard sent == bytes.count else {
+        Darwin.close(socket)
+        throw URLError(.networkConnectionLost)
+      }
+      return socket
+    }
+
+    /// `openSocket` for the IPv6 loopback address `::1`.
+    private static func openSocketIPv6(port: UInt16, request: String) throws -> Int32 {
+      let socket = Darwin.socket(AF_INET6, SOCK_STREAM, 0)
+      guard socket >= 0 else { throw URLError(.cannotConnectToHost) }
+      var address = sockaddr_in6()
+      address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+      address.sin6_family = sa_family_t(AF_INET6)
+      address.sin6_port = port.bigEndian
+      _ = inet_pton(AF_INET6, "::1", &address.sin6_addr)
+      let connected = withUnsafePointer(to: &address) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
         }
       }
       guard connected == 0 else {

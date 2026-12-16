@@ -1,7 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddrV4};
 
-use tokio::net::TcpListener;
 use url::Url;
 
 use crate::{
@@ -14,7 +12,7 @@ use super::data::{
     WindowsAuthorizationRequest, WindowsEndSessionRequest, WindowsEndSessionResponse,
     WindowsOperationError, WindowsParameter, WindowsRefreshRequest, WindowsRevocationRequest,
 };
-use super::loopback::{parse_redirect_template, wait_for_callback};
+use super::loopback::{bind_loopback_listener, parse_redirect_template, wait_for_callback};
 
 /// A resolved service configuration and the source of its endpoints.
 type ResolvedConfiguration = (ServiceConfiguration, ConfigurationSource);
@@ -215,7 +213,7 @@ where
     let transport = ReqwestTransport::new()?;
     let configuration = authorization_configuration(&request, &transport, &cancellation).await?;
 
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
+    let listener = bind_loopback_listener(&redirect_template).await?;
     let port = listener.local_addr()?.port();
     let mut redirect_uri = redirect_template;
     redirect_uri
@@ -242,8 +240,7 @@ where
     let authorization = authorization_request.begin()?;
     open_browser(authorization.authorization_url())?;
 
-    let callback =
-        wait_for_callback(listener, redirect_uri.path(), port, cancellation.clone()).await?;
+    let callback = wait_for_callback(listener, redirect_uri.path(), cancellation.clone()).await?;
     let response = authorization.parse_redirect(&callback)?;
     let tokens = authorization
         .exchange_code(&transport, &response, cancellation)
@@ -332,7 +329,7 @@ where
         return Ok(None);
     };
 
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?;
+    let listener = bind_loopback_listener(&redirect_template).await?;
     let port = listener.local_addr()?.port();
     let mut redirect_uri = redirect_template;
     redirect_uri
@@ -343,8 +340,7 @@ where
     let session = end_session_request.begin()?;
     open_browser(session.end_session_url())?;
 
-    let callback =
-        wait_for_callback(listener, redirect_uri.path(), port, cancellation.clone()).await?;
+    let callback = wait_for_callback(listener, redirect_uri.path(), cancellation.clone()).await?;
     let response = session.parse_redirect(&callback)?;
     let additional_parameters = response
         .additional_parameters()
@@ -419,8 +415,9 @@ mod tests {
     use crate::id_token::tests::ScriptedTransport;
     use crate::TokenResponse;
     use std::collections::BTreeSet;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpStream;
+    use tokio::net::{TcpListener, TcpStream};
 
     #[tokio::test]
     async fn revocation_honors_cancellation_before_network_setup() {
@@ -522,6 +519,96 @@ mod tests {
         })
         .await
         .unwrap();
+        provider_task.await.unwrap();
+        assert_eq!(state.token_response().access_token, "access");
+    }
+
+    /// RFC 8252 §7.3: an `http://[::1]` template binds the loopback listener
+    /// on `::1`, the authorization URL carries the bracketed redirect URI,
+    /// and the callback arrives on the IPv6 listener with a
+    /// `Host: [::1]:<port>` header.
+    #[tokio::test]
+    async fn authorization_completes_over_an_ipv6_loopback_listener() {
+        let provider = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let provider_port = provider.local_addr().unwrap().port();
+        let issuer = format!("http://127.0.0.1:{provider_port}");
+        let authorization_endpoint = format!("{issuer}/authorize");
+        let token_endpoint = format!("{issuer}/token");
+        let provider_task = tokio::spawn(async move {
+            let (mut stream, _) = provider.accept().await.unwrap();
+            read_http_request(&mut stream).await;
+            write_http_response(
+                &mut stream,
+                r#"{"access_token":"access","token_type":"Bearer"}"#,
+            )
+            .await;
+        });
+
+        let request = WindowsAuthorizationRequest {
+            issuer: None,
+            authorization_endpoint: Some(authorization_endpoint),
+            token_endpoint: Some(token_endpoint),
+            jwks_uri: None,
+            client_id: "windows-client".to_owned(),
+            redirect_uri: "http://[::1]/oauth/callback".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            max_age_seconds: None,
+            additional_parameters: Vec::new(),
+            additional_token_parameters: Vec::new(),
+            trusted_audiences: Vec::new(),
+            authorization_response_iss_required: false,
+        };
+        let runtime = tokio::runtime::Handle::current();
+        // Retain the callback sender: a connection failure panics inside it,
+        // and awaiting the handle below turns that panic into a test failure
+        // instead of a detached task's problem. The timeout bounds the wait
+        // so a binding regression (the listener advertised as [::1] but
+        // bound to IPv4) fails the test instead of hanging the suite.
+        let sender: std::sync::Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sender_for_closure = sender.clone();
+        let state = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            authorize_with_browser(request, CancellationHandle::new(), move |url| {
+                let redirect = url
+                    .query_pairs()
+                    .find_map(|(name, value)| {
+                        (name == "redirect_uri").then_some(value.into_owned())
+                    })
+                    .unwrap();
+                // The port-substituted redirect URI keeps the bracketed IPv6 host.
+                assert!(redirect.starts_with("http://[::1]:"), "{redirect}");
+                let state = url
+                    .query_pairs()
+                    .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                    .unwrap();
+                let mut callback = Url::parse(&redirect).unwrap();
+                callback
+                    .query_pairs_mut()
+                    .append_pair("code", "authorization-code")
+                    .append_pair("state", &state);
+                *sender_for_closure.lock().unwrap() = Some(runtime.spawn(async move {
+                    let target = format!(
+                        "{}?{}",
+                        callback.path(),
+                        callback.query().expect("callback has query parameters")
+                    );
+                    let _ = send_request_v6(callback.port().unwrap(), &target).await;
+                }));
+                Ok(())
+            }),
+        )
+        .await
+        .expect("authorization timed out waiting for the IPv6 callback")
+        .unwrap();
+        let sender_task = sender
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the browser hook sent no callback");
+        sender_task.await.unwrap();
         provider_task.await.unwrap();
         assert_eq!(state.token_response().access_token, "access");
     }
@@ -1608,6 +1695,19 @@ mod tests {
             .write_all(
                 format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes(),
             )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8(response).unwrap()
+    }
+
+    async fn send_request_v6(port: u16, target: &str) -> String {
+        let mut stream = TcpStream::connect(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0))
+            .await
+            .unwrap();
+        stream
+            .write_all(format!("GET {target} HTTP/1.1\r\nHost: [::1]:{port}\r\n\r\n").as_bytes())
             .await
             .unwrap();
         let mut response = Vec::new();

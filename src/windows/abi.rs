@@ -300,7 +300,8 @@ pub unsafe extern "C" fn native_oidc_windows_cancellation_free(
 /// `additional_token_parameters` fields are arrays of `{ "name", "value" }`
 /// objects; names must be unique within each array. With explicit endpoints,
 /// set both `issuer` and `jwks_uri` to validate OIDC ID Tokens.
-/// The redirect URI must be an unported `http://127.0.0.1` URI. The adapter
+/// The redirect URI must be an unported `http://127.0.0.1` or
+/// `http://[::1]` URI. The adapter
 /// chooses an available port, starts a loopback listener, and opens the system
 /// browser. Call this function on a worker thread; use the cancellation handle
 /// to cancel it from another thread.
@@ -377,8 +378,9 @@ pub unsafe extern "C" fn native_oidc_windows_refresh(
 /// `authorization_endpoint` and `token_endpoint`, plus `client_id`. With
 /// explicit endpoints, `end_session_endpoint` is required; with discovery it
 /// overrides the discovered endpoint. `id_token_hint` is optional. When
-/// `post_logout_redirect_uri` is set, it must be an unported `http://127.0.0.1`
-/// URI: the adapter chooses an available port, opens the system browser, and
+/// `post_logout_redirect_uri` is set, it must be an unported
+/// `http://127.0.0.1` or `http://[::1]` URI: the adapter chooses an available
+/// port, opens the system browser, and
 /// validates the returned state on a loopback callback. Call this function on
 /// a worker thread; use the cancellation handle to cancel it from another
 /// thread.

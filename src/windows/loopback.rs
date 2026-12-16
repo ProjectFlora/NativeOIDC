@@ -1,6 +1,7 @@
 use std::io;
 use std::time::Duration;
 
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use url::Url;
@@ -19,7 +20,7 @@ pub(super) fn parse_redirect_template(
     let mut redirect =
         Url::parse(template).map_err(|_| WindowsOperationError::InvalidRedirectUri)?;
     if redirect.scheme() != "http"
-        || redirect.host_str() != Some("127.0.0.1")
+        || !matches!(redirect.host_str(), Some("127.0.0.1") | Some("[::1]"))
         || redirect.port().is_some()
         || !redirect.username().is_empty()
         || redirect.password().is_some()
@@ -33,12 +34,34 @@ pub(super) fn parse_redirect_template(
     Ok(redirect)
 }
 
+/// Binds the loopback listener on the address family the template selects:
+/// `127.0.0.1` binds IPv4, `::1` binds IPv6. The port is chosen by the
+/// operating system, so each operation gets its own unused port.
+pub(super) async fn bind_loopback_listener(
+    template: &Url,
+) -> std::result::Result<TcpListener, WindowsOperationError> {
+    let listener = match template.host_str() {
+        Some("[::1]") => TcpListener::bind(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0)).await?,
+        _ => TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).await?,
+    };
+    Ok(listener)
+}
+
+/// The `Host` header value and callback URL authority of a bound listener:
+/// `127.0.0.1:<port>` for IPv4, `[::1]:<port>` for IPv6 (`SocketAddr`'s
+/// `Display` spells the bracketed IPv6 form).
+pub(super) fn loopback_authority(
+    listener: &TcpListener,
+) -> std::result::Result<String, WindowsOperationError> {
+    Ok(listener.local_addr()?.to_string())
+}
+
 pub(super) async fn wait_for_callback(
     listener: TcpListener,
     callback_path: &str,
-    port: u16,
     cancellation: CancellationHandle,
 ) -> std::result::Result<Url, WindowsOperationError> {
+    let authority = loopback_authority(&listener)?;
     let mut connections = tokio::task::JoinSet::new();
     let result = loop {
         tokio::select! {
@@ -57,10 +80,11 @@ pub(super) async fn wait_for_callback(
             accepted = listener.accept(), if connections.len() < MAX_CALLBACK_CONNECTIONS => {
                 let (stream, _) = match accepted { Ok(connection) => connection, Err(error) => break Err(error.into()) };
                 let path = callback_path.to_owned();
+                let authority = authority.clone();
                 let cancellation = cancellation.clone();
                 connections.spawn(async move {
                     match tokio::time::timeout(CALLBACK_REQUEST_TIMEOUT,
-                        handle_callback_connection(stream, &path, port, cancellation)).await {
+                        handle_callback_connection(stream, &path, &authority, cancellation)).await {
                         Ok(result) => result,
                         Err(_) => Ok(None),
                     }
@@ -77,13 +101,13 @@ pub(super) async fn wait_for_callback(
 async fn handle_callback_connection(
     mut stream: TcpStream,
     callback_path: &str,
-    port: u16,
+    authority: &str,
     cancellation: CancellationHandle,
 ) -> std::result::Result<Option<Url>, WindowsOperationError> {
     let request = read_request_headers(&mut stream, &cancellation).await?;
     let outcome = request
         .as_deref()
-        .map(|request| parse_callback_request(request, callback_path, port))
+        .map(|request| parse_callback_request(request, callback_path, authority))
         .unwrap_or(CallbackRequest::Malformed {
             matches_path: false,
         });
@@ -120,7 +144,7 @@ enum CallbackRequest {
     Matching(Url),
 }
 
-fn parse_callback_request(bytes: &[u8], callback_path: &str, port: u16) -> CallbackRequest {
+fn parse_callback_request(bytes: &[u8], callback_path: &str, authority: &str) -> CallbackRequest {
     let Some(headers_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
         return CallbackRequest::Malformed {
             matches_path: false,
@@ -159,7 +183,7 @@ fn parse_callback_request(bytes: &[u8], callback_path: &str, port: u16) -> Callb
         return CallbackRequest::Malformed { matches_path: true };
     }
 
-    let expected_host = format!("127.0.0.1:{port}");
+    let expected_host = authority;
     let mut host_headers = Vec::new();
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
@@ -169,11 +193,11 @@ fn parse_callback_request(bytes: &[u8], callback_path: &str, port: u16) -> Callb
             host_headers.push(value.trim());
         }
     }
-    if host_headers.as_slice() != [expected_host.as_str()] {
+    if host_headers.as_slice() != [expected_host] {
         return CallbackRequest::Malformed { matches_path: true };
     }
 
-    match Url::parse(&format!("http://127.0.0.1:{port}{target}")) {
+    match Url::parse(&format!("http://{expected_host}{target}")) {
         Ok(callback) => CallbackRequest::Matching(callback),
         Err(_) => CallbackRequest::Malformed { matches_path: true },
     }
@@ -254,7 +278,6 @@ async fn write_response(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{Ipv4Addr, SocketAddrV4};
     use tokio::task::JoinHandle;
 
     #[test]
@@ -284,7 +307,6 @@ mod tests {
         assert_eq!(with_query.path(), "/oauth/callback");
         assert_eq!(with_query.query(), Some("tenant=a"));
         for rejected in [
-            "http://[::1]/oauth/callback",
             "http://127.0.0.2/oauth/callback",
             "http://192.0.2.1/oauth/callback",
             "http://user@127.0.0.1/oauth/callback",
@@ -305,6 +327,37 @@ mod tests {
         assert_eq!(short_form.host_str(), Some("127.0.0.1"));
     }
 
+    /// RFC 8252 §7.3: the IPv6 loopback template `http://[::1]/...` is
+    /// accepted like the IPv4 one. The host check compares the address
+    /// `Url::parse` canonicalized, so other spellings of `::1` are accepted
+    /// (the IPv6 side of D12), and D11 applies to it as well.
+    #[test]
+    fn redirect_template_accepts_ipv6_loopback() {
+        let accepted = parse_redirect_template("http://[::1]/oauth/callback").unwrap();
+        assert_eq!(accepted.host_str(), Some("[::1]"));
+        assert_eq!(accepted.path(), "/oauth/callback");
+        // An empty path becomes `/`, as for IPv4.
+        assert_eq!(parse_redirect_template("http://[::1]").unwrap().path(), "/");
+        // D12 for IPv6: the address is canonicalized before the host check.
+        let long_form = parse_redirect_template("http://[0:0:0:0:0:0:0:1]/oauth/callback").unwrap();
+        assert_eq!(long_form.host_str(), Some("[::1]"));
+        // D11: the explicit default port is dropped for either family.
+        let default_port = parse_redirect_template("http://[::1]:80/oauth/callback").unwrap();
+        assert_eq!(default_port.port(), None);
+        for rejected in [
+            "http://[::1]:8080/oauth/callback",
+            "http://[::2]/oauth/callback",
+            "http://localhost/oauth/callback",
+            "http://user@[::1]/oauth/callback",
+            "http://[::1]/oauth/callback#fragment",
+        ] {
+            assert!(
+                parse_redirect_template(rejected).is_err(),
+                "{rejected} was accepted"
+            );
+        }
+    }
+
     /// `docs/loopback-callback.md`, "Routing a request": a request that
     /// reaches the 16 KiB read threshold without `\r\n\r\n` gets `400` and the
     /// wait continues, even though its path matches. The total is fixed, so
@@ -319,7 +372,6 @@ mod tests {
         let callback_task = tokio::spawn(wait_for_callback(
             listener,
             "/oauth/callback",
-            port,
             CancellationHandle::new(),
         ));
 
@@ -434,12 +486,8 @@ mod tests {
             .unwrap();
         let port = listener.local_addr().unwrap().port();
         let cancellation = CancellationHandle::new();
-        let callback_task: JoinHandle<_> = tokio::spawn(wait_for_callback(
-            listener,
-            "/oauth/callback",
-            port,
-            cancellation,
-        ));
+        let callback_task: JoinHandle<_> =
+            tokio::spawn(wait_for_callback(listener, "/oauth/callback", cancellation));
 
         let unrelated = send_request(port, "/favicon.ico").await;
         assert!(unrelated.starts_with("HTTP/1.1 404"));
@@ -461,7 +509,6 @@ mod tests {
         let callback_task = tokio::spawn(wait_for_callback(
             listener,
             "/oauth/callback",
-            port,
             CancellationHandle::new(),
         ));
 
@@ -517,16 +564,10 @@ mod tests {
         let second_port = second.local_addr().unwrap().port();
         assert_ne!(first_port, second_port);
         let cancellation = CancellationHandle::new();
-        let first_task = tokio::spawn(wait_for_callback(
-            first,
-            "/callback",
-            first_port,
-            cancellation.clone(),
-        ));
+        let first_task = tokio::spawn(wait_for_callback(first, "/callback", cancellation.clone()));
         let second_task = tokio::spawn(wait_for_callback(
             second,
             "/callback",
-            second_port,
             CancellationHandle::new(),
         ));
         let mut stalled = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, first_port))
@@ -574,7 +615,6 @@ mod tests {
         let task = tokio::spawn(wait_for_callback(
             listener,
             "/callback",
-            port,
             CancellationHandle::new(),
         ));
         let mut first = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
@@ -610,7 +650,6 @@ mod tests {
         let callback_task = tokio::spawn(wait_for_callback(
             listener,
             "/oauth/callback",
-            port,
             CancellationHandle::new(),
         ));
         let mut stream = TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
@@ -638,17 +677,99 @@ mod tests {
         ));
     }
 
+    /// `docs/loopback-callback.md`, "Address, port, and redirect URI
+    /// template": `bind_loopback_listener` binds the family the template
+    /// selects.
+    #[tokio::test]
+    async fn bind_loopback_listener_selects_the_address_family_of_the_template() {
+        let ipv4 = bind_loopback_listener(&parse_redirect_template("http://127.0.0.1/cb").unwrap())
+            .await
+            .unwrap();
+        assert!(ipv4.local_addr().unwrap().is_ipv4());
+        let ipv6 = bind_loopback_listener(&parse_redirect_template("http://[::1]/cb").unwrap())
+            .await
+            .unwrap();
+        assert!(ipv6.local_addr().unwrap().is_ipv6());
+    }
+
+    /// RFC 8252 §7.3: an IPv6 listener delivers a matching callback whose
+    /// `Host` header is `[::1]:<port>`, and returns the bracketed callback
+    /// URL for core validation.
+    #[tokio::test]
+    async fn ipv6_listener_delivers_callback_with_bracketed_host() {
+        let listener = TcpListener::bind(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let callback_task = tokio::spawn(wait_for_callback(
+            listener,
+            "/oauth/callback",
+            CancellationHandle::new(),
+        ));
+
+        let response = send_request_v6(port, "/oauth/callback?code=ipv6&state=s").await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let callback = tokio::time::timeout(Duration::from_secs(5), callback_task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            callback.as_str(),
+            format!("http://[::1]:{port}/oauth/callback?code=ipv6&state=s")
+        );
+    }
+
+    /// The IPv6 side of the invalid-Host rule: a `Host` header that is not
+    /// `[::1]:<port>` on a matching path is malformed and terminal, like the
+    /// IPv4 case.
+    #[tokio::test]
+    async fn ipv6_listener_with_a_wrong_host_header_is_terminal() {
+        let listener = TcpListener::bind(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let callback_task = tokio::spawn(wait_for_callback(
+            listener,
+            "/oauth/callback",
+            CancellationHandle::new(),
+        ));
+
+        // The IPv4 authority on an IPv6 listener must not match.
+        let mut stream = TcpStream::connect(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0))
+            .await
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /oauth/callback?code=sample HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        assert!(String::from_utf8(response)
+            .unwrap()
+            .starts_with("HTTP/1.1 400"));
+        assert!(matches!(
+            callback_task.await.unwrap(),
+            Err(WindowsOperationError::Core(
+                AuthError::InvalidAuthorizationResponse(_)
+            ))
+        ));
+    }
+
     #[tokio::test]
     async fn cancellation_stops_the_loopback_callback_wait() {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
-        let port = listener.local_addr().unwrap().port();
         let cancellation = CancellationHandle::new();
         let callback_task = tokio::spawn(wait_for_callback(
             listener,
             "/oauth/callback",
-            port,
             cancellation.clone(),
         ));
         cancellation.cancel();
@@ -666,6 +787,19 @@ mod tests {
             .write_all(
                 format!("GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes(),
             )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8(response).unwrap()
+    }
+
+    async fn send_request_v6(port: u16, target: &str) -> String {
+        let mut stream = TcpStream::connect(SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0))
+            .await
+            .unwrap();
+        stream
+            .write_all(format!("GET {target} HTTP/1.1\r\nHost: [::1]:{port}\r\n\r\n").as_bytes())
             .await
             .unwrap();
         let mut response = Vec::new();

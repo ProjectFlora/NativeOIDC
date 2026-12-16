@@ -18,10 +18,12 @@
   }
 
   @MainActor
-  /// Runs authorization using a loopback callback bound to IPv4 localhost.
+  /// Runs authorization using a loopback callback bound to a localhost
+  /// address: IPv4 `127.0.0.1`, or IPv6 `::1` for an `http://[::1]` template.
   ///
   /// The adapter selects an available port and substitutes it into the
-  /// configured `http://127.0.0.1/...` redirect template.
+  /// configured `http://127.0.0.1/...` or `http://[::1]/...` redirect
+  /// template.
   public final class MacOSAuthorizationAdapter {
     private let openAuthorizationURL: @MainActor @Sendable (URL) async throws -> Void
     private var activeCancellation: FfiCancellationHandle?
@@ -69,7 +71,9 @@
       }
 
       let redirectComponents = try Self.loopbackRedirectComponents(options.redirectUri)
-      let listener = try LoopbackHTTPListener(callbackPath: redirectComponents.percentEncodedPath)
+      let listener = try LoopbackHTTPListener(
+        callbackPath: redirectComponents.percentEncodedPath,
+        bindIPv6: redirectComponents.host == "[::1]")
       let cancellation = FfiCancellationHandle()
       activeCancellation = cancellation
       activeListener = listener
@@ -145,7 +149,8 @@
     private static func loopbackRedirectComponents(_ redirectURI: String) throws -> URLComponents {
       guard var components = URLComponents(string: redirectURI),
         components.scheme == "http",
-        components.host == "127.0.0.1",
+        // `URLComponents.host` spells an IPv6 host with its brackets.
+        components.host == "127.0.0.1" || components.host == "[::1]",
         components.port == nil,
         components.user == nil,
         components.password == nil,
@@ -173,6 +178,9 @@
     private let callbackPath: String
     private let headerTimeout: Duration
     private let maximumConnections: Int
+    /// Whether the listener binds the IPv6 loopback address `::1` instead of
+    /// the IPv4 `127.0.0.1`. Decided by the redirect template's host.
+    private let bindIPv6: Bool
     private let listener: NWListener
     private let queue = DispatchQueue(label: "native-oidc.loopback-listener")
     private var readyContinuation: CheckedContinuation<UInt16, any Error>?
@@ -197,16 +205,18 @@
     init(
       callbackPath: String,
       headerTimeout: Duration = defaultHeaderTimeout,
-      maximumConnections: Int = defaultMaximumConnections
+      maximumConnections: Int = defaultMaximumConnections,
+      bindIPv6: Bool = false
     ) throws {
       precondition(maximumConnections > 0)
       self.callbackPath = callbackPath
       self.headerTimeout = headerTimeout
       self.maximumConnections = maximumConnections
+      self.bindIPv6 = bindIPv6
 
       let parameters = NWParameters.tcp
       parameters.requiredLocalEndpoint = .hostPort(
-        host: .ipv4(.loopback),
+        host: bindIPv6 ? .ipv6(.loopback) : .ipv4(.loopback),
         port: .any
       )
       parameters.acceptLocalOnly = true
@@ -440,7 +450,9 @@
           fail(MacOSAuthorizationAdapterError.invalidLoopbackRedirectURI)
           return
         }
-        let expectedHost = "127.0.0.1:\(boundPort)"
+        // The bound family's authority: `127.0.0.1:<port>` or `[::1]:<port>`.
+        let host = bindIPv6 ? "[::1]" : "127.0.0.1"
+        let expectedHost = "\(host):\(boundPort)"
         let hostHeaders =
           requestHeaders
           .components(separatedBy: "\r\n")
@@ -463,7 +475,7 @@
           )
           return
         }
-        let callbackURI = "http://127.0.0.1:\(boundPort)\(target)"
+        let callbackURI = "http://\(host):\(boundPort)\(target)"
         guard URLComponents(string: callbackURI)?.url != nil else {
           completeCallback(
             .failure(MacOSAuthorizationAdapterError.malformedLoopbackRequest),
