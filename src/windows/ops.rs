@@ -1172,10 +1172,8 @@ mod tests {
 
         assert!(result.is_none());
         let opened = Url::parse(opened.lock().unwrap().as_ref().unwrap()).unwrap();
-        let parameters: std::collections::BTreeMap<_, _> = opened
-            .query_pairs()
-            .into_owned()
-            .collect();
+        let parameters: std::collections::BTreeMap<_, _> =
+            opened.query_pairs().into_owned().collect();
         assert_eq!(
             parameters.get("logout_hint").map(String::as_str),
             Some("user@example.com")
