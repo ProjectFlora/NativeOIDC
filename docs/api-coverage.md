@@ -44,7 +44,7 @@ languages](user-guide.md#supported-application-languages).
 | Serialize / restore | Serde on `AuthenticationState` | `to_json`, `from_json` | Returned JSON / refresh `state` object | Same JSON |
 | Secure persistence | Host | Host | Host | Host |
 | Refresh / extra parameters | `refresh`, `refresh_with_additional_parameters` | `FfiAuthenticationState::refresh` with parameters | `native_oidc_windows_refresh`, JSON parameters | `RefreshAsync` |
-| Prepare end-session | `EndSessionRequest::{new,with_id_token_hint,with_post_logout_redirect_uri,begin}` | `begin_end_session`, `FfiEndSessionOptions` | `native_oidc_windows_end_session` | `EndSessionAsync` |
+| Prepare end-session | `EndSessionRequest::{new,with_id_token_hint,with_logout_hint,with_ui_locales,with_post_logout_redirect_uri,begin}` | `begin_end_session`, `FfiEndSessionOptions` | `native_oidc_windows_end_session` | `EndSessionAsync` |
 | Logout URL / callback | `EndSessionSession::{end_session_url,parse_redirect}` | Same methods on `FfiEndSessionSession` | Integrated browser/loopback | Integrated browser/loopback |
 | Logout browser lifecycle | Host | Host; authorization adapters have no logout method | Integrated | Integrated |
 | Logout response | `EndSessionResponse::{state,additional_parameters}` | `FfiEndSessionResponse` record | Result JSON | Result JSON |
@@ -107,11 +107,11 @@ The test IDs below live in `SwiftTests/NativeOIDCTests/NativeOIDCTests.swift` an
 | Discovery (D) | D1–D7 | `FfiServiceConfiguration.discover` |
 | Revocation (R) | R1–R7 | `NativeOIDC.revoke` |
 | Registration (G) | G1–G7 | `NativeOIDC.registerPublicClient` |
-| End session (E) | E1–E5 | `NativeOIDC.beginEndSession`, `FfiEndSessionSession.parseRedirect` |
+| End session (E) | E1–E6 | `NativeOIDC.beginEndSession`, `FfiEndSessionSession.parseRedirect` |
 | State JSON (S) | S1–S3 | `FfiAuthenticationState.fromJson`, `FfiAuthenticationState.toJson`, `FfiAuthenticationState.idTokenClaims` |
 | Cancellation (C) | C1–C5 | in-flight `FfiCancellationHandle` cancellation of `discover`, `revoke`, `registerPublicClient`, and `refresh` |
 
-Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
+Success paths: D1, R1, R2, G1, E1, E6, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the end-session `logout_hint` and `ui_locales` query values, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
 
 ### `FfiError` variants
 
@@ -151,11 +151,11 @@ so the JVM unit tests cannot load it.
 | Discovery (D) | D1–D7 | `FfiServiceConfiguration.discover` |
 | Revocation (R) | R1–R7 | `revoke` |
 | Registration (G) | G1–G7 | `registerPublicClient` |
-| End session (E) | E1–E5 | `beginEndSession`, `FfiEndSessionSession.parseRedirect` |
+| End session (E) | E1–E6 | `beginEndSession`, `FfiEndSessionSession.parseRedirect` |
 | State JSON (S) | S1–S3 | `FfiAuthenticationState.fromJson`, `FfiAuthenticationState.toJson`, `FfiAuthenticationState.idTokenClaims` |
 | Cancellation (C) | C1–C5 | in-flight `FfiCancellationHandle` cancellation of `discover`, `revoke`, `registerPublicClient`, and `refresh` |
 
-Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
+Success paths: D1, R1, R2, G1, E1, E6, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the end-session `logout_hint` and `ui_locales` query values, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
 
 ### `FfiException` variants
 

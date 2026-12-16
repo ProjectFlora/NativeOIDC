@@ -2400,7 +2400,7 @@ public func FfiConverterTypeFfiClientRegistrationResponse_lift(_ buf: RustBuffer
  * Inputs for an OpenID Connect RP-Initiated Logout request.
  *
  * The exported `Debug` and `Display` forms print the length of
- * `id_token_hint`, not its value.
+ * `id_token_hint` and `logout_hint`, not their values.
  */
 public struct FfiEndSessionOptions: Equatable, Hashable, CustomDebugStringConvertible, CustomStringConvertible {
     /**
@@ -2415,6 +2415,14 @@ public struct FfiEndSessionOptions: Equatable, Hashable, CustomDebugStringConver
      * Optional callback URI; when set, a random state is validated on return.
      */
     public var postLogoutRedirectUri: String?
+    /**
+     * Optional hint about the end-user.
+     */
+    public var logoutHint: String?
+    /**
+     * Optional space-separated list of preferred user-interface locales.
+     */
+    public var uiLocales: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2427,10 +2435,18 @@ public struct FfiEndSessionOptions: Equatable, Hashable, CustomDebugStringConver
          */idTokenHint: String?, 
         /**
          * Optional callback URI; when set, a random state is validated on return.
-         */postLogoutRedirectUri: String?) {
+         */postLogoutRedirectUri: String?, 
+        /**
+         * Optional hint about the end-user.
+         */logoutHint: String? = nil, 
+        /**
+         * Optional space-separated list of preferred user-interface locales.
+         */uiLocales: String? = nil) {
         self.clientId = clientId
         self.idTokenHint = idTokenHint
         self.postLogoutRedirectUri = postLogoutRedirectUri
+        self.logoutHint = logoutHint
+        self.uiLocales = uiLocales
     }
 
     
@@ -2473,7 +2489,9 @@ public struct FfiConverterTypeFfiEndSessionOptions: FfiConverterRustBuffer {
             try FfiEndSessionOptions(
                 clientId: FfiConverterString.read(from: &buf), 
                 idTokenHint: FfiConverterOptionString.read(from: &buf), 
-                postLogoutRedirectUri: FfiConverterOptionString.read(from: &buf)
+                postLogoutRedirectUri: FfiConverterOptionString.read(from: &buf), 
+                logoutHint: FfiConverterOptionString.read(from: &buf), 
+                uiLocales: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -2481,6 +2499,8 @@ public struct FfiConverterTypeFfiEndSessionOptions: FfiConverterRustBuffer {
         FfiConverterString.write(value.clientId, into: &buf)
         FfiConverterOptionString.write(value.idTokenHint, into: &buf)
         FfiConverterOptionString.write(value.postLogoutRedirectUri, into: &buf)
+        FfiConverterOptionString.write(value.logoutHint, into: &buf)
+        FfiConverterOptionString.write(value.uiLocales, into: &buf)
     }
 }
 

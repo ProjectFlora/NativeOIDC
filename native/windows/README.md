@@ -168,11 +168,14 @@ The endpoint must use HTTPS:
   "token_endpoint": "https://issuer.example/token",
   "end_session_endpoint": "https://issuer.example/endsession",
   "client_id": "native-client",
-  "id_token_hint": "current-id-token"
+  "id_token_hint": "current-id-token",
+  "logout_hint": "user@example.com",
+  "ui_locales": "en-US de-DE"
 }
 ```
 
-`id_token_hint` is optional. Without `post_logout_redirect_uri`, the adapter
+`id_token_hint`, `logout_hint`, and `ui_locales` are optional. Without
+`post_logout_redirect_uri`, the adapter
 opens the system browser and returns success with an empty value. With a
 portless `http://127.0.0.1` `post_logout_redirect_uri`, it chooses an available
 port, opens the browser, and validates the returned state on a loopback

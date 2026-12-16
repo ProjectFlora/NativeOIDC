@@ -816,6 +816,34 @@ final class NativeOIDCTests: XCTestCase {
         }
     }
 
+    // #268 review: the E-series tests above leave logoutHint and uiLocales
+    // unset, so a dropped forwarding branch would go unnoticed. This case
+    // supplies both options and checks the decoded query values.
+    func testE6() async throws {
+        let config = try FfiServiceConfiguration(authorizationEndpoint: "https://idp.example/authorize", tokenEndpoint: "https://idp.example/token")
+            .withEndSessionEndpoint(endpoint: "https://idp.example/logout")
+
+        let options = FfiEndSessionOptions(
+            clientId: "c1",
+            idTokenHint: nil,
+            postLogoutRedirectUri: nil,
+            logoutHint: "user@example.com",
+            uiLocales: "en-US de-DE"
+        )
+
+        let session = try NativeOIDC.beginEndSession(configuration: config, options: options)
+        let url = session.endSessionUrl()
+        // Compare the exact query fields: substring matching would accept
+        // logout_hint=user@example.com.org or ui_locales=en-US.
+        let urlComponents = try XCTUnwrap(URLComponents(string: url))
+        let query = try XCTUnwrap(urlComponents.queryItems)
+        XCTAssertEqual(query.filter { $0.name == "logout_hint" }.map(\.value), ["user@example.com"])
+        // URLComponents.queryItems leaves the form-encoding "+" for a space
+        // as-is (unlike Uri.getQueryParameter on Android), so decode it here.
+        let uiLocales = try XCTUnwrap(query.first { $0.name == "ui_locales" }?.value)
+        XCTAssertEqual(uiLocales.replacingOccurrences(of: "+", with: " "), "en-US de-DE")
+    }
+
     // MARK: - Authentication State JSON (S)
 
     func testS1() async throws {

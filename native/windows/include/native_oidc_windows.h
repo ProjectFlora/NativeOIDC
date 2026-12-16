@@ -76,7 +76,8 @@ native_oidc_windows_refresh(
 /*
  * Blocks while ending the session. Pass UTF-8 JSON with either issuer
  * discovery or authorization_endpoint, token_endpoint, and
- * end_session_endpoint, plus client_id; id_token_hint is optional. With
+ * end_session_endpoint, plus client_id; id_token_hint, logout_hint, and
+ * ui_locales are optional. With
  * post_logout_redirect_uri, an unported http://127.0.0.1 URI: an available
  * port is chosen, the system browser is opened, and the returned state is
  * validated on a loopback callback. The success value is the validated
