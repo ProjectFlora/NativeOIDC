@@ -124,7 +124,11 @@ tasks.configureEach {
         dependsOn(buildAndroidRustLibraries)
     }
     // AGP does not infer this dependency from the resources source directory.
-    if (name == "processReleaseJavaRes") {
+    // AGP 9 replaced processReleaseJavaRes with a compress/merge pipeline
+    // (Issue #429): compressReleaseJavaRes reads the source-set resource
+    // directories and packages them into the variant's Java resources, so it
+    // is the task the notices must be generated before.
+    if (name == "compressReleaseJavaRes") {
         dependsOn(generateLicenseNotices)
     }
     // The published sources and javadoc jars read the generated bindings.
