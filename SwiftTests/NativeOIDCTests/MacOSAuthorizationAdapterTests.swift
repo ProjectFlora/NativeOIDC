@@ -637,6 +637,43 @@
       }
     }
 
+    /// The adapter-level IPv6 check (RFC 8252 §7.3): an `http://[::1]`
+    /// template must actually bind the listener on `::1`. The browser hook
+    /// connects to the advertised `[::1]:<port>` over IPv6 and sends a
+    /// matching callback with a mismatched state, so `authorize` fails in
+    /// the core callback validation. A binding regression (the URI
+    /// advertises `[::1]` while the listener stays IPv4) makes the hook's
+    /// connect fail immediately, or its bounded `readResponse` throw, so
+    /// the test fails instead of hanging.
+    @MainActor
+    func testIPv6RedirectTemplateBindsListenerAndReachesCoreValidation() async throws {
+      let adapter = MacOSAuthorizationAdapter { url in
+        let redirect = try Self.redirectURI(in: url)
+        let port = try XCTUnwrap(URLComponents(string: redirect)?.port)
+        let socket = try Self.openSocketIPv6(
+          port: UInt16(port),
+          request:
+            "GET /oauth/callback?code=c&state=another-operation HTTP/1.1\r\nHost: [::1]:\(port)\r\n\r\n"
+        )
+        defer { Darwin.close(socket) }
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(response.hasPrefix("HTTP/1.1 200"), "response was: \(response)")
+      }
+      do {
+        _ = try await adapter.authorize(
+          configuration: try Self.unreachableConfiguration(),
+          options: Self.authorizationOptions(redirectURI: "http://[::1]/oauth/callback"),
+          transport: URLSessionNativeHttpTransport())
+        XCTFail("a state-mismatched IPv6 callback was accepted")
+      } catch FfiError.InvalidResponse {
+        // The callback passed through the IPv6 listener and reached the core
+        // callback validation.
+      } catch {
+        XCTFail("expected FfiError.InvalidResponse, got \(error)")
+        throw error
+      }
+    }
+
     /// The rejected forms the specification lists, plus the macOS side of
     /// D11 (explicit default port) and D12 (another spelling of 127.0.0.1).
     /// Each is rejected before the listener starts, so the browser is never

@@ -561,34 +561,54 @@ mod tests {
             authorization_response_iss_required: false,
         };
         let runtime = tokio::runtime::Handle::current();
-        let state = authorize_with_browser(request, CancellationHandle::new(), move |url| {
-            let redirect = url
-                .query_pairs()
-                .find_map(|(name, value)| (name == "redirect_uri").then_some(value.into_owned()))
-                .unwrap();
-            // The port-substituted redirect URI keeps the bracketed IPv6 host.
-            assert!(redirect.starts_with("http://[::1]:"), "{redirect}");
-            let state = url
-                .query_pairs()
-                .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
-                .unwrap();
-            let mut callback = Url::parse(&redirect).unwrap();
-            callback
-                .query_pairs_mut()
-                .append_pair("code", "authorization-code")
-                .append_pair("state", &state);
-            runtime.spawn(async move {
-                let target = format!(
-                    "{}?{}",
-                    callback.path(),
-                    callback.query().expect("callback has query parameters")
-                );
-                let _ = send_request_v6(callback.port().unwrap(), &target).await;
-            });
-            Ok(())
-        })
+        // Retain the callback sender: a connection failure panics inside it,
+        // and awaiting the handle below turns that panic into a test failure
+        // instead of a detached task's problem. The timeout bounds the wait
+        // so a binding regression (the listener advertised as [::1] but
+        // bound to IPv4) fails the test instead of hanging the suite.
+        let sender: std::sync::Arc<std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sender_for_closure = sender.clone();
+        let state = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            authorize_with_browser(request, CancellationHandle::new(), move |url| {
+                let redirect = url
+                    .query_pairs()
+                    .find_map(|(name, value)| {
+                        (name == "redirect_uri").then_some(value.into_owned())
+                    })
+                    .unwrap();
+                // The port-substituted redirect URI keeps the bracketed IPv6 host.
+                assert!(redirect.starts_with("http://[::1]:"), "{redirect}");
+                let state = url
+                    .query_pairs()
+                    .find_map(|(name, value)| (name == "state").then_some(value.into_owned()))
+                    .unwrap();
+                let mut callback = Url::parse(&redirect).unwrap();
+                callback
+                    .query_pairs_mut()
+                    .append_pair("code", "authorization-code")
+                    .append_pair("state", &state);
+                *sender_for_closure.lock().unwrap() = Some(runtime.spawn(async move {
+                    let target = format!(
+                        "{}?{}",
+                        callback.path(),
+                        callback.query().expect("callback has query parameters")
+                    );
+                    let _ = send_request_v6(callback.port().unwrap(), &target).await;
+                }));
+                Ok(())
+            }),
+        )
         .await
+        .expect("authorization timed out waiting for the IPv6 callback")
         .unwrap();
+        let sender_task = sender
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the browser hook sent no callback");
+        sender_task.await.unwrap();
         provider_task.await.unwrap();
         assert_eq!(state.token_response().access_token, "access");
     }
