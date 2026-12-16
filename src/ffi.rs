@@ -942,7 +942,7 @@ pub async fn register_public_client(
 /// Inputs for an OpenID Connect RP-Initiated Logout request.
 ///
 /// The exported `Debug` and `Display` forms print the length of
-/// `id_token_hint`, not its value.
+/// `id_token_hint` and `logout_hint`, not their values.
 #[derive(uniffi::Record)]
 #[uniffi::export(Debug, Display)]
 pub struct FfiEndSessionOptions {
@@ -952,6 +952,12 @@ pub struct FfiEndSessionOptions {
     pub id_token_hint: Option<String>,
     /// Optional callback URI; when set, a random state is validated on return.
     pub post_logout_redirect_uri: Option<String>,
+    /// Optional hint about the end-user.
+    #[uniffi(default)]
+    pub logout_hint: Option<String>,
+    /// Optional space-separated list of preferred user-interface locales.
+    #[uniffi(default)]
+    pub ui_locales: Option<String>,
 }
 
 impl fmt::Debug for FfiEndSessionOptions {
@@ -960,6 +966,8 @@ impl fmt::Debug for FfiEndSessionOptions {
             .field("client_id", &self.client_id)
             .field("id_token_hint", &redacted_option(&self.id_token_hint))
             .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .field("logout_hint", &redacted_option(&self.logout_hint))
+            .field("ui_locales", &self.ui_locales)
             .finish()
     }
 }
@@ -1022,6 +1030,12 @@ pub fn begin_end_session(
     let mut request = EndSessionRequest::new(&configuration.inner, options.client_id)?;
     if let Some(id_token_hint) = options.id_token_hint {
         request = request.with_id_token_hint(id_token_hint)?;
+    }
+    if let Some(logout_hint) = options.logout_hint {
+        request = request.with_logout_hint(logout_hint)?;
+    }
+    if let Some(ui_locales) = options.ui_locales {
+        request = request.with_ui_locales(ui_locales)?;
     }
     if let Some(redirect_uri) = options.post_logout_redirect_uri {
         request = request
@@ -2366,18 +2380,26 @@ mod tests {
     }
 
     #[test]
-    fn end_session_options_string_forms_redact_id_token_hint() {
+    fn end_session_options_string_forms_redact_id_token_hint_and_logout_hint() {
         let options = FfiEndSessionOptions {
             client_id: "native-client".into(),
             id_token_hint: Some("secret.id.token".into()),
             post_logout_redirect_uri: Some("com.example.app:/logout".into()),
+            logout_hint: Some("user@example.com".into()),
+            ui_locales: Some("en-US".into()),
         };
         let expected = [
             "client_id: \"native-client\"",
             "id_token_hint: Some(<redacted, 15 chars>)",
             "post_logout_redirect_uri: Some(\"com.example.app:/logout\")",
+            "logout_hint: Some(<redacted, 16 chars>)",
+            "ui_locales: Some(\"en-US\")",
         ];
-        assert_redacted(&format!("{options:?}"), &["secret.id.token"], &expected);
+        assert_redacted(
+            &format!("{options:?}"),
+            &["secret.id.token", "user@example.com"],
+            &expected,
+        );
         assert_eq!(options.to_string(), format!("{options:?}"));
     }
 
