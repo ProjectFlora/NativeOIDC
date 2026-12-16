@@ -558,10 +558,10 @@ tokens or provider text, and some of their string forms print them:
 | Value | Contains | What prints it |
 | --- | --- | --- |
 | UniFFI `FfiTokenResponse` | Access, refresh, and ID tokens | Field access; Swift `dump` and `Mirror`; Kotlin `componentN()`. `toString()`, `description`, and `debugDescription` are redacted (see below) |
-| UniFFI `FfiEndSessionOptions`, `FfiRegistrationOptions` | ID Token hint, initial access token | Same as `FfiTokenResponse` |
+| UniFFI `FfiEndSessionOptions`, `FfiRegistrationOptions` | ID Token hint, logout hint, initial access token | Same as `FfiTokenResponse` |
 | End-session URL (Rust and UniFFI `end_session_url`) | ID Token hint, as the `id_token_hint` query parameter | The URL itself |
 | State JSON (`to_json`, Windows authorization and refresh results, the Windows refresh request) | Tokens and nonce | The JSON itself |
-| Windows revocation and end-session request JSON | The token to revoke, the ID Token hint | The JSON itself |
+| Windows revocation and end-session request JSON | The token to revoke, the ID Token hint, the logout hint | The JSON itself |
 | Request and response bodies in a host HTTP transport | Authorization code, PKCE verifier, tokens | The bytes themselves |
 | UniFFI `FfiError` | Provider error code and description, transport text | Kotlin `FfiException.message`; Swift `dump` and `Mirror`. The other string forms print the code and transport text but not the description (see below) |
 | Rust `AuthError` | Provider error code and description, transport text | `Debug` (`{:?}`) prints all of them; `Display` leaves out the provider description but prints the error code and transport text |

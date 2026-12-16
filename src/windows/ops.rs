@@ -320,6 +320,12 @@ where
     if let Some(id_token_hint) = request.id_token_hint {
         end_session_request = end_session_request.with_id_token_hint(id_token_hint)?;
     }
+    if let Some(logout_hint) = request.logout_hint {
+        end_session_request = end_session_request.with_logout_hint(logout_hint)?;
+    }
+    if let Some(ui_locales) = request.ui_locales {
+        end_session_request = end_session_request.with_ui_locales(ui_locales)?;
+    }
     let Some(redirect_template) = redirect_template else {
         let session = end_session_request.begin()?;
         open_browser(session.end_session_url())?;
@@ -1098,6 +1104,8 @@ mod tests {
             end_session_endpoint: None,
             client_id: "native-client".to_owned(),
             id_token_hint: None,
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: None,
         };
 
@@ -1118,6 +1126,8 @@ mod tests {
             end_session_endpoint: Some("https://issuer.example/endsession".to_owned()),
             client_id: "native-client".to_owned(),
             id_token_hint: Some("id-token-hint".to_owned()),
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: None,
         };
 
@@ -1138,6 +1148,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn end_session_sends_logout_hint_and_ui_locales() {
+        let opened = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+        let opened_for_browser = opened.clone();
+        let request = WindowsEndSessionRequest {
+            issuer: None,
+            authorization_endpoint: Some("https://issuer.example/authorize".to_owned()),
+            token_endpoint: Some("https://issuer.example/token".to_owned()),
+            end_session_endpoint: Some("https://issuer.example/endsession".to_owned()),
+            client_id: "native-client".to_owned(),
+            id_token_hint: None,
+            logout_hint: Some("user@example.com".to_owned()),
+            ui_locales: Some("en-US de-DE".to_owned()),
+            post_logout_redirect_uri: None,
+        };
+
+        let result = end_session_with_browser(request, CancellationHandle::new(), move |url| {
+            *opened_for_browser.lock().unwrap() = Some(url.as_str().to_owned());
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        assert!(result.is_none());
+        let opened = Url::parse(opened.lock().unwrap().as_ref().unwrap()).unwrap();
+        let parameters: std::collections::BTreeMap<_, _> = opened
+            .query_pairs()
+            .into_owned()
+            .collect();
+        assert_eq!(
+            parameters.get("logout_hint").map(String::as_str),
+            Some("user@example.com")
+        );
+        assert_eq!(
+            parameters.get("ui_locales").map(String::as_str),
+            Some("en-US de-DE")
+        );
+    }
+
+    #[tokio::test]
     async fn end_session_with_redirect_validates_callback() {
         let opened = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
         let opened_for_browser = opened.clone();
@@ -1148,6 +1197,8 @@ mod tests {
             end_session_endpoint: Some("https://issuer.example/endsession".to_owned()),
             client_id: "native-client".to_owned(),
             id_token_hint: None,
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: Some("http://127.0.0.1/logout/callback".to_owned()),
         };
         let runtime = tokio::runtime::Handle::current();
@@ -1208,6 +1259,8 @@ mod tests {
             end_session_endpoint: None,
             client_id: "native-client".to_owned(),
             id_token_hint: None,
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: Some("http://localhost/logout/callback".to_owned()),
         };
 
@@ -1534,6 +1587,8 @@ mod tests {
             end_session_endpoint: None,
             client_id: "native-client".to_owned(),
             id_token_hint: None,
+            logout_hint: None,
+            ui_locales: None,
             post_logout_redirect_uri: None,
         };
 

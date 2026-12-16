@@ -89,6 +89,10 @@ pub(super) struct WindowsEndSessionRequest {
     #[serde(default)]
     pub(super) id_token_hint: Option<String>,
     #[serde(default)]
+    pub(super) logout_hint: Option<String>,
+    #[serde(default)]
+    pub(super) ui_locales: Option<String>,
+    #[serde(default)]
     pub(super) post_logout_redirect_uri: Option<String>,
 }
 
@@ -288,6 +292,33 @@ mod tests {
         )
         .unwrap();
         assert!(!without.authorization_response_iss_required);
+    }
+
+    #[test]
+    fn end_session_request_json_reads_logout_hint_and_ui_locales_with_defaults() {
+        let with: WindowsEndSessionRequest = serde_json::from_str(
+            r#"{
+                "end_session_endpoint":"https://issuer.example/endsession",
+                "client_id":"client",
+                "logout_hint":"user@example.com",
+                "ui_locales":"en-US de-DE"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(with.logout_hint.as_deref(), Some("user@example.com"));
+        assert_eq!(with.ui_locales.as_deref(), Some("en-US de-DE"));
+
+        // Request JSON from an older caller, without the keys, keeps working:
+        // neither parameter is sent.
+        let without: WindowsEndSessionRequest = serde_json::from_str(
+            r#"{
+                "end_session_endpoint":"https://issuer.example/endsession",
+                "client_id":"client"
+            }"#,
+        )
+        .unwrap();
+        assert!(without.logout_hint.is_none());
+        assert!(without.ui_locales.is_none());
     }
 
     #[test]

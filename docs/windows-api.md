@@ -75,7 +75,7 @@ removed.
 | --- | --- | --- |
 | Authorize | `client_id`, `redirect_uri`, `scopes` | `max_age_seconds`, `additional_parameters`, `additional_token_parameters`, `trusted_audiences`, `authorization_response_iss_required` |
 | Refresh | `client_id`, `state` (JSON object, not a JSON-encoded string) | `additional_parameters`, `trusted_audiences` |
-| End-session | `client_id` | `end_session_endpoint`, `id_token_hint`, `post_logout_redirect_uri` |
+| End-session | `client_id` | `end_session_endpoint`, `id_token_hint`, `logout_hint`, `ui_locales`, `post_logout_redirect_uri` |
 | Revoke | `client_id`, `token` | `revocation_endpoint`, `token_type_hint` (`access_token` or `refresh_token`) |
 
 Parameter arrays contain `{ "name": "...", "value": "..." }` objects.

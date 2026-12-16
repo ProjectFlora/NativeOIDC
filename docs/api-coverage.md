@@ -44,7 +44,7 @@ languages](user-guide.md#supported-application-languages).
 | Serialize / restore | Serde on `AuthenticationState` | `to_json`, `from_json` | Returned JSON / refresh `state` object | Same JSON |
 | Secure persistence | Host | Host | Host | Host |
 | Refresh / extra parameters | `refresh`, `refresh_with_additional_parameters` | `FfiAuthenticationState::refresh` with parameters | `native_oidc_windows_refresh`, JSON parameters | `RefreshAsync` |
-| Prepare end-session | `EndSessionRequest::{new,with_id_token_hint,with_post_logout_redirect_uri,begin}` | `begin_end_session`, `FfiEndSessionOptions` | `native_oidc_windows_end_session` | `EndSessionAsync` |
+| Prepare end-session | `EndSessionRequest::{new,with_id_token_hint,with_logout_hint,with_ui_locales,with_post_logout_redirect_uri,begin}` | `begin_end_session`, `FfiEndSessionOptions` | `native_oidc_windows_end_session` | `EndSessionAsync` |
 | Logout URL / callback | `EndSessionSession::{end_session_url,parse_redirect}` | Same methods on `FfiEndSessionSession` | Integrated browser/loopback | Integrated browser/loopback |
 | Logout browser lifecycle | Host | Host; authorization adapters have no logout method | Integrated | Integrated |
 | Logout response | `EndSessionResponse::{state,additional_parameters}` | `FfiEndSessionResponse` record | Result JSON | Result JSON |
