@@ -559,7 +559,7 @@ tokens or provider text, and some of their string forms print them:
 | --- | --- | --- |
 | UniFFI `FfiTokenResponse` | Access, refresh, and ID tokens | Field access; Swift `dump` and `Mirror`; Kotlin `componentN()`. `toString()`, `description`, and `debugDescription` are redacted (see below) |
 | UniFFI `FfiEndSessionOptions`, `FfiRegistrationOptions` | ID Token hint, logout hint, initial access token | Same as `FfiTokenResponse` |
-| End-session URL (Rust and UniFFI `end_session_url`) | ID Token hint, as the `id_token_hint` query parameter | The URL itself |
+| End-session URL (Rust and UniFFI `end_session_url`) | ID Token hint, as the `id_token_hint` query parameter; logout hint, as the `logout_hint` query parameter | The URL itself |
 | State JSON (`to_json`, Windows authorization and refresh results, the Windows refresh request) | Tokens and nonce | The JSON itself |
 | Windows revocation and end-session request JSON | The token to revoke, the ID Token hint, the logout hint | The JSON itself |
 | Request and response bodies in a host HTTP transport | Authorization code, PKCE verifier, tokens | The bytes themselves |
