@@ -1,16 +1,24 @@
 # Validates a Windows release package (native-oidc-windows-<version>.zip)
 # by building and running the C++ and .NET consumers against it.
 #
+# -Architecture selects the consumer architecture: x64 (the default, what the
+# release packages ship) or arm64 (the Issue #68 trial), used for the mock
+# provider and consumer runtime identifiers and the CMake platform.
 # -RequireAuthenticodeSignature also requires a valid, timestamped
 # Authenticode signature on the packaged native_oidc.dll, checked with
 # scripts/check-authenticode-signature.ps1 before any consumer is built;
 # -ExpectedSigner is passed on to that check. Releases are not signed yet
 # (Issue #258), so no workflow passes the switch until signing is enabled.
+# -KeepWorkDir keeps the temporary build directory (normally removed) so a
+# caller can inspect the built consumers, for example their PE architecture.
 param(
     [Parameter(Mandatory = $true)]
     [string]$Package,
+    [ValidateSet("x64", "arm64")]
+    [string]$Architecture = "x64",
     [switch]$RequireAuthenticodeSignature,
-    [string]$ExpectedSigner
+    [string]$ExpectedSigner,
+    [switch]$KeepWorkDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,6 +73,9 @@ function Invoke-ConsumerWithMockProvider {
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $fixture = Join-Path $repoRoot "native/consumer-smoke/windows"
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("native-oidc-release-consumer-" + [guid]::NewGuid())
+# The .NET runtime identifier and the CMake platform name for -Architecture.
+$runtimeIdentifier = "win-$Architecture"
+$cmakePlatform = if ($Architecture -eq "arm64") { "ARM64" } else { "x64" }
 
 try {
     Expand-Archive -Path $Package -DestinationPath $workDir
@@ -90,13 +101,13 @@ try {
     $mockBuild = Join-Path $workDir "mock-provider-build"
     dotnet build (Join-Path $fixture "mock-provider/NativeOidcMockProvider.csproj") `
         --configuration Release `
-        --runtime win-x64 --self-contained true `
+        --runtime $runtimeIdentifier --self-contained true `
         "--output=$mockBuild"
     if ($LASTEXITCODE -ne 0) { throw "Mock provider build failed: $LASTEXITCODE" }
     $mockProvider = Join-Path $mockBuild "NativeOidcMockProvider.exe"
 
     $cppBuild = Join-Path $workDir "cpp-build"
-    cmake -S (Join-Path $fixture "cpp") -B $cppBuild -A x64 "-DNATIVE_OIDC_PACKAGE=$($packageRoot.FullName)"
+    cmake -S (Join-Path $fixture "cpp") -B $cppBuild -A $cmakePlatform "-DNATIVE_OIDC_PACKAGE=$($packageRoot.FullName)"
     if ($LASTEXITCODE -ne 0) { throw "C++ consumer configure failed: $LASTEXITCODE" }
     cmake --build $cppBuild --config Release
     if ($LASTEXITCODE -ne 0) { throw "C++ consumer build failed: $LASTEXITCODE" }
@@ -115,7 +126,7 @@ try {
     $dotnetBuild = Join-Path $workDir "dotnet-build"
     dotnet build (Join-Path $fixture "dotnet/NativeOidcReleaseConsumer.csproj") `
         --configuration Release `
-        --runtime win-x64 --self-contained true `
+        --runtime $runtimeIdentifier --self-contained true `
         "--property:NativeOidcPackage=$($packageRoot.FullName)" `
         "--output=$dotnetBuild"
     if ($LASTEXITCODE -ne 0) { throw ".NET consumer build failed: $LASTEXITCODE" }
@@ -129,7 +140,7 @@ try {
     $dotnetGuideBuild = Join-Path $workDir "dotnet-guide-build"
     dotnet build (Join-Path $dotnetGuide "examples/NativeOidcGuideExamples.csproj") `
         --configuration Release `
-        --runtime win-x64 --self-contained true `
+        --runtime $runtimeIdentifier --self-contained true `
         "--property:NativeOidcPackage=$($packageRoot.FullName)" `
         "--output=$dotnetGuideBuild"
     if ($LASTEXITCODE -ne 0) { throw ".NET guide examples build failed: $LASTEXITCODE" }
@@ -138,10 +149,12 @@ try {
         -ProviderArguments @("dotnet-guide")
     dotnet build (Join-Path $dotnetGuide "app/NativeOidcGuideApp.csproj") `
         --configuration Release `
-        --runtime win-x64 --self-contained true `
+        --runtime $runtimeIdentifier --self-contained true `
         "--property:NativeOidcPackage=$($packageRoot.FullName)" `
         "--output=$(Join-Path $workDir "dotnet-guide-app-build")"
     if ($LASTEXITCODE -ne 0) { throw ".NET guide application build failed: $LASTEXITCODE" }
 } finally {
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $workDir
+    if (-not $KeepWorkDir) {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $workDir
+    }
 }
