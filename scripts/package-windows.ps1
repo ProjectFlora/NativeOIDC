@@ -4,9 +4,15 @@
 # the same Rust toolchain); the package takes its notices from
 # target/licenses/. Fails when the DLL's version resource does not name
 # NativeOIDC at the crate version.
+#
+# -Architecture selects the MSVC target: x64 (the default, what the release
+# packages build) or arm64 (the Issue #68 trial). The package layout is the
+# same either way; one archive holds one architecture.
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Package
+    [string]$Package,
+    [ValidateSet("x64", "arm64")]
+    [string]$Architecture = "x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,9 +27,13 @@ try {
         }
     }
 
-    cargo build --locked --release --lib --target x86_64-pc-windows-msvc
+    $targetTriple = switch ($Architecture) {
+        "x64" { "x86_64-pc-windows-msvc" }
+        "arm64" { "aarch64-pc-windows-msvc" }
+    }
+    cargo build --locked --release --lib --target $targetTriple
     if ($LASTEXITCODE -ne 0) { throw "Windows release build failed: $LASTEXITCODE" }
-    $target = "target/x86_64-pc-windows-msvc/release"
+    $target = "target/$targetTriple/release"
 
     # The version resource that build.rs links into the DLL (Issue #258):
     # code signing services check the product name and version of signed
