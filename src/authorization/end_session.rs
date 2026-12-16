@@ -341,20 +341,27 @@ mod tests {
             ))
         ));
 
-        let endpoint_with_reserved_query = configuration
-            .with_end_session_endpoint(
-                Url::parse(
-                    "https://issuer.example/logout?state=attacker&logout_hint=attacker&ui_locales=attacker",
+        // Each reserved parameter must be rejected on its own: one URL
+        // listing all of them would still pass if a single key were removed
+        // from the reserved list, because the others would keep the endpoint
+        // invalid.
+        for reserved in ["state", "logout_hint", "ui_locales"] {
+            let endpoint_with_reserved_query = configuration
+                .clone()
+                .with_end_session_endpoint(
+                    Url::parse(&format!(
+                        "https://issuer.example/logout?{reserved}=attacker"
+                    ))
+                    .unwrap(),
                 )
-                .unwrap(),
-            )
-            .unwrap();
-        assert!(matches!(
-            EndSessionRequest::new(&endpoint_with_reserved_query, "native-client"),
-            Err(AuthError::InvalidInput(
-                "end-session endpoint query contains a reserved parameter"
-            ))
-        ));
+                .unwrap();
+            assert!(matches!(
+                EndSessionRequest::new(&endpoint_with_reserved_query, "native-client"),
+                Err(AuthError::InvalidInput(
+                    "end-session endpoint query contains a reserved parameter"
+                ))
+            ));
+        }
     }
 
     #[test]

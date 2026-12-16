@@ -1028,6 +1028,47 @@ class UniFfiOperationCoverageTest {
         }
     }
 
+    // #268 review: the E-series tests above leave logoutHint and uiLocales
+    // unset, so a dropped forwarding branch would go unnoticed. This case
+    // supplies both options and checks the decoded query values.
+    @Test
+    fun testE6() {
+        val config =
+            FfiServiceConfiguration(IDP_AUTHORIZE, IDP_TOKEN)
+                .withEndSessionEndpoint(IDP_LOGOUT)
+        try {
+            val session =
+                beginEndSession(
+                    config,
+                    FfiEndSessionOptions(
+                        clientId = "c1",
+                        idTokenHint = null,
+                        postLogoutRedirectUri = null,
+                        logoutHint = "user@example.com",
+                        uiLocales = "en-US de-DE",
+                    ),
+                )
+            try {
+                val url = session.endSessionUrl()
+                // Compare the exact query fields: substring matching would
+                // accept logout_hint=user@example.com.org or ui_locales=en-US.
+                val uri = Uri.parse(url)
+                assertEquals(
+                    "user@example.com",
+                    uri.getQueryParameter("logout_hint"),
+                )
+                assertEquals(
+                    "en-US de-DE",
+                    uri.getQueryParameter("ui_locales"),
+                )
+            } finally {
+                session.close()
+            }
+        } finally {
+            config.close()
+        }
+    }
+
     // MARK: - Authentication State JSON (S)
 
     @Test

@@ -107,11 +107,11 @@ The test IDs below live in `SwiftTests/NativeOIDCTests/NativeOIDCTests.swift` an
 | Discovery (D) | D1–D7 | `FfiServiceConfiguration.discover` |
 | Revocation (R) | R1–R7 | `NativeOIDC.revoke` |
 | Registration (G) | G1–G7 | `NativeOIDC.registerPublicClient` |
-| End session (E) | E1–E5 | `NativeOIDC.beginEndSession`, `FfiEndSessionSession.parseRedirect` |
+| End session (E) | E1–E6 | `NativeOIDC.beginEndSession`, `FfiEndSessionSession.parseRedirect` |
 | State JSON (S) | S1–S3 | `FfiAuthenticationState.fromJson`, `FfiAuthenticationState.toJson`, `FfiAuthenticationState.idTokenClaims` |
 | Cancellation (C) | C1–C5 | in-flight `FfiCancellationHandle` cancellation of `discover`, `revoke`, `registerPublicClient`, and `refresh` |
 
-Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
+Success paths: D1, R1, R2, G1, E1, E6, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the end-session `logout_hint` and `ui_locales` query values, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
 
 ### `FfiError` variants
 
@@ -151,11 +151,11 @@ so the JVM unit tests cannot load it.
 | Discovery (D) | D1–D7 | `FfiServiceConfiguration.discover` |
 | Revocation (R) | R1–R7 | `revoke` |
 | Registration (G) | G1–G7 | `registerPublicClient` |
-| End session (E) | E1–E5 | `beginEndSession`, `FfiEndSessionSession.parseRedirect` |
+| End session (E) | E1–E6 | `beginEndSession`, `FfiEndSessionSession.parseRedirect` |
 | State JSON (S) | S1–S3 | `FfiAuthenticationState.fromJson`, `FfiAuthenticationState.toJson`, `FfiAuthenticationState.idTokenClaims` |
 | Cancellation (C) | C1–C5 | in-flight `FfiCancellationHandle` cancellation of `discover`, `revoke`, `registerPublicClient`, and `refresh` |
 
-Success paths: D1, R1, R2, G1, E1, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
+Success paths: D1, R1, R2, G1, E1, E6, S1, and S3 assert the returned values (discovery endpoints, request method/URL/body, `client_id`, end-session state and additional parameters, the end-session `logout_hint` and `ui_locales` query values, the `toJson`/`fromJson` round trip, and the ID Token claims of saved state).
 
 ### `FfiException` variants
 

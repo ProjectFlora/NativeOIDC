@@ -2404,6 +2404,43 @@ mod tests {
     }
 
     #[test]
+    fn begin_end_session_forwards_logout_hint_and_ui_locales_to_the_url() {
+        let configuration = FfiServiceConfiguration::new(
+            "https://issuer.example/authorize".into(),
+            "https://issuer.example/token".into(),
+        )
+        .unwrap()
+        .with_end_session_endpoint("https://issuer.example/logout".into())
+        .unwrap();
+        let session = begin_end_session(
+            configuration,
+            FfiEndSessionOptions {
+                client_id: "native-client".into(),
+                id_token_hint: None,
+                post_logout_redirect_uri: None,
+                logout_hint: Some("user@example.com".into()),
+                ui_locales: Some("en-US de-DE".into()),
+            },
+        )
+        .unwrap();
+        let url = Url::parse(&session.end_session_url()).unwrap();
+        // Decode the query values: substring matching would accept
+        // logout_hint=user@example.com.org or ui_locales=en-US.
+        assert_eq!(
+            url.query_pairs()
+                .find(|(name, _)| name == "logout_hint")
+                .map(|(_, value)| value.into_owned()),
+            Some("user@example.com".to_owned())
+        );
+        assert_eq!(
+            url.query_pairs()
+                .find(|(name, _)| name == "ui_locales")
+                .map(|(_, value)| value.into_owned()),
+            Some("en-US de-DE".to_owned())
+        );
+    }
+
+    #[test]
     fn registration_options_string_forms_redact_initial_access_token() {
         let options = FfiRegistrationOptions {
             redirect_uris: vec!["com.example.app:/callback".into()],
