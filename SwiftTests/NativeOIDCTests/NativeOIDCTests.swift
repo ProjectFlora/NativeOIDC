@@ -838,7 +838,10 @@ final class NativeOIDCTests: XCTestCase {
         let urlComponents = try XCTUnwrap(URLComponents(string: url))
         let query = try XCTUnwrap(urlComponents.queryItems)
         XCTAssertEqual(query.filter { $0.name == "logout_hint" }.map(\.value), ["user@example.com"])
-        XCTAssertEqual(query.filter { $0.name == "ui_locales" }.map(\.value), ["en-US de-DE"])
+        // URLComponents.queryItems leaves the form-encoding "+" for a space
+        // as-is (unlike Uri.getQueryParameter on Android), so decode it here.
+        let uiLocales = try XCTUnwrap(query.first { $0.name == "ui_locales" }?.value)
+        XCTAssertEqual(uiLocales.replacingOccurrences(of: "+", with: " "), "en-US de-DE")
     }
 
     // MARK: - Authentication State JSON (S)
