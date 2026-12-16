@@ -149,6 +149,22 @@ This roadmap tracks work remaining for the initial scope in
   release. Record the resulting unverified provider and real-device coverage
   in [docs/live-idp-interoperability.md](docs/live-idp-interoperability.md);
   ordinary pull-request CI remains limited to local mock providers.
+- **Live identity-provider validation after 1.0.0:** Decided 2026-12-16
+  ([#67](https://github.com/ProjectFlora/NativeOIDC/issues/67)). Carry out
+  live validation after 1.0.0 across the full scope: Keycloak, Microsoft
+  Entra ID, and Auth0 on iOS/iPadOS, Android, macOS, and Windows, with a
+  dedicated HTTPS callback domain and real devices for the mobile rows, and
+  cases LIP-01 through LIP-06. The validation runs manually and adds no CI
+  workflow. It is not a 1.0.0 release gate, and providers stay unverified
+  until their rows record evidence. The
+  [effort, its credential ownership and log-safety rules](docs/live-idp-interoperability.md#post-100-validation-effort),
+  and its workstreams are tracked in
+  [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) (callback
+  domain), [#437](https://github.com/ProjectFlora/NativeOIDC/issues/437)
+  (provider environments),
+  [#438](https://github.com/ProjectFlora/NativeOIDC/issues/438) (desktop
+  runs), and [#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)
+  (mobile runs).
 - **Long-term package distribution:** Re-evaluated 2026-11-13
   ([#44](https://github.com/ProjectFlora/NativeOIDC/issues/44)). Adopt
   Maven Central for the Android AAR and Swift Package Manager for the Apple
