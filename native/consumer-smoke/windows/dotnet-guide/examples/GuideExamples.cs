@@ -19,9 +19,13 @@ using System.Threading.Tasks;
 using MyApp;
 using ProjectFlora.NativeOidc;
 
-if (RuntimeInformation.ProcessArchitecture != Architecture.X64)
+// The architecture guard accepts the two distribution architectures of the
+// package under test (x64 today, arm64 in the Issue #68 trial); the build
+// runtime identifier and the trial's PE-machine record are what enforce the
+// intended one.
+if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
 {
-    Console.Error.WriteLine("The .NET guide examples must run as x64.");
+    Console.Error.WriteLine("The .NET guide examples must run as x64 or Arm64.");
     return 1;
 }
 if (args.Length != 1)

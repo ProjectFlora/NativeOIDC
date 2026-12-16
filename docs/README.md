@@ -113,7 +113,10 @@ v0.10.0 and v0.11.0 closed. The
 behavior and the release each public rename belongs to. The
 [duplication and script responsibility audit](responsibility-audit.md)
 records which duplicated code and script responsibilities to change, keep,
-or defer, and the issues for the changes.
+or defer, and the issues for the changes. The
+[Windows ARM64 trial](windows-arm64-trial.md) records the `aarch64-pc-windows-msvc`
+CI trial from #68, its packaging options analysis, and the adopt decision
+with its follow-up issue.
 
 ## Implementation specifications
 
