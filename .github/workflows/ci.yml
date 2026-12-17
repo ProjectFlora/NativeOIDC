@@ -280,9 +280,12 @@ jobs:
           fi
           { echo "$marker"; cat swift-diff-coverage-table.md; } > swift-diff-coverage-comment.md
           # Collect every matching id first: piping --paginate into head can
-          # kill gh with SIGPIPE under pipefail once head exits.
+          # kill gh with SIGPIPE under pipefail once head exits. The author
+          # check matters: editing another author's comment fails the PATCH
+          # (and the job under set -e), so only the bot's own comment is
+          # edited and anything else falls through to creating a new one.
           ids=$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
-            --jq ".[] | select(.body | startswith(\"${marker}\")) | .id")
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id")
           existing=$(printf '%s\n' "$ids" | sed -n '1p')
           if [ -n "$existing" ]; then
             gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" \
