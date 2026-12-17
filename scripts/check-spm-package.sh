@@ -80,7 +80,12 @@ if [[ -n "$coverage_out" ]]; then
     swift test --enable-code-coverage
 
     # Resolve the output path against the repository, not the temporary
-    # package directory (the CI caller passes a workspace path).
+    # package directory (the CI caller passes a workspace path). The script
+    # runs inside the temporary package, so a relative value would resolve
+    # under it and the EXIT trap would remove the report with the package.
+    if [[ "$coverage_out" != /* ]]; then
+        coverage_out="$repo_root/$coverage_out"
+    fi
     mkdir -p -- "$(dirname -- "$coverage_out")"
     coverage_out="$(cd -- "$(dirname -- "$coverage_out")" && pwd)/$(basename -- "$coverage_out")"
 
@@ -94,10 +99,19 @@ if [[ -n "$coverage_out" ]]; then
     test_bundle=$(find .build -type d -name '*.xctest' -print -quit)
     test_binary=""
     if [[ -n "$test_bundle" ]]; then
-        test_binary=$(find "$test_bundle/Contents/MacOS" -type f -print -quit)
+        # The executable is named after the bundle, so build the path from the
+        # basename instead of searching Contents/MacOS recursively: the dSYM
+        # beside the executable holds non-Mach-O files there as well (a
+        # relocation YAML on Xcode 26), and find could select one, which
+        # llvm-cov then rejects as not a valid object file.
+        test_bundle_name=${test_bundle##*/}
+        candidate="$test_bundle/Contents/MacOS/${test_bundle_name%.xctest}"
+        if [[ -f "$candidate" && -x "$candidate" ]]; then
+            test_binary="$candidate"
+        fi
     fi
     if [[ -z "$profdata" || -z "$test_binary" ]]; then
-        echo "Coverage profile or test bundle not found under .build/" >&2
+        echo "Coverage profile or test executable not found under .build/" >&2
         exit 1
     fi
     # The generated UniFFI bindings are excluded from the report: the measured
