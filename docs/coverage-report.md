@@ -61,8 +61,10 @@ alone**:
 - The shared Rust core (`src/` outside `src/windows/`), its integration
   tests, and the examples, as executed by the workspace test run.
 - The Windows-only Rust module (`src/windows/**`) is compiled and tested by
-  the Windows jobs, which do not instrument coverage; it appears in no
-  report.
+  the Windows jobs. A non-blocking `cargo-llvm-cov` trial in the
+  `windows_core` job instruments that lib test execution and produces a raw
+  LCOV artifact of its own; see [Windows Rust coverage trial](#windows-rust-coverage-trial)
+  below. It is not part of the `Coverage` job's report.
 - The Swift adapter code is instrumented on the Apple validation lanes, in
   its own report: see [Swift adapter coverage](#swift-adapter-coverage)
   below.
@@ -98,6 +100,26 @@ The report covers the hand-written Swift adapter code
 (`Sources/NativeOIDC/native_oidc.swift`) are excluded. The Rust core inside
 the adapter is not measured — the package links the prebuilt binary target —
 because Rust core coverage already comes from the Linux `Coverage` job.
+
+## Windows Rust coverage trial
+
+Issue #431 trialled `cargo-llvm-cov` on the Windows MSVC runner. The
+`windows_core` job (Windows package validation) runs the trial after its
+`cargo test` step, over the same lib test execution that step runs:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `windows-lcov-coverage` artifact | the run's artifacts | The raw LCOV file (`windows-lcov.info`) of the instrumented lib test run: `cargo llvm-cov --lib --target x86_64-pc-windows-msvc --lcov` |
+
+The step is non-blocking (`continue-on-error`): the trial verifies the pinned
+cargo-llvm-cov version against the Windows runner, and its failure must not
+block the package validation. A failed trial produces no artifact, and the
+upload step warns instead of failing. The artifact is kept for **14 days**,
+like the other CI artifacts. The trial covers the lib test execution only, so
+it reports the `src/windows/**` module as compiled and tested on
+`x86_64-pc-windows-msvc`; it is not the whole-workspace measurement of the
+`Coverage` job, and it feeds no PR summary. The trial result is recorded on
+#431.
 
 ## Consuming the raw LCOV
 
