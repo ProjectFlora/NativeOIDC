@@ -45,8 +45,10 @@ Check the following. If anything fails, go back to step 3.
 - Create the PR non-interactively, with long option names only, and the description in a file:
 
   ```
-  gh pr create --base main --head feature/issue-{number}-{short-description} --title "{title}" --body-file {path to the description file} --label agent-pr
+  gh pr create --base main --head {issue branch} --title "{title}" --body-file {path to the description file} --label agent-pr
   ```
+
+  - `{issue branch}` is the branch this run implemented on and pushed: `feature/issue-{number}-{short-description}` for a new branch, or the existing `issue-{number}-*` branch when the run resumed one under the older name
 
   - Never use the short options (`-b`, `-B`, `-t`, `-H`): `-b` is the body and `-B` is the base branch, and mixing them up sends the description as the base branch
   - Write the description to a file and pass it with `--body-file`. Do not put Markdown or symbols (`**`, `#`, backticks, dashes) on the command line, where shell quoting can break them, especially on Windows
