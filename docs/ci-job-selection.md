@@ -59,7 +59,7 @@ change cannot affect it. Every job runs when:
 | `licenses` | Dependency licenses |
 | `spm_manifest` | Swift package manifest is consistent |
 | `apple` | Apple package and adapters validation (Xcode 26 with iOS 18, Xcode 27 with iOS latest), and the required `Apple validation` check that collects them |
-| `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks) |
+| `android` | Android package and adapters validation (unit tests, API 28 and API 35 emulator tests, release AAR and Maven publication checks, and the Android sample build against the release AAR) |
 | `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
 | `samples` | macOS sample authorization flow (builds the macOS sample and runs its authorization flow self-test against the local mock provider, headless) |
 | `swift_codeql` | The CodeQL workflow's `Analyze (swift)` job (`.github/workflows/codeql.yml`), which only a pull request can skip |
@@ -118,6 +118,7 @@ package.
 | `CONTRIBUTING.md` | none | The contribution and branch-management guide; the documentation index does not link it, so it is not in the release documentation set. |
 | `samples/**/README.md` | `test` | A platform guide links the sample README, so the release documentation set ships it and the `test` job builds and checks the set. |
 | `samples/macos/**` (except the rules above) | `samples` | macOS sample sources: the macOS sample job builds the sample and runs its authorization flow self-test (Issue #338). |
+| `samples/android/**` (except the rules above) | `android` | Android sample sources: the Android job builds the sample with `assembleDebug` against the release AAR it produces in the same job (#429). |
 | `samples/**` (except the rules above) | none | Sample app sources; no CI job builds or runs them (the sample README documents how to build them locally). |
 | `README.md`, `ROADMAP.md`, `FEATURE_MATRIX.md`, `docs/**` (except the rules above) | `test` | The release documentation set: the `test` job builds it and checks every link. |
 | `CHANGELOG.md`, `.gitignore` | none | No build, package or check reads them. |
@@ -228,7 +229,7 @@ always describe what they run.
 | `ci.yml` `spm_manifest` | `Swift package manifest is consistent` | Kept | `scripts/check-spm-manifest.sh` |
 | `ci.yml` `windows_core` | `Windows package validation` (was `Windows core target validation`) | Renamed | Windows-only Rust tests, the Windows package build, the C++ and .NET consumers, and the Authenticode check self-test. Its package directory and artifact are `windows-package` (was `windows-audit-package`; no audit is involved) |
 | `ci.yml` `windows_client` | `Windows 11 client consumers (x64 emulation)` | Kept | The C++ and .NET consumers against `windows-package` on a Windows 11 Arm64 runner |
-| `ci.yml` `android_adapters` | `Android package and adapters validation` (was `Android adapters validation`) | Renamed | Unit tests, emulator tests on API 28 and API 35, the release AAR content checks, and the local Maven publication bundle check |
+| `ci.yml` `android_adapters` | `Android package and adapters validation` (was `Android adapters validation`) | Renamed | Unit tests, emulator tests on API 28 and API 35, the release AAR content checks, the Android sample build against the release AAR, and the local Maven publication bundle check |
 | `ci.yml` `macos_sample_flow` | `macOS sample authorization flow` | Added ([#338](https://github.com/ProjectFlora/NativeOIDC/issues/338)) | Builds `samples/macos` and runs `scripts/check-macos-sample-flow.sh`: the sample's `--run-flow` self-test (success and cancellation flows) against the local mock provider, headless |
 | `ci.yml` `lint` | `Formatting and Clippy` | Kept | `cargo fmt --check` and `cargo clippy` |
 | `ci.yml` `coverage` | `Coverage` | Kept | `cargo llvm-cov`, its summary, and the HTML report artifact ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413); [coverage-report.md](coverage-report.md)) |

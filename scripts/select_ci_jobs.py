@@ -173,9 +173,10 @@ RULES = (
     # the release documentation set, which the `test` job builds and checks.
     # Agent workflow notes and the sample sources: no CI job builds or runs
     # them, except the macOS sample, which the `samples` job builds and runs
-    # (Issue #338). The sample READMEs are linked from the platform guides,
-    # so the release documentation set ships them and the `test` job checks
-    # them.
+    # (Issue #338), and the Android sample, which the `android` job builds
+    # against the release AAR (#429). The sample READMEs are linked from the
+    # platform guides, so the release documentation set ships them and the
+    # `test` job checks them.
     (("docs/agent-workflows/**",), frozenset(), "agent workflow documentation (not in the release documentation set)"),
     (("AGENTS.md",), frozenset(), "instructions for coding agents (not in the release documentation set)"),
     (("CONTRIBUTING.md",), frozenset(), "contribution and branch-management guide (not in the release documentation set)"),
@@ -185,6 +186,7 @@ RULES = (
      "runner-acquisition retry script (run only by ci-runner-retry.yml from the default branch; the test job runs its unit tests)"),
     (("samples/**/README.md",), {"test"}, "sample README, linked from a platform guide (release documentation set)"),
     (("samples/macos/**",), {"samples"}, "macOS sample sources (the macOS sample flow job builds and runs them)"),
+    (("samples/android/**",), {"android"}, "Android sample sources (the Android job builds the sample against the release AAR)"),
     (("samples/**",), frozenset(), "sample app sources (no CI job builds them)"),
     (("README.md", "ROADMAP.md", "FEATURE_MATRIX.md", "docs/**"), {"test"}, "release documentation set"),
     # Documentation that no build, package or check reads.

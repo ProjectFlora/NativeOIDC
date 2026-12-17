@@ -400,6 +400,14 @@ jobs:
           fail_ci_if_error: false
       - id: android_release_aar
         run: ./native/android/gradlew -p native/android assembleRelease
+      # The plan for #429 requires the sample build to pass in CI (Orca Bot
+      # review on PR #445). The sample consumes the release AAR this job just
+      # produced (-PnativeOidcAar, as the sample README documents), so the
+      # check compiles samples/android with Gradle 9.9.4 / AGP 9.5.3 against
+      # this commit's library. The emulator steps below report their own
+      # results and do not depend on this step.
+      - name: Build the Android sample against the release AAR
+        run: ./samples/android/gradlew -p samples/android assembleDebug -PnativeOidcAar=native/android/build/outputs/aar/native-oidc-android-release.aar
       - id: android_emulator_kvm
         name: Enable Android emulator hardware acceleration
         run: sudo chmod a+rw /dev/kvm
