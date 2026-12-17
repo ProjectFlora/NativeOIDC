@@ -129,6 +129,12 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    # The Swift changed-line step (Issue #430) posts its table as a PR comment
+    # for same-repository pull requests, so the job-level permissions replace
+    # the workflow default and keep contents at read (as the coverage job does).
+    permissions:
+      contents: read
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
@@ -156,6 +162,11 @@ jobs:
       IOS_SIMULATOR_MAJOR_VERSION: ${{ matrix.ios_simulator }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Swift changed-line coverage (Issue #430): the script diffs against
+          # the base branch, which a depth-1 checkout does not have the history
+          # for (as the coverage job's changed-line step).
+          fetch-depth: 0
       # Every lane explicitly selects its stable Xcode major (a bare major:
       # the newest installed stable of that series, #284). The selection
       # fails when the major is absent from the runner image instead of
@@ -226,7 +237,59 @@ jobs:
       - name: Validate current Apple package consumer
         run: scripts/check-apple-release-consumer.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       - name: Validate Swift package (host build, tests, iOS simulator)
+        env:
+          # Swift coverage (Issue #430): the same test run, instrumented, with
+          # the exported LCOV written here. The script performs the export
+          # itself, before it removes its temporary package directory.
+          SWIFT_COVERAGE_LCOV_OUT: ${{ github.workspace }}/target/swift-coverage/lcov.info
         run: scripts/check-spm-package.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
+      # After the validation step, and before the changed-line step below: a
+      # failed step stops the job, so a run that could not produce the LCOV
+      # never advertises it (as the coverage job's artifacts).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-lcov-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
+          path: target/swift-coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 14
+      # Swift changed-line coverage (Issue #430): the #414 script path over the
+      # Swift LCOV above, with the same shape as the Rust trial step in the
+      # coverage job. Both matrix lanes run it; each posts its own PR comment
+      # under a lane-specific marker (re-runs update it, never stack), and fork
+      # PRs keep the read-only-token behavior: the table is always in the job
+      # summary, the comment is same-repository only.
+      - name: Swift changed-line coverage
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          marker="<!-- native-oidc-swift-diff-coverage-xcode-${{ matrix.xcode }} -->"
+          python3 scripts/diff_coverage.py \
+            --lcov target/swift-coverage/lcov.info \
+            --base "origin/${BASE_REF}" \
+            --head "${GITHUB_SHA}" > swift-diff-coverage-table.md
+          cat swift-diff-coverage-table.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$HEAD_REPO" != "$GH_REPO" ]; then
+            echo "Fork PR: skipping the PR comment (read-only token); the table is in the job summary."
+            exit 0
+          fi
+          { echo "$marker"; cat swift-diff-coverage-table.md; } > swift-diff-coverage-comment.md
+          # Collect every matching id first: piping --paginate into head can
+          # kill gh with SIGPIPE under pipefail once head exits.
+          ids=$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
+            --jq ".[] | select(.body | startswith(\"${marker}\")) | .id")
+          existing=$(printf '%s\n' "$ids" | sed -n '1p')
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" \
+              -F body=@swift-diff-coverage-comment.md
+          else
+            gh pr comment "${PR_NUMBER}" --body-file swift-diff-coverage-comment.md
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-xcframework-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
