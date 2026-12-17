@@ -2,8 +2,9 @@
 
 The CI `Coverage` job measures Rust code coverage and publishes three views
 of one test execution: a per-file Markdown table in the job summary, a raw
-LCOV file, and a browsable HTML report. This page explains how to find and
-read them, what they cover, and how long they are kept.
+LCOV file, and a browsable HTML report. The `apple_adapters` job adds a
+Swift adapter report of its own (see below). This page explains how to find
+and read them, what they cover, and how long they are kept.
 
 ## What runs and what it produces
 
@@ -62,14 +63,41 @@ alone**:
 - The Windows-only Rust module (`src/windows/**`) is compiled and tested by
   the Windows jobs, which do not instrument coverage; it appears in no
   report.
-- The Swift, Kotlin, C++, .NET, and C# adapter and wrapper code is a
-  separate surface with its own tests and is not instrumented here; see the
+- The Swift adapter code is instrumented on the Apple validation lanes, in
+  its own report: see [Swift adapter coverage](#swift-adapter-coverage)
+  below.
+- The Kotlin, C++, .NET, and C# adapter and wrapper code is a separate
+  surface with its own tests and is not instrumented; see the
   [API coverage matrix](api-coverage.md) for what verifies it.
 
 A percentage is execution data from one CI run on one platform, not a
 compatibility or quality guarantee; consult the
 [coverage matrix](api-coverage.md) and the [support matrix](support-matrix.md)
 for what each check does and does not verify.
+
+## Swift adapter coverage
+
+The `apple_adapters` job runs the Swift package test suite with coverage
+enabled (`swift test --enable-code-coverage` inside
+`scripts/check-spm-package.sh`, requested with the `SWIFT_COVERAGE_LCOV_OUT`
+environment variable) and exports a raw LCOV file with
+`xcrun llvm-cov export`. Each of its two matrix lanes instruments the same
+macOS test run and produces its own outputs:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `swift-lcov-xcode-{N}-ios-{M}` artifact | the run's artifacts | The raw LCOV file (`lcov.info`) of that lane's macOS test run |
+| Changed-line table | the job summary of each lane, and one PR comment per lane on same-repository pull requests | `scripts/diff_coverage.py` over the lane's LCOV and the pull request diff — the same changed-line script path as the Rust report (#414) |
+
+Both are kept for **14 days**, like the other CI artifacts. The PR comment of
+each lane carries its own marker and updates in place on re-runs; a fork pull
+request gets the table in the job summary only, as with the Rust report.
+
+The report covers the hand-written Swift adapter code
+(`Sources/NativeOIDC/*.swift`); the generated UniFFI bindings
+(`Sources/NativeOIDC/native_oidc.swift`) are excluded. The Rust core inside
+the adapter is not measured — the package links the prebuilt binary target —
+because Rust core coverage already comes from the Linux `Coverage` job.
 
 ## Consuming the raw LCOV
 

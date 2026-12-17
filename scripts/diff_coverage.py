@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Changed-line coverage from an LCOV report and a git diff (trial for #414).
 
-Reads the raw LCOV the coverage job already produces (`lcov.info`) and the
-lines a pull request adds or changes (`git diff` against the merge base), and
-prints a Markdown table: for every changed file that the Rust coverage run
-instruments, how many of its changed lines are executable and how many of
-those are covered. Files the coverage run does not instrument (docs,
-workflows, adapters) are listed separately, not scored.
+Reads a raw LCOV report — the Rust coverage job's `lcov.info`, or the Swift
+adapter run's `llvm-cov export` (#430) — and the lines a pull request adds or
+changes (`git diff` against the merge base), and prints a Markdown table: for
+every changed file that the coverage run instruments, how many of its changed
+lines are executable and how many of those are covered. Files the coverage run
+does not instrument (docs, workflows, other platforms' code) are listed
+separately, not scored.
 
 This is the throwaway prototype of the script alternative in #414. It posts
 nothing itself; the workflow step calls it and posts its stdout. A prototype
@@ -130,11 +131,11 @@ def main() -> int:
             f"| {percent(total_covered, total_instrumented)} |"
         )
     else:
-        print("No changed file in this diff has instrumented Rust lines.")
+        print("No changed file in this diff has instrumented lines.")
     if uncovered_files:
         print()
         print(
-            "Changed files without Rust coverage data (not scored): "
+            "Changed files without coverage data (not scored): "
             + ", ".join(f"`{path}`" for path in uncovered_files)
         )
     return 0
