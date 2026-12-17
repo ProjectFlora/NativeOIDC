@@ -111,12 +111,22 @@ The following requirements apply to the post-1.0.0 effort:
 ### Local Keycloak baseline
 
 The repository includes a local Keycloak configuration at
-`tests/live-idp/keycloak`. It imports the `native-oidc-live` realm and its
-`native-oidc-desktop` public client. That client permits loopback redirects
-on `127.0.0.1` and requires S256 PKCE. This service is HTTP-only and is for
+`tests/live-idp/keycloak`. It imports the `native-oidc-live` realm and two
+public clients, both requiring S256 PKCE and neither having a client secret:
+
+- `native-oidc-desktop` permits loopback redirects on `127.0.0.1`.
+- `native-oidc-mobile` permits the sample apps' custom-scheme redirects
+  `net.projectflora.nativeoidc.sample:/oauth/callback` (Android) and
+  `nativeoidc-smoke://oauth/callback` (iOS/iPadOS). The HTTPS callback is
+  added once the callback domain exists (see
+  [Provider environments](#provider-environments)).
+
+This service is HTTP-only, listens on `127.0.0.1` only, and is for
 client-registration and redirect-configuration development only. It must not
 be used to mark discovery, ID Token, or JWKS validation as passed: OIDC
-discovery and JWKS endpoints require HTTPS.
+discovery and JWKS endpoints require HTTPS. For live validation, run it over
+public HTTPS as described in
+[Keycloak over public HTTPS](#keycloak-over-public-https).
 
 1. Copy `tests/live-idp/keycloak/.env.example` to
    `tests/live-idp/keycloak/.env` and replace the administrator password with
@@ -140,6 +150,141 @@ Stop and remove the local service when finished:
 docker compose --env-file tests/live-idp/keycloak/.env \
   -f tests/live-idp/keycloak/docker-compose.yml down
 ```
+
+The realm is imported into the container's own storage, so `down` also
+removes test users created in it.
+
+## Provider environments
+
+Each provider needs an isolated, non-production environment before LIP-01 to
+LIP-06 can run ([#437](https://github.com/ProjectFlora/NativeOIDC/issues/437)).
+The maintainer provisions them and records the non-sensitive results below.
+A row stays **not provisioned** until its discovery document is reachable
+over publicly trusted HTTPS.
+
+### Environment record
+
+| Provider | Tenant or realm label | Client labels | Discovery over trusted HTTPS | Loopback dynamic port | Refresh token for public client | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| Keycloak | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
+| Microsoft Entra ID | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
+| Auth0 | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
+
+Record values as follows:
+
+- **Tenant or realm label** and **client labels:** a short name you choose,
+  such as `keycloak-live` or `entra-desktop`. Never record a tenant ID,
+  client ID, domain that identifies a person, or secret.
+- **Discovery over trusted HTTPS:** the date on which
+  `/.well-known/openid-configuration` returned `200` over HTTPS with a
+  certificate that the operating system trusts, without any trust override.
+- **Loopback dynamic port:** whether the provider accepted a loopback redirect
+  on a port that was not registered, as observed in an authorization request,
+  not as stated by the provider's documentation. A provider that requires a
+  fixed port is recorded here as a compatibility result; the adapters keep
+  their dynamic port.
+- **Refresh token for public client:** whether a refresh token was issued to
+  the public client, and which scope or setting it needed. This decides
+  whether LIP-04 can pass or is recorded as limited.
+
+### Common checklist
+
+Apply this to every provider, together with
+[Credential ownership and log safety](#credential-ownership-and-log-safety):
+
+1. Create the tenant or realm only for this effort. Do not reuse a tenant
+   that holds real users or production applications.
+2. Turn on multi-factor authentication for the administrator account, and do
+   not use it as a test user.
+3. Create native **public** clients with no client secret, the authorization
+   code grant only, and S256 PKCE. Use separate clients when one client cannot
+   register every redirect below.
+4. Register these redirects:
+   - Loopback for macOS and Windows: `http://127.0.0.1` with a dynamically
+     assigned port and the path the validation app uses.
+   - HTTPS callback for iOS/iPadOS and Android:
+     `https://<callback-domain>/oauth/callback`, once
+     [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) has
+     selected the domain.
+   - Custom-scheme fallback for iOS/iPadOS and Android, using the schemes the
+     validation apps register.
+5. Create non-production test users with names that identify no one, such as
+   `test-user-01`. Keep their passwords only in the approved secret store.
+6. Fetch the discovery document over HTTPS and fill in the
+   [environment record](#environment-record).
+
+### Keycloak over public HTTPS
+
+The Rust `ReqwestTransport` trusts only publicly trusted certificates, so the
+fixture must be reachable through a TLS-terminating reverse proxy or tunnel
+with a certificate from a public certificate authority. The choice of proxy
+or tunnel belongs to the maintainer; it must:
+
+- serve a dedicated non-production hostname, for example a subdomain of the
+  callback domain from #436;
+- terminate TLS with a publicly trusted certificate and forward to
+  `http://127.0.0.1:${KEYCLOAK_PORT}` on the host;
+- send `X-Forwarded-Proto` and `X-Forwarded-Host`, and strip any such headers
+  that arrive from clients.
+
+Then:
+
+1. Set `KEYCLOAK_PUBLIC_URL` in `tests/live-idp/keycloak/.env` to the public
+   `https://` origin, without a path. Do not commit the `.env` file.
+2. Start Keycloak in production mode with the public overlay:
+
+   ```sh
+   docker compose --env-file tests/live-idp/keycloak/.env \
+     -f tests/live-idp/keycloak/docker-compose.yml \
+     -f tests/live-idp/keycloak/docker-compose.public.yml up -d
+   ```
+
+3. Sign in to the administrator console through the public URL, turn on
+   multi-factor authentication for the administrator, and create the test
+   users in the `native-oidc-live` realm.
+4. After #436, add `https://<callback-domain>/oauth/callback` to the
+   `native-oidc-mobile` client's valid redirect URIs.
+5. Confirm discovery and record the result:
+
+   ```sh
+   curl --fail --silent --show-error \
+     "$KEYCLOAK_PUBLIC_URL/realms/native-oidc-live/.well-known/openid-configuration"
+   ```
+
+   The `issuer` must equal
+   `$KEYCLOAK_PUBLIC_URL/realms/native-oidc-live`.
+
+The administrator console is reachable through the public URL as well. Run
+the service only during a validation campaign, and stop it with the same
+`-f` options and `down` afterwards.
+
+### Microsoft Entra ID
+
+1. Create a separate Microsoft Entra tenant for this effort.
+2. Register an application for the desktop rows with the "Mobile and desktop
+   applications" platform and the loopback redirect. Leave client secrets and
+   certificates empty.
+3. Register the mobile redirects (custom scheme now, the HTTPS callback after
+   #436) on the same application or on a separate one. Record whether the
+   HTTPS callback can be redeemed by a public client without a secret; if it
+   cannot, record the constraint instead of adding a secret.
+4. Use the tenant-specific v2.0 issuer
+   (`https://login.microsoftonline.com/<tenant>/v2.0`) for discovery. Record
+   only the tenant label, not the tenant ID.
+5. Request `offline_access` when testing LIP-04, and record whether a refresh
+   token was issued.
+
+### Auth0
+
+1. Create a separate Auth0 tenant for this effort. Its default tenant domain
+   already serves publicly trusted HTTPS; a custom domain is not required.
+2. Create an application of type "Native" with no client authentication
+   ("None") and the authorization code grant. Add the redirects to "Allowed
+   Callback URLs".
+3. Record whether a loopback redirect on an unregistered port is accepted.
+4. Request `offline_access` when testing LIP-04, record which application
+   settings were needed for a refresh token, and record whether refresh-token
+   rotation was on.
 
 ## Live validation cases
 
