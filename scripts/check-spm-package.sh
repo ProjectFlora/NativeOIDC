@@ -12,6 +12,16 @@ set -euo pipefail
 # backup file behind in the working tree (Issue #102).
 #
 # Usage: scripts/check-spm-package.sh <NativeOIDC-Apple-<version>.zip>
+#
+# Environment:
+#   SWIFT_COVERAGE_LCOV_OUT  Optional output path for a Swift coverage LCOV
+#     file (Issue #430). When set, the test run below uses
+#     `swift test --enable-code-coverage` and the run's profile is exported
+#     with `xcrun llvm-cov export` to this path, excluding the generated
+#     UniFFI bindings (`Sources/NativeOIDC/native_oidc.swift`): the measured
+#     surface is the hand-written Swift adapter code. When unset, the tests
+#     run uninstrumented, as before. This output file is the only thing the
+#     script writes outside its temporary package directory.
 
 if [[ $# -ne 1 ]]; then
     echo "Usage: $0 <NativeOIDC-Apple-<version>.zip>" >&2
@@ -60,8 +70,39 @@ swift package dump-package | grep -qF "$(basename -- "$archive")"
 echo "Building Swift package for the macOS host"
 swift build
 
-echo "Running Swift package tests"
-swift test
+# The coverage export needs the profile and the test bundle from the temporary
+# package build directory, so it runs here, before the EXIT trap removes the
+# directory. Only the exported LCOV file lands outside the temporary package.
+coverage_out=${SWIFT_COVERAGE_LCOV_OUT:-}
+
+if [[ -n "$coverage_out" ]]; then
+    echo "Running Swift package tests with code coverage"
+    swift test --enable-code-coverage
+
+    # Resolve the output path against the repository, not the temporary
+    # package directory (the CI caller passes a workspace path).
+    mkdir -p -- "$(dirname -- "$coverage_out")"
+    coverage_out="$(cd -- "$(dirname -- "$coverage_out")" && pwd)/$(basename -- "$coverage_out")"
+
+    profdata=$(echo .build/*/codecov/default.profdata)
+    test_binary=$(echo .build/*/debug/*.xctest/Contents/MacOS/*)
+    if [[ ! -f "$profdata" || ! -f "$test_binary" ]]; then
+        echo "Coverage profile or test bundle not found under .build/" >&2
+        exit 1
+    fi
+    # The generated UniFFI bindings are excluded from the report: the measured
+    # surface is the hand-written Swift adapter code (Issue #430).
+    xcrun llvm-cov export \
+        -format=lcov \
+        "$test_binary" \
+        -instr-profile "$profdata" \
+        -ignore-filename-regex '/native_oidc\.swift$' \
+        > "$coverage_out"
+    echo "Swift coverage LCOV written to $coverage_out"
+else
+    echo "Running Swift package tests"
+    swift test
+fi
 
 echo "Building Swift package for the iOS simulator destination"
 xcodebuild \
