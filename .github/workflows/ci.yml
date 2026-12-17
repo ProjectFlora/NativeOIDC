@@ -407,7 +407,10 @@ jobs:
       # consumer targetSdk (API 35), one after the other in this job, so the
       # required "Android package and adapters validation" check covers both (#166). The
       # levels are the setup-android action's exports (ANDROID_API_LEVEL,
-      # ANDROID_COMPILE_SDK).
+      # ANDROID_COMPILE_SDK). On failure, the diagnostics dump the connected
+      # test result XML first: Gradle reports only "There were failing tests",
+      # so without the XML the failing test and its message stay invisible in
+      # the log (PR #445 review).
       - name: Run Android callback and release consumer tests on an emulator (API 28)
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -417,7 +420,7 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           script: &android-emulator-tests |
-            ./native/android/gradlew -p native/android connectedDebugAndroidTest || { echo "::group::Android emulator diagnostics"; adb devices -l || true; adb shell getprop || true; adb shell dumpsys activity activities || true; adb shell dumpsys window windows || true; adb exec-out uiautomator dump /dev/tty || true; adb logcat -d -t 500 || true; echo "::endgroup::"; exit 1; }
+            ./native/android/gradlew -p native/android connectedDebugAndroidTest || { echo "::group::Android emulator diagnostics"; cat native/android/build/outputs/androidTest-results/connected/*/*.xml 2>/dev/null || true; adb devices -l || true; adb shell getprop || true; adb shell dumpsys activity activities || true; adb shell dumpsys window windows || true; adb exec-out uiautomator dump /dev/tty || true; adb logcat -d -t 500 || true; echo "::endgroup::"; exit 1; }
             scripts/check-android-release-consumer.sh native/android/build/outputs/aar/native-oidc-android-release.aar
       # Runs even when the API 28 step fails, so each level reports its own
       # result. It still needs the release AAR and KVM from the steps above.
@@ -491,8 +494,12 @@ jobs:
       # this commit's library. files() resolves the path from the :app project
       # directory, so it must be absolute (Orca Bot review on PR #445). The
       # step runs last so a sample failure cannot skip the emulator and
-      # publication checks above (Orca Bot review on PR #445).
+      # publication checks above (Orca Bot review on PR #445). It is gated on
+      # the release AAR step, its only build prerequisite, so an emulator or
+      # publication failure does not skip it when the AAR is ready (Orca Bot
+      # review on PR #445).
       - name: Build the Android sample against the release AAR
+        if: ${{ !cancelled() && steps.android_release_aar.outcome == 'success' }}
         run: ./samples/android/gradlew -p samples/android assembleDebug "-PnativeOidcAar=$GITHUB_WORKSPACE/native/android/build/outputs/aar/native-oidc-android-release.aar"
 
   # Builds the macOS sample and runs its authorization flow self-test
