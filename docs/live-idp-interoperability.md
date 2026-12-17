@@ -224,13 +224,22 @@ or tunnel belongs to the maintainer; it must:
   callback domain from #436;
 - terminate TLS with a publicly trusted certificate and forward to
   `http://127.0.0.1:${KEYCLOAK_PORT}` on the host;
-- send `X-Forwarded-Proto` and `X-Forwarded-Host`, and strip any such headers
-  that arrive from clients.
+- discard every `Forwarded` and `X-Forwarded-*` header that arrives from
+  clients, and set `X-Forwarded-For`, `X-Forwarded-Proto`,
+  `X-Forwarded-Host`, and `X-Forwarded-Port` only from the connection it
+  terminated (the overlay sets `KC_PROXY_HEADERS=xforwarded`, so Keycloak
+  trusts these headers);
+- forward only the paths `/realms/native-oidc-live/` and `/resources/`, and
+  reject every other path, including `/admin/` and `/realms/master/`. The
+  administrator console stays on the host only (see below).
 
 Then:
 
-1. Set `KEYCLOAK_PUBLIC_URL` in `tests/live-idp/keycloak/.env` to the public
-   `https://` origin, without a path. Do not commit the `.env` file.
+1. In `tests/live-idp/keycloak/.env`, set `KEYCLOAK_PUBLIC_URL` to the public
+   `https://` origin, without a path, and replace `KEYCLOAK_ADMIN_PASSWORD`
+   with a unique, randomly generated value kept in the approved secret store.
+   Never start the public overlay with the value from `.env.example`. Do not
+   commit the `.env` file.
 2. Start Keycloak in production mode with the public overlay:
 
    ```sh
@@ -239,9 +248,12 @@ Then:
      -f tests/live-idp/keycloak/docker-compose.public.yml up -d
    ```
 
-3. Sign in to the administrator console through the public URL, turn on
-   multi-factor authentication for the administrator, and create the test
-   users in the `native-oidc-live` realm.
+3. On the host, sign in to the administrator console at
+   `http://127.0.0.1:${KEYCLOAK_PORT}/admin/` (the overlay sets
+   `KC_HOSTNAME_ADMIN` to this address), turn on multi-factor
+   authentication for the administrator, and create the test users in the
+   `native-oidc-live` realm. Do this before the proxy or tunnel starts
+   forwarding traffic.
 4. After #436, add `https://<callback-domain>/oauth/callback` to the
    `native-oidc-mobile` client's valid redirect URIs.
 5. Confirm discovery and record the result:
@@ -254,9 +266,8 @@ Then:
    The `issuer` must equal
    `$KEYCLOAK_PUBLIC_URL/realms/native-oidc-live`.
 
-The administrator console is reachable through the public URL as well. Run
-the service only during a validation campaign, and stop it with the same
-`-f` options and `down` afterwards.
+Run the service and the proxy or tunnel only during a validation campaign,
+and stop the service with the same `-f` options and `down` afterwards.
 
 ### Microsoft Entra ID
 

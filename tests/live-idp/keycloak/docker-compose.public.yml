@@ -15,5 +15,8 @@ services:
       - --import-realm
     environment:
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env to the public https:// origin}
+      # The administrator console is used only from the host; the proxy
+      # must not forward /admin/ or /realms/master/.
+      KC_HOSTNAME_ADMIN: http://127.0.0.1:${KEYCLOAK_PORT:-8080}
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
