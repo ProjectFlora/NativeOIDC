@@ -1,0 +1,43 @@
+# Codecov configuration (#448). docs/coverage-report.md ("Codecov
+# components") lists the components, which ones have data today, and how to
+# add a path to one.
+
+# Components group the uploaded files by path into named views with their own
+# totals, on pull requests and over time. They need no change to the upload
+# steps. No component status is defined, so the components only add views and
+# never fail a pull request. Every path in the uploaded LCOV belongs to exactly
+# one component; a new source path needs a component entry here.
+component_management:
+  individual_components:
+    - component_id: rust_core
+      name: Rust core
+      paths:
+        - "src/**"
+        - "!src/ffi.rs"
+        - "!src/windows/**"
+    - component_id: rust_ffi
+      name: Rust FFI (UniFFI)
+      paths:
+        - "src/ffi.rs"
+        # The UniFFI binding generator binary.
+        - "uniffi-bindgen.rs"
+    - component_id: rust_windows
+      name: Windows Rust (C ABI)
+      paths:
+        - "src/windows/**"
+    # The components below have no upload yet and stay empty until their
+    # coverage reaches Codecov.
+    - component_id: swift_adapter
+      name: Swift adapter
+      paths:
+        - "Sources/NativeOIDC/**"
+        # Generated UniFFI bindings.
+        - "!Sources/NativeOIDC/native_oidc.swift"
+    - component_id: android_adapter
+      name: Android adapter
+      paths:
+        - "native/android/**"
+    - component_id: dotnet_wrapper
+      name: .NET wrapper
+      paths:
+        - "native/windows/dotnet/**"
