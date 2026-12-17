@@ -173,7 +173,10 @@ if (adoptedAar != null) {
 
 // Release runs stage the signed Maven Central bundle in a file repository
 // (-PcentralBundleRepository=<dir>). Publishing to it writes the .md5 and
-// .sha1 checksums Central requires next to every file and signature.
+// .sha1 checksums Central requires next to every published file; it writes
+// none for the .asc signatures the signing plugin adds, so
+// scripts/check-android-maven-bundle.sh generates the missing signature
+// checksum sidecars before it validates the bundle.
 providers.gradleProperty("centralBundleRepository").orNull?.let { directory ->
     extensions.configure<PublishingExtension>("publishing") {
         repositories {
