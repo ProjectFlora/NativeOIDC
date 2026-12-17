@@ -20,14 +20,10 @@ class RepresentativeChangeTests(unittest.TestCase):
         self.assertEqual(selected("scripts/agent-claim.sh"), {"test"})
 
     def test_sample_sources_run_nothing_but_the_readme_runs_tests(self):
-        # No CI job builds the iOS, Android, and Windows sample apps; their
+        # No CI job builds the iOS and Windows sample apps; their
         # READMEs are linked from the platform guides, so the release
-        # documentation set ships them. The macOS sample is the exception
-        # (test_macos_sample_sources_run_the_samples_job below).
-        self.assertEqual(selected("samples/android/app/build.gradle.kts",
-                                  "samples/android/app/src/main/AndroidManifest.xml",
-                                  "samples/android/app/src/main/kotlin/net/projectflora/nativeoidc/sample/MainActivity.kt"), set())
-        self.assertEqual(selected("samples/android/README.md"), {"test"})
+        # documentation set ships them. The macOS sample runs the `samples`
+        # job and the Android sample the `android` job (the tests below).
         self.assertEqual(selected("samples/windows/cpp/CMakeLists.txt",
                                   "samples/windows/cpp/main.cpp",
                                   "samples/windows/dotnet/NativeOidcSample.csproj",
@@ -56,6 +52,17 @@ class RepresentativeChangeTests(unittest.TestCase):
         # The README stays documentation: the release documentation set
         # ships it and the `test` job checks it.
         self.assertEqual(selected("samples/macos/README.md"), {"test"})
+
+    def test_android_sample_sources_run_the_android_job(self):
+        # The `android` job builds the Android sample against the release
+        # AAR it produces (#429, Orca Bot review on PR #445).
+        self.assertEqual(selected("samples/android/app/build.gradle.kts",
+                                  "samples/android/app/src/main/AndroidManifest.xml",
+                                  "samples/android/app/src/main/kotlin/net/projectflora/nativeoidc/sample/MainActivity.kt",
+                                  "samples/android/gradle/wrapper/gradle-wrapper.properties"), {"android"})
+        # The README stays documentation: the release documentation set
+        # ships it and the `test` job checks it.
+        self.assertEqual(selected("samples/android/README.md"), {"test"})
 
     def test_release_documentation_runs_tests(self):
         # The `test` job builds and checks the release documentation set.

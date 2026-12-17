@@ -1,9 +1,10 @@
 import org.gradle.plugins.signing.Sign
 
 plugins {
-    id("com.android.library") version "8.11.1"
-    id("org.jetbrains.kotlin.android") version "2.2.20"
-    id("com.vanniktech.maven.publish") version "0.34.0"
+    // AGP 9 compiles the Kotlin sources itself (built-in Kotlin); the
+    // kotlin-android plugin must not be applied alongside it (Issue #429).
+    id("com.android.library") version "9.5.3"
+    id("com.vanniktech.maven.publish") version "0.37.0"
 }
 
 val repositoryRoot = rootDir.resolve("../..").canonicalFile
@@ -95,13 +96,19 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    sourceSets.getByName("main").java.srcDir(generatedBindings.map { it.dir("kotlin") })
-    sourceSets.getByName("main").jniLibs.srcDir(androidRustLibraries)
-    sourceSets.getByName("release").resources.srcDir(generatedLicenses)
+    // The generated UniFFI bindings are Kotlin sources. With built-in Kotlin
+    // they belong to the kotlin source set, not the java one (Issue #429).
+    // AGP 9 rejects Provider arguments here, so the directory is resolved
+    // eagerly; the generateUniFfiBindings task dependency is wired through
+    // preBuild below, not inferred from this source directory.
+    val generatedBindingSources: org.gradle.api.file.Directory =
+        generatedBindings.map { it.dir("kotlin") }.get()
+    sourceSets.getByName("main").kotlin.srcDir(generatedBindingSources)
+    // The same AGP 9 restriction applies here; both task dependencies are
+    // wired through tasks.configureEach below, not inferred from these
+    // source directories.
+    sourceSets.getByName("main").jniLibs.srcDir(androidRustLibraries.get())
+    sourceSets.getByName("release").resources.srcDir(generatedLicenses.get())
 
     testOptions {
         unitTests.isReturnDefaultValues = true
@@ -117,7 +124,11 @@ tasks.configureEach {
         dependsOn(buildAndroidRustLibraries)
     }
     // AGP does not infer this dependency from the resources source directory.
-    if (name == "processReleaseJavaRes") {
+    // AGP 9 replaced processReleaseJavaRes with a compress/merge pipeline
+    // (Issue #429): compressReleaseJavaRes reads the source-set resource
+    // directories and packages them into the variant's Java resources, so it
+    // is the task the notices must be generated before.
+    if (name == "compressReleaseJavaRes") {
         dependsOn(generateLicenseNotices)
     }
     // The published sources and javadoc jars read the generated bindings.
@@ -162,7 +173,10 @@ if (adoptedAar != null) {
 
 // Release runs stage the signed Maven Central bundle in a file repository
 // (-PcentralBundleRepository=<dir>). Publishing to it writes the .md5 and
-// .sha1 checksums Central requires next to every file and signature.
+// .sha1 checksums Central requires next to every published file; it writes
+// none for the .asc signatures the signing plugin adds, so
+// scripts/check-android-maven-bundle.sh generates the missing signature
+// checksum sidecars before it validates the bundle.
 providers.gradleProperty("centralBundleRepository").orNull?.let { directory ->
     extensions.configure<PublishingExtension>("publishing") {
         repositories {

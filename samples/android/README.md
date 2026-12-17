@@ -32,7 +32,8 @@ and end-session for the production patterns.
 
 - JDK 17 and the Android SDK (API 35 platform, build-tools). Android Studio
   handles both; the project compiles with the same toolchain as the library
-  (`compileSdk`/`targetSdk` 35, `minSdk` 28, AGP 8.11.1, Kotlin 2.2.20).
+  (`compileSdk`/`targetSdk` 35, `minSdk` 28, AGP 9.5.3 with its built-in
+  Kotlin support, Gradle 9.9.4).
 - A device or emulator with a Custom Tabs-capable browser (Chrome on the
   standard emulator images). The library supports `arm64-v8a` and `x86_64`.
 - For "your own provider" mode: a **public client** registration at that

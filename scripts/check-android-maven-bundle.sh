@@ -22,6 +22,9 @@
 #                    adds the .md5 and .sha1 checksums Central requires, and
 #                    zip it to this path as the Central Portal upload bundle
 #                    (without maven-metadata files, like the Gradle plugin).
+#                    Signing adds the .asc signatures; the publishing writes no
+#                    checksums for them, so the check generates the missing
+#                    .md5 and .sha1 sidecars from the staged signature bytes.
 set -euo pipefail
 
 if [[ $# -ne 1 ]]; then
@@ -158,6 +161,33 @@ if [[ -n "${BUNDLE_OUT:-}" ]]; then
         done
     done
     if [[ -n "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ]]; then
+        # The maven publishing writes the .md5 and .sha1 of the publication
+        # files, but not of the signature files the signing plugin attaches
+        # alongside them, and Maven Central requires a checksum next to every
+        # signature. Generate the missing sidecars from the final staged .asc
+        # bytes (the armor header is already dropped, Issue 169). Existing
+        # sidecars are left as they are: the check below verifies that every
+        # .asc checksum describes its signature file.
+        python3 - "$dir" <<'EOF'
+import hashlib
+import os
+import sys
+
+directory = sys.argv[1]
+for name in sorted(os.listdir(directory)):
+    path = os.path.join(directory, name)
+    if not name.endswith(".asc") or not os.path.isfile(path):
+        continue
+    with open(path, "rb") as file:
+        data = file.read()
+    for algorithm, extension in (("md5", ".md5"), ("sha1", ".sha1")):
+        sidecar = path + extension
+        if os.path.exists(sidecar):
+            continue
+        with open(sidecar, "w", encoding="utf-8") as file:
+            file.write(hashlib.new(algorithm, data).hexdigest() + "\n")
+        print(f"wrote {os.path.basename(sidecar)}")
+EOF
         for file in "${files[@]}"; do
             for checksum in md5 sha1; do
                 test -s "$file.asc.$checksum" || { echo "missing checksum $file.asc.$checksum" >&2; exit 1; }

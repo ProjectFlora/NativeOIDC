@@ -24,7 +24,7 @@ inputs:
   build-tools:
     description: |-
       The SDK build-tools version to install.
-    default: 35.0.0
+    default: 36.0.0
   api-level:
     description: |-
       The minimum API level the app targets (minSdk), exported as

@@ -148,7 +148,7 @@ follow.
 | `java-version` | `17` | the Gradle Java version |
 | `packages` | `platform-tools` | `sdkmanager` packages (provides `adb` for the emulator steps) |
 | `compile-sdk` | `android-35` | the SDK platform; the bare level is exported as `ANDROID_COMPILE_SDK` |
-| `build-tools` | `35.0.0` | the SDK build-tools |
+| `build-tools` | `36.0.0` | the SDK build-tools |
 | `api-level` | `28` | the app's minSdk, exported as `ANDROID_API_LEVEL` |
 | `ndk` | (unset) | the NDK version, installed when set and exported as `ANDROID_NDK_VERSION` and `ANDROID_NDK_HOME` |
 
