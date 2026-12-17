@@ -38,6 +38,10 @@ The precheck applies the filters the way "Priority and Effort filters" describes
 
 An issue that changes these rules asks the agent to reason about the rules it is following at the same time. Smaller models confuse the two and loop. In scheduled mode, such issues are planned only when their `Effort` is `Very High`, which routes them to the Claude automation (see "Workflow issues" in [phase-plan.md](phase-plan.md)). A manual run is not gated. Set `Effort` to `Very High` when creating one, or run it manually.
 
+## Branch names
+
+New issue branches are named `feature/issue-{number}-{short-description}` ([#411](https://github.com/ProjectFlora/NativeOIDC/issues/411)). Branches created before the switch, under `issue-{number}-{short-description}`, finish under that name: renaming the head branch of an open PR would disrupt its PR-phase runs. So every rule that looks for an existing issue branch (resuming in [phase-implement.md](phase-implement.md), and agent activity in the "Expired" stalled-work rule in [issue-to-pr.md](issue-to-pr.md)) matches both names. The older name matches nothing once no such branch is left, so keeping it is harmless; it can be removed from those two rules at any time after that. The `issue-{number}` part stays in the new name so that both rules can find a branch from the issue number alone.
+
 ## Claims
 
 ### The latest claim

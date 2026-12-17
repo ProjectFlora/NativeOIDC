@@ -27,23 +27,25 @@ for:
 
 | Work | Name | Example |
 | --- | --- | --- |
-| Tracked work (an issue drives it) | `issue-{number}-{short-description}` | `issue-403-windows-validation-order` |
+| Tracked work (an issue drives it) | `feature/issue-{number}-{short-description}` | `feature/issue-403-windows-validation-order` |
 | Release preparation | `release/vX.Y.Z` | `release/v1.0.1` |
 
-- The `issue-` form is the standard for tracked work. The agent issue
+- The `feature/issue-` form is the standard for all tracked work, whether
+  it adds a feature, fixes a bug, or changes docs or CI. The agent issue
   workflow creates and matches these branches (`docs/agent-workflows/`,
-  e.g. the naming rule in `phase-implement.md` and the `issue-{number}-*`
-  branch matching for stalled-work recovery), and every branch created by
-  an agent run follows it.
+  e.g. the naming rule in `phase-implement.md` and the issue branch
+  matching for stalled-work recovery), and every branch created by an
+  agent run follows it.
+- Branches created before this convention (#411), named
+  `issue-{number}-{short-description}`, keep their name until their PR
+  merges or closes; do not rename them. The agent workflow still finds
+  them by that name.
 - `release/vX.Y.Z` is a short-lived exception for a release preparation PR
   (version, changelog, and docs updates); see the
   [release procedure](docs/releasing.md). It is deleted after the PR
   merges, like any other branch.
 - A future `maint/X.Y` form for maintenance branches is described in
   [maintenance branches](docs/releasing.md#maintenance-branches).
-- A possible future switch of ordinary branches to a `feature/` prefix is
-  tracked in #411 and is not the current convention; until that issue
-  decides otherwise, the names above are the standard.
 
 ## Branches and worktrees
 
@@ -55,7 +57,8 @@ work in worktrees for this reason). Rules:
   it as soon as it carries a commit: pushed commits are the record a later
   run or another contributor resumes from.
 - Reuse the branch while its work is open. A resumed agent run continues
-  on its existing `issue-{number}-*` branch instead of starting a new one.
+  on its existing `feature/issue-{number}-*` branch (or an older
+  `issue-{number}-*` one) instead of starting a new one.
 - One branch per concern: do not stack unrelated changes on a branch that
   already has an open PR.
 

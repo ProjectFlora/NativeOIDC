@@ -5,7 +5,7 @@ Implement the latest plan comment on the issue, review your own work, and open a
 ## Before starting
 - Read the issue, all of its comments, and the latest plan (see "Reading plan comments" in [common-rules.md](common-rules.md)). This plan is your instruction for this phase
 - Read every comment from me posted after that plan (see "Post Markers" in [common-rules.md](common-rules.md)). They take priority over the plan
-- If the issue branch `issue-{number}-*` already exists (a resumed or stalled run), continue on it: check which plan steps its commits already cover, and start from the first step that is not done
+- If the issue branch `feature/issue-{number}-*`, or one under the older name `issue-{number}-*`, already exists (a resumed or stalled run), continue on it: check which plan steps its commits already cover, and start from the first step that is not done
 - Record that implementation started or resumed, the branch name, and the plan step you start from:
   - Manual mode: post an issue comment (with an agent marker)
   - Scheduled mode, when this run already owns the claim (it was transferred from the plan phase in the same run): post an issue comment (with an agent marker). Do not post a new claim
@@ -16,7 +16,7 @@ Implement the latest plan comment on the issue, review your own work, and open a
   - Scheduled mode: follow "Pausing for input" in [issue-to-pr.md](issue-to-pr.md), with `phase=plan` and the plan-phase `resume-label` for this flow
 
 ## 3. Implement
-- Name the branch `issue-{number}-{short-description}`
+- Name a new branch `feature/issue-{number}-{short-description}`. An existing branch under the older name keeps its name
 - Follow the plan's steps. Keep changes within the plan and the issue (report other problems you notice; do not fix them)
 - Add or update tests as the plan says, and as needed
 - Commit and push to the issue branch after each completed plan step. Pushed commits are the record that a later run resumes from
@@ -45,8 +45,10 @@ Check the following. If anything fails, go back to step 3.
 - Create the PR non-interactively, with long option names only, and the description in a file:
 
   ```
-  gh pr create --base main --head issue-{number}-{short-description} --title "{title}" --body-file {path to the description file} --label agent-pr
+  gh pr create --base main --head {issue branch} --title "{title}" --body-file {path to the description file} --label agent-pr
   ```
+
+  - `{issue branch}` is the branch this run implemented on and pushed: `feature/issue-{number}-{short-description}` for a new branch, or the existing `issue-{number}-*` branch when the run resumed one under the older name
 
   - Never use the short options (`-b`, `-B`, `-t`, `-H`): `-b` is the body and `-B` is the base branch, and mixing them up sends the description as the base branch
   - Write the description to a file and pass it with `--body-file`. Do not put Markdown or symbols (`**`, `#`, backticks, dashes) on the command line, where shell quoting can break them, especially on Windows
