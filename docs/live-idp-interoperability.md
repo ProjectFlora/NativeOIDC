@@ -196,9 +196,11 @@ Apply this to every provider, together with
    that holds real users or production applications.
 2. Turn on multi-factor authentication for the administrator account, and do
    not use it as a test user.
-3. Create native **public** clients with no client secret, the authorization
-   code grant only, and S256 PKCE. Use separate clients when one client cannot
-   register every redirect below.
+3. Create native **public** clients with no client secret and S256 PKCE.
+   Allow the authorization code grant and, where the provider configures it
+   separately, the refresh token grant (needed for LIP-04). Keep the implicit,
+   password, and client credentials grants off. Use separate clients when one
+   client cannot register every redirect below.
 4. Register these redirects:
    - Loopback for macOS and Windows: `http://127.0.0.1` with a dynamically
      assigned port and the path the validation app uses.
@@ -229,9 +231,11 @@ or tunnel belongs to the maintainer; it must:
   `X-Forwarded-Host`, and `X-Forwarded-Port` only from the connection it
   terminated (the overlay sets `KC_PROXY_HEADERS=xforwarded`, so Keycloak
   trusts these headers);
-- forward only the paths `/realms/native-oidc-live/` and `/resources/`, and
-  reject every other path, including `/admin/` and `/realms/master/`. The
-  administrator console stays on the host only (see below).
+- forward `/realms/native-oidc-live/` and `/resources/` to everyone;
+- forward `/admin/` and `/realms/master/` only to the maintainer, through an
+  access control at the proxy or tunnel (a source-address allowlist or the
+  tunnel provider's access policy), and reject them for everyone else;
+- reject every other path.
 
 Then:
 
@@ -248,17 +252,19 @@ Then:
      -f tests/live-idp/keycloak/docker-compose.public.yml up -d
    ```
 
-3. On the host, sign in to the administrator console at
-   `http://127.0.0.1:${KEYCLOAK_PORT}/admin/` (the overlay sets
-   `KC_HOSTNAME_ADMIN` to this address), turn on multi-factor
-   authentication for the administrator, and create the test users in the
-   `native-oidc-live` realm. Do this before the proxy or tunnel starts
-   forwarding traffic.
+3. Enable the proxy or tunnel with the administrator paths restricted to
+   you, as above. Sign in to the administrator console at
+   `$KEYCLOAK_PUBLIC_URL/admin/`, turn on multi-factor authentication for
+   the administrator, and create the test users in the `native-oidc-live`
+   realm. Until multi-factor authentication is on, keep the realm paths
+   restricted to you as well.
 4. After #436, add `https://<callback-domain>/oauth/callback` to the
    `native-oidc-mobile` client's valid redirect URIs.
-5. Confirm discovery and record the result:
+5. Confirm discovery and record the result. `--env-file` does not set the
+   variable in your shell, so set it there too:
 
    ```sh
+   KEYCLOAK_PUBLIC_URL='https://<public-keycloak-host>'
    curl --fail --silent --show-error \
      "$KEYCLOAK_PUBLIC_URL/realms/native-oidc-live/.well-known/openid-configuration"
    ```
@@ -290,8 +296,8 @@ and stop the service with the same `-f` options and `down` afterwards.
 1. Create a separate Auth0 tenant for this effort. Its default tenant domain
    already serves publicly trusted HTTPS; a custom domain is not required.
 2. Create an application of type "Native" with no client authentication
-   ("None") and the authorization code grant. Add the redirects to "Allowed
-   Callback URLs".
+   ("None") and the "Authorization Code" and "Refresh Token" grants. Add the
+   redirects to "Allowed Callback URLs".
 3. Record whether a loopback redirect on an unregistered port is accepted.
 4. Request `offline_access` when testing LIP-04, record which application
    settings were needed for a refresh token, and record whether refresh-token
