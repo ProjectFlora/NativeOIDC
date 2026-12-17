@@ -84,9 +84,19 @@ if [[ -n "$coverage_out" ]]; then
     mkdir -p -- "$(dirname -- "$coverage_out")"
     coverage_out="$(cd -- "$(dirname -- "$coverage_out")" && pwd)/$(basename -- "$coverage_out")"
 
-    profdata=$(echo .build/*/codecov/default.profdata)
-    test_binary=$(echo .build/*/debug/*.xctest/Contents/MacOS/*)
-    if [[ ! -f "$profdata" || ! -f "$test_binary" ]]; then
+    # SwiftPM places the products differently across toolchain versions (for
+    # example .build/<triple>/debug and .build/<triple>/codecov, versus
+    # .build/out/Products/Debug with its own codecov directory), so find both
+    # under the temporary package's build directory instead of globbing one
+    # layout. -print -quit takes the first match without a pipe, so pipefail
+    # never sees a SIGPIPE from a truncated find.
+    profdata=$(find .build -type f -path '*/codecov/default.profdata' -print -quit)
+    test_bundle=$(find .build -type d -name '*.xctest' -print -quit)
+    test_binary=""
+    if [[ -n "$test_bundle" ]]; then
+        test_binary=$(find "$test_bundle/Contents/MacOS" -type f -print -quit)
+    fi
+    if [[ -z "$profdata" || -z "$test_binary" ]]; then
         echo "Coverage profile or test bundle not found under .build/" >&2
         exit 1
     fi
