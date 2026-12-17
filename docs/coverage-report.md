@@ -91,6 +91,7 @@ macOS test run and produces its own outputs:
 | --- | --- | --- |
 | `swift-lcov-xcode-{N}-ios-{M}` artifact | the run's artifacts | The raw LCOV file (`lcov.info`) of that lane's macOS test run |
 | Changed-line table | the job summary of each lane, and one PR comment per lane on same-repository pull requests | `scripts/diff_coverage.py` over the lane's LCOV and the pull request diff — the same changed-line script path as the Rust report (#414) |
+| Codecov upload (`swift` flag) | Codecov, Xcode 27 lane only | The same LCOV, uploaded for the `swift_adapter` component; see [Codecov components](#codecov-components) (#451) |
 
 Both are kept for **14 days**, like the other CI artifacts. The PR comment of
 each lane carries its own marker and updates in place on re-runs; a fork pull
@@ -102,10 +103,35 @@ The report covers the hand-written Swift adapter code
 the adapter is not measured — the package links the prebuilt binary target —
 because Rust core coverage already comes from the Linux `Coverage` job.
 
+Only the Xcode 27 lane uploads to Codecov: both lanes measure the same macOS
+host test run, so a second upload would only add a duplicate session. The
+LCOV's `SF:` paths point into the temporary package directory of
+`scripts/check-spm-package.sh` (`/private/var/folders/.../tmp.XXXX/...`);
+Codecov maps each one to the repository file whose path it ends with
+(`Sources/NativeOIDC/...`). The SwiftPM-generated test runner under `.build/`
+matches no repository file and is dropped, and the Swift test sources
+(`SwiftTests/**`) are ignored in `codecov.yml`, so only the adapter code
+counts. The artifact and the changed-line table still include the test
+sources.
+
 ## Codecov components
 
-The `Coverage` job also uploads its LCOV to Codecov, on pull requests and on
-pushes to `main` (the baseline for pull request comparisons). The
+Two CI uploads reach Codecov, on pull requests and on pushes to `main` (the
+baseline for pull request comparisons):
+
+| Flag | Uploaded by | Report |
+| --- | --- | --- |
+| `rust` | the `Coverage` job | The Rust LCOV (`lcov-coverage` artifact) |
+| `swift` | the `apple_adapters` job, Xcode 27 lane | The Swift adapter LCOV ([Swift adapter coverage](#swift-adapter-coverage)) |
+
+Both jobs are path-filtered ([CI job selection](ci-job-selection.md)), so a
+commit often uploads only one flag. Every flag is carried forward
+(`flag_management` in `codecov.yml`): a flag that a commit does not upload
+keeps its report from the parent commit, so a Rust-only pull request still
+shows the Swift numbers, and the other way round. A carried-forward flag is
+marked as such on the Codecov pages.
+
+The
 `codecov.yml` file at the repository root groups the uploaded files by path into
 [Codecov components](https://docs.codecov.com/docs/components): named views
 with their own totals, shown on the Codecov pull request page (Components
@@ -117,11 +143,12 @@ upload steps.
 | Rust core (`rust_core`) | `src/**`, except `src/ffi.rs` and `src/windows/**` | Yes |
 | Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
 | Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
-| Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | No: the Swift LCOV is kept as the `swift-lcov-*` artifact and not uploaded |
+| Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | Yes, from the `swift` flag ([#451](https://github.com/ProjectFlora/NativeOIDC/issues/451)) |
 | Android adapter (`android_adapter`) | `native/android/**` | No: Kotlin coverage is [#433](https://github.com/ProjectFlora/NativeOIDC/issues/433) |
 | .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | No: .NET coverage is [#432](https://github.com/ProjectFlora/NativeOIDC/issues/432) |
 
-Every file in the uploaded Rust LCOV belongs to exactly one component. The
+Every file that Codecov keeps from the uploads belongs to exactly one
+component (the Swift test sources are ignored, as above). The
 components without data stay defined, and empty, until their coverage is
 uploaded to Codecov.
 
@@ -144,8 +171,12 @@ required checks.
   inside an existing glob but belongs elsewhere, exclude it there with `!`.
 - Check the file with Codecov's validator before pushing:
   `curl --data-binary @codecov.yml https://codecov.io/validate`. A change to
-  `codecov.yml` selects the `coverage` job ([CI job selection](ci-job-selection.md)),
-  so the pull request's own upload shows the result on Codecov.
+  `codecov.yml` selects the `coverage` job and the Apple lanes
+  ([CI job selection](ci-job-selection.md)), so the pull request's own
+  uploads, not carried-forward reports, show the result on Codecov.
+- **A new upload** (for example Windows MSVC Rust, .NET, or Kotlin) gets its
+  own flag on its upload step and an entry under `individual_flags` with its
+  paths, so that it is carried forward like the others.
 - Update the table above.
 
 ## Consuming the raw LCOV
