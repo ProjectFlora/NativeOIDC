@@ -446,7 +446,8 @@ jobs:
       # .sha1 checksums the check validates, and the non-snapshot version
       # keeps the plain file names the check reads (-SNAPSHOT versions deploy
       # with Maven's timestamped names, which the check does not).
-      - name: Generate a throwaway signing key
+      - id: android_signing_key
+        name: Generate a throwaway signing key
         run: |
           gnupg=$(mktemp -d)
           # Seeds the trust database; without it the first batch gpg run
@@ -489,10 +490,13 @@ jobs:
       # adoption task copies it over the AAR build's output path, which is
       # where this job's AAR lives. EXPECTED_SHA256 ties the published AAR
       # and its module metadata back to the file this job built. Gated on
-      # the release AAR step, its only prerequisite, so it also runs when an
-      # earlier step failed but the AAR is ready.
+      # the release AAR and the signing key steps, so it runs when an
+      # earlier step failed but both are ready. The bundle check skips every
+      # signature check when no key is configured, so the key gate keeps the
+      # step from reporting success for an unsigned bundle (Orca Bot review
+      # on PR #445).
       - name: Verify the adopted-AAR Maven publication bundle
-        if: ${{ !cancelled() && steps.android_release_aar.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android_release_aar.outcome == 'success' && steps.android_signing_key.outcome == 'success' }}
         env:
           BUNDLE_OUT: ${{ runner.temp }}/central-bundle-adopted.zip
         run: |
