@@ -112,7 +112,7 @@ package.
 | `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
 | `scripts/agent-precheck.sh`, `scripts/agent-claim.sh` | `test` | Precheck and claim script for the agent workflow automations. Only Orca runs them, and no build or package reads them; the `test` job runs their fake-GitHub tests (`scripts/test_agent_*.py`). |
 | `scripts/ci_runner_retry.py` | `test` | Only `ci-runner-retry.yml` runs it, from the default branch after a CI run fails, so no job of the pull request's own run executes it; the `test` job runs its unit tests (`scripts/test_ci_runner_retry.py`). |
-| `scripts/diff_coverage.py` | `coverage` | Changed-line coverage prototype for #414; only the coverage job's trial step runs it. |
+| `scripts/diff_coverage.py` | `coverage`, `apple` | Changed-line coverage table in the job summaries (#414, #455); the coverage job's Rust step and the Xcode 27 Apple lane's Swift changed-line step run it. |
 | Any other file under `scripts/` | all | Unclassified. |
 | `docs/agent-workflows/**` | none | Agent workflow notes; the documentation index does not link them, so they are not in the release documentation set. |
 | `AGENTS.md` | none | Instructions that coding agents load; the documentation index does not link it, so it is not in the release documentation set. |
@@ -181,8 +181,9 @@ The `PR report` comment marks each check as passed, failed, `⏭️ skipped (not
 affected)` (an intended skip) or `⚠️ skipped` (any other skip), and adds the
 job selection: the compared commits, each group with the reasons it was
 selected, and each changed file with its groups. When the `coverage` job
-succeeded, it also links the run's artifacts (the `coverage-html` HTML report
-and the `lcov-coverage` raw LCOV, [#413](https://github.com/ProjectFlora/NativeOIDC/issues/413),
+succeeded, it also links the Codecov pull request report and the run's raw
+LCOV artifact (`lcov-coverage`, [#413](https://github.com/ProjectFlora/NativeOIDC/issues/413),
+[#455](https://github.com/ProjectFlora/NativeOIDC/issues/455),
 [coverage-report.md](coverage-report.md)); a skipped or failed coverage run
 adds no link. The same selection is
 written to the `Select CI jobs` job summary, and each check of the run is in
@@ -233,9 +234,9 @@ always describe what they run.
 | `ci.yml` `android_adapters` | `Android package and adapters validation` (was `Android adapters validation`) | Renamed | Unit tests, emulator tests on API 28 and API 35, the release AAR content checks, the Android sample build against the release AAR, and the local Maven publication bundle check |
 | `ci.yml` `macos_sample_flow` | `macOS sample authorization flow` | Added ([#338](https://github.com/ProjectFlora/NativeOIDC/issues/338)) | Builds `samples/macos` and runs `scripts/check-macos-sample-flow.sh`: the sample's `--run-flow` self-test (success and cancellation flows) against the local mock provider, headless |
 | `ci.yml` `lint` | `Formatting and Clippy` | Kept | `cargo fmt --check` and `cargo clippy` |
-| `ci.yml` `coverage` | `Coverage` | Kept | `cargo llvm-cov`, its summary, and the HTML report artifact ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413); [coverage-report.md](coverage-report.md)) |
+| `ci.yml` `coverage` | `Coverage` | Kept | `cargo llvm-cov`, its summary, the Codecov upload, and the changed-line table in the job summary ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413), [#414](https://github.com/ProjectFlora/NativeOIDC/issues/414), [#455](https://github.com/ProjectFlora/NativeOIDC/issues/455); [coverage-report.md](coverage-report.md)) |
 | `ci.yml` `ci_result` | `CI result` | Kept | `scripts/select_ci_jobs.py verify` over every job |
-| `ci.yml` `report` | `PR report` | Kept | Posts the run's check table to the pull request, and links the coverage artifacts when the coverage job succeeded ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413)) |
+| `ci.yml` `report` | `PR report` | Kept | Posts the run's check table to the pull request, and links the Codecov pull request report and the raw LCOV artifact when the coverage job succeeded ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413), [#455](https://github.com/ProjectFlora/NativeOIDC/issues/455)) |
 | `release.yml` | `Release` | Kept | Release candidate validation and publication |
 | `release.yml` `validate_version` | `Validate release version` | Kept | The version checks, and finds the previous release for the notes (a step named for it) |
 | `release.yml` `keyserver` | `Check signing key at key server` | Kept | `scripts/check-gpg-keyserver.sh` |
@@ -294,7 +295,7 @@ out part of what it runs; every other step was kept.
 | `ci.yml` `macos_sample_flow` | `Build the sample and run its authorization flow` | Added ([#338](https://github.com/ProjectFlora/NativeOIDC/issues/338)) | `scripts/check-macos-sample-flow.sh` |
 | `ci.yml` `coverage` | `Generate LCOV report` | Kept | `cargo llvm-cov --lcov` |
 | `ci.yml` `coverage` | `Report coverage summary` | Kept | `cargo llvm-cov report`, written to the summary and the job outputs |
-| `ci.yml` `coverage` | `Generate HTML coverage report` | Added ([#413](https://github.com/ProjectFlora/NativeOIDC/issues/413)) | `cargo llvm-cov report --html` over the same cached run, a `coverage-report-info.txt` identifier file, the summary note, and the `coverage-html` artifact upload ([coverage-report.md](coverage-report.md)) |
+| `ci.yml` `coverage` | `Changed-line coverage` | Renamed (was `Changed-line coverage (trial)`, [#455](https://github.com/ProjectFlora/NativeOIDC/issues/455)) | `scripts/diff_coverage.py` over the job's LCOV and the pull request diff; the table goes to the job summary only, as the fallback for fork pull requests and Codecov outages ([#414](https://github.com/ProjectFlora/NativeOIDC/issues/414), [coverage-report.md](coverage-report.md)) |
 | `ci.yml` `ci_result` | `Require every selected job to pass` | Kept | `select_ci_jobs.py verify` over every job |
 | `release.yml` `validate_version` | `Match SemVer release version to Cargo package version` | Kept | The version format and `Cargo.toml` match; for publishing, the `main` and tag checks |
 | `release.yml` `validate_version` | `Find the previous release for the release notes` | Kept | Picks the highest published release below the version |

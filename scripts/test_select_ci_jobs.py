@@ -189,6 +189,11 @@ class SharedInputTests(unittest.TestCase):
         # and the .NET wrapper upload of the Windows job (#432).
         self.assertEqual(selected("codecov.yml"), {"coverage", "apple", "windows"})
 
+    def test_diff_coverage_script_runs_the_jobs_that_run_it(self):
+        # The coverage job's Rust changed-line step and the Xcode 27 Apple
+        # lane's Swift changed-line step run it (#414, #455).
+        self.assertEqual(selected("scripts/diff_coverage.py"), {"coverage", "apple"})
+
     def test_package_manifest_runs_apple_and_manifest_check(self):
         self.assertEqual(selected("Package.swift"), {"apple", "spm_manifest", "swift_codeql"})
 

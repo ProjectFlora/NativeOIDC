@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Changed-line coverage from an LCOV report and a git diff (trial for #414).
+"""Changed-line coverage from an LCOV report and a git diff (#414, #455).
 
 Reads a raw LCOV report — the Rust coverage job's `lcov.info`, or the Swift
 adapter run's `llvm-cov export` (#430) — and the lines a pull request adds or
@@ -9,9 +9,10 @@ lines are executable and how many of those are covered. Files the coverage run
 does not instrument (docs, workflows, other platforms' code) are listed
 separately, not scored.
 
-This is the throwaway prototype of the script alternative in #414. It posts
-nothing itself; the workflow step calls it and posts its stdout. A prototype
-does not need unit tests of its own; the trial PR run is its verification.
+Codecov's PR comment is the standard PR coverage view (#455); the workflow
+steps run this script on pull requests and write its table to the job summary
+only, as the fallback for fork PRs and Codecov outages. It posts nothing
+itself.
 
   diff_coverage.py --lcov lcov.info --base origin/main [--head HEAD]
 
