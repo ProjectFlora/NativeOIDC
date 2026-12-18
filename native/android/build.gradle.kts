@@ -5,6 +5,11 @@ plugins {
     // kotlin-android plugin must not be applied alongside it (Issue #429).
     id("com.android.library") version "9.5.3"
     id("com.vanniktech.maven.publish") version "0.37.0"
+    // Kotlin unit-test coverage (Issue #433): Kover instruments the JVM
+    // unit-test run and the CI job renders its JaCoCo XML report with
+    // koverXmlReportDebug. It needs no Kotlin plugin of its own; built-in
+    // Kotlin works (AGP 9 support: Kover 0.9.4+).
+    id("org.jetbrains.kotlinx.kover") version "0.9.11"
 }
 
 val repositoryRoot = rootDir.resolve("../..").canonicalFile
@@ -112,6 +117,29 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+// Kotlin unit-test coverage (Issue #433): the generated UniFFI bindings
+// (package uniffi.native_oidc, under build/generated/uniffi/kotlin) are
+// generated code, not adapter code: they are excluded from every report.
+// The debug variant's XML report has a fixed path, so the CI artifact and
+// Codecov upload steps reference it; the debug variant is the one whose
+// unit tests CI runs (testDebugUnitTest).
+kover {
+    reports {
+        filters {
+            excludes {
+                packages("uniffi.native_oidc")
+            }
+        }
+        variant("debug") {
+            xml {
+                xmlFile = layout.buildDirectory
+                    .file("reports/kover/kotlin-unit-coverage.xml")
+                    .get().asFile
+            }
+        }
     }
 }
 
