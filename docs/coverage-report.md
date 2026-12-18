@@ -114,10 +114,14 @@ Issue #431 trialled `cargo-llvm-cov` on the Windows MSVC runner. The
 | --- | --- | --- |
 | `windows-lcov-coverage` artifact | the run's artifacts | The raw LCOV file (`windows-lcov.info`) of the instrumented lib test run: `cargo llvm-cov --lib --target x86_64-pc-windows-msvc --lcov` |
 
-The step is non-blocking (`continue-on-error`): the trial verifies the pinned
-cargo-llvm-cov version against the Windows runner, and its failure must not
-block the package validation. A failed trial produces no artifact, and the
-upload step warns instead of failing. The artifact is kept for **14 days**,
+The trial is non-blocking end to end: the `llvm-tools-preview` and
+`cargo-llvm-cov` install steps and the artifact upload all carry
+`continue-on-error`, and the trial and the upload run only when the
+preceding trial steps succeeded. The trial verifies the pinned
+cargo-llvm-cov version against the Windows runner, and no trial failure
+may block the package validation. A failed or skipped trial produces no
+artifact, and the upload step warns instead of failing. The artifact is
+kept for **14 days**,
 like the other CI artifacts. The trial covers the lib test execution only, so
 it reports the `src/windows/**` module as compiled and tested on
 `x86_64-pc-windows-msvc`; it is not the whole-workspace measurement of the

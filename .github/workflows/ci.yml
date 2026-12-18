@@ -333,33 +333,52 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # llvm-tools-preview: the cargo-llvm-cov trial below reads the
-      # llvm-profdata and llvm-cov binaries from it.
       - uses: $/.github/actions/setup-rust-toolchain
-        with:
-          components: llvm-tools-preview
       - run: cargo build --locked --lib --target x86_64-pc-windows-msvc
       - run: cargo test --locked --lib --target x86_64-pc-windows-msvc
       # Trial for Issue #431: cargo-llvm-cov at the pinned version (the
       # setup-cargo-tools map) over the same lib test execution this job runs
-      # above, on the MSVC target. The step is non-blocking: this job is the
-      # required package validation, and a toolchain trial failure must not
-      # block it. The result is the step's conclusion plus the
-      # windows-lcov-coverage artifact below; #431 records it. The LCOV lands
-      # at the repo root, not under target/: rust-cache restores target/, so
-      # a root file can never be a stale copy of an earlier run's output.
-      - uses: $/.github/actions/setup-cargo-tools
+      # above, on the MSVC target. The whole trial — its llvm-tools-preview
+      # and cargo-llvm-cov installs, the instrumented run, and the artifact
+      # upload — is non-blocking: this job is the required package
+      # validation, and no trial failure may fail the job or skip the
+      # package-validation steps after it. Every trial step carries
+      # continue-on-error, and each step runs only when the outcomes of the
+      # steps it depends on are success. The result is the trial step's
+      # conclusion plus the windows-lcov-coverage artifact below; #431
+      # records it. The LCOV lands at the repo root, not under target/:
+      # rust-cache restores target/, so a root file can never be a stale copy
+      # of an earlier run's output.
+      - name: Install llvm-tools-preview for the trial (non-blocking)
+        id: trial-llvm-tools
+        continue-on-error: true
+        # The component cargo-llvm-cov reads llvm-profdata and llvm-cov from;
+        # added to the toolchain the setup step above installed. A direct
+        # rustup call, like the ARM64 trial workflow, keeps this out of the
+        # required toolchain setup.
+        run: rustup component add llvm-tools-preview
+        shell: bash
+      - name: Install cargo-llvm-cov for the trial (non-blocking)
+        id: trial-cargo-tools
+        continue-on-error: true
+        uses: $/.github/actions/setup-cargo-tools
         with:
           tools: cargo-llvm-cov
       - name: Trial Windows Rust coverage (cargo-llvm-cov)
+        id: trial
+        if: steps.trial-llvm-tools.outcome == 'success' && steps.trial-cargo-tools.outcome == 'success'
         continue-on-error: true
         run: cargo llvm-cov --lib --target x86_64-pc-windows-msvc --lcov --output-path windows-lcov.info
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload the Windows trial LCOV (non-blocking)
+        if: steps.trial.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-lcov-coverage
           path: windows-lcov.info
-          # warn, not error: a failed trial (continue-on-error above) produces
-          # no file, and the upload must not turn that into a job failure.
+          # warn, not error: the gate above already skips the upload unless
+          # the trial succeeded, and a file that is still missing must not
+          # turn an upload error into a job failure.
           if-no-files-found: warn
           retention-days: 14
       - run: dotnet build native/windows/dotnet/NativeOidcWindows.csproj --configuration Release
