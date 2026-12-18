@@ -348,9 +348,12 @@ gh workflow run release-consumer.yml --ref main -f version=X.Y.Z
 
 This downloads each published asset, verifies it against `SHA256SUMS`, and
 runs the Apple, Android, Windows, and Windows ARM64 consumers against the
-downloaded archives. The Windows ARM64 job skips versions whose release
-predates the native ARM64 package (Issue #434), as the `docs` job skips
-releases without the documentation set. Its `android_maven` job additionally consumes the Android library
+downloaded archives. The Windows ARM64 job decides applicability from the
+tag's own release workflow: versions whose release predates the native
+ARM64 package (Issue #434) skip the job, as the `docs` job skips releases
+without the documentation set, while a version built by a workflow that
+carries the `windows_arm64` job fails when the published asset is missing.
+Its `android_maven` job additionally consumes the Android library
 from Maven Central the way a foreign Gradle consumer would: a
 publication-status check fails fast when the version was never published to
 Central (releases before `publish_maven` was added in #132, for example

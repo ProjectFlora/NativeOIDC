@@ -429,15 +429,18 @@ jobs:
   # The native ARM64 package (Issue #434), validated the way the x64 asset
   # above is: the fixtures and the consumer script come from the release tag,
   # and the download follows the documented SHA256SUMS rule in PowerShell, on
-  # an ARM64 runner so the consumers build and run natively. The ARM64 asset
-  # exists only from the release that added it, so validating an older version
-  # skips this job, as the docs job skips releases that predate the
+  # an ARM64 runner so the consumers build and run natively. Whether a release
+  # is expected to ship the ARM64 asset is decided independently of the
+  # assets, from the release tag's own release workflow: a tag whose
+  # release.yml carries the windows_arm64 job was built to ship the package,
+  # so a missing asset fails the job, while a tag without the job predates
+  # #434 and skips it, as the docs job skips releases that predate the
   # documentation set.
   windows_arm64:
     name: Validate published Windows ARM64 consumers
     runs-on: windows-11-arm
     steps:
-      - name: Check the release has the ARM64 asset
+      - name: Decide ARM64 applicability from the release tag
         id: asset
         shell: pwsh
         env:
@@ -449,8 +452,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "gh release view failed for v$env:RELEASE_VERSION"
           }
-          if (@($names) -notcontains $asset) {
-            "v$env:RELEASE_VERSION has no $asset: it predates the native ARM64 package (#434); nothing to validate." |
+          $hasAsset = @($names) -contains $asset
+          # The tag's own release workflow decides applicability, independently
+          # of the assets: the asset list alone cannot tell a release that
+          # predates the ARM64 package from one whose publication lost the
+          # asset, and would let the latter pass silently. release.yml predates
+          # the first release, so every release tag carries it and a failed
+          # read here is an anomaly, not a legacy release.
+          $workflow = gh api -H "Accept: application/vnd.github.raw" "repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/release.yml?ref=v$env:RELEASE_VERSION" | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "could not read .github/workflows/release.yml at v$env:RELEASE_VERSION"
+          }
+          $shipsArm64 = $workflow -cmatch '(?m)^\s*windows_arm64:'
+          if ($shipsArm64 -and -not $hasAsset) {
+            throw "v$env:RELEASE_VERSION is built by a release workflow with the windows_arm64 job, but the release has no ${asset}: the ARM64 package is expected but missing"
+          }
+          if (-not $shipsArm64) {
+            "v$env:RELEASE_VERSION predates the native ARM64 package (#434): its release workflow has no windows_arm64 job; nothing to validate." |
               Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
             "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
