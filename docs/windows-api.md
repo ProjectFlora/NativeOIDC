@@ -15,7 +15,7 @@ declarations. This describes the source revision being read, not a new ABI.
 All exported calls use the C calling convention. Operation input is a
 NUL-terminated UTF-8 JSON object. Operations block: call them from a worker
 thread, keeping input and handles alive until return. Supported distribution
-architecture is `x86_64-pc-windows-msvc`.
+architectures are `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 
 | Function | Contract |
 | --- | --- |

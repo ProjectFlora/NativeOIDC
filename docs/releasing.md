@@ -137,6 +137,19 @@ Xcode 26 consumer toolchain. Its step summary records the Xcode and the
 iOS runtime. `publish` needs this job, so a candidate whose minimum was not
 validated cannot be published.
 
+The native ARM64 package (Issue #434) is validated by the Windows ARM64
+jobs on `windows-11-arm` runners. **Build Windows ARM64 release package and
+run its tests** records the host OS/image, the toolchain versions, and the
+MSVC ARM64 toolset check in its **Add the ARM64 target and record host and
+toolchain** step summary, and the packaged DLL's PE machine (0xAA64) with
+the DLL's and the ZIP's SHA-256 in its **Verify the packaged DLL is ARM64
+and record its hashes** step. **Validate Windows ARM64 release consumers**
+builds and runs the C++ and .NET consumers natively against the package and
+records every built consumer executable's PE machine (all must be 0xAA64).
+Together these step summaries are the release record's copy of the trial
+lane's evidence ([docs/windows-arm64-trial.md](windows-arm64-trial.md)).
+The x64 package keeps its own jobs and asset name unchanged.
+
 To change the release Xcode, update the runner label and the action's
 `version` input together, after checking the
 [runner-images README](https://github.com/actions/runner-images/tree/main/images/macos)
@@ -229,8 +242,9 @@ Then the `publish` job:
    dispatched `main` commit (it fails if anything else changed).
 2. Creates the annotated `vX.Y.Z` tag on that commit and pushes **only the
    tag**. `main` is not updated.
-3. Creates the GitHub Release with the Apple, Android, and Windows packages
-   and the documentation set (`NativeOIDC-Docs-X.Y.Z.zip`) as assets, plus
+3. Creates the GitHub Release with the Apple, Android, and the two Windows
+   packages (x64 and ARM64, Issue #434) and the documentation set
+   (`NativeOIDC-Docs-X.Y.Z.zip`) as assets, plus
    `SHA256SUMS`, and release notes generated from the previous
    release (see [Release notes range](#release-notes-range)).
 
@@ -333,8 +347,10 @@ gh workflow run release-consumer.yml --ref main -f version=X.Y.Z
 ```
 
 This downloads each published asset, verifies it against `SHA256SUMS`, and
-runs the Apple, Android, and Windows consumers against the downloaded
-archives. Its `android_maven` job additionally consumes the Android library
+runs the Apple, Android, Windows, and Windows ARM64 consumers against the
+downloaded archives. The Windows ARM64 job skips versions whose release
+predates the native ARM64 package (Issue #434), as the `docs` job skips
+releases without the documentation set. Its `android_maven` job additionally consumes the Android library
 from Maven Central the way a foreign Gradle consumer would: a
 publication-status check fails fast when the version was never published to
 Central (releases before `publish_maven` was added in #132, for example
@@ -489,9 +505,11 @@ to the GitHub Releases as `THIRD_PARTY_LICENSES-<version>.txt` and
 unchanged
 ([#161](https://github.com/ProjectFlora/NativeOIDC/issues/161)).
 
-Its Windows job checks out the release tag instead of the dispatched ref,
-so the Windows consumer script and fixtures match the package under test.
-The success-path fixtures added for
+Its Windows jobs (x64 and ARM64) check out the release tag instead of the
+dispatched ref, so the Windows consumer script and fixtures match the
+package under test. The ARM64 job validates the published
+`native-oidc-windows-arm64-X.Y.Z.zip` asset with `scripts/check-windows-release-consumer.ps1 -Architecture arm64`
+on a `windows-11-arm` runner, and skips releases that predate the asset. The success-path fixtures added for
 [#165](https://github.com/ProjectFlora/NativeOIDC/issues/165) need a
 loopback HTTP revocation endpoint, which releases before that change
 reject.

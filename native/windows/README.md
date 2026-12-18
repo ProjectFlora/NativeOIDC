@@ -9,7 +9,8 @@ The Windows adapter is a blocking C ABI over the shared Rust authorization
 core. It exposes authorization, token refresh, OIDC end-session, and token
 revocation. Browser flows open in the system browser, and loopback callbacks
 arrive on a dynamically allocated IPv4 port. Build
-the `native-oidc` `cdylib` for `x86_64-pc-windows-msvc` and include
+the `native-oidc` `cdylib` for `x86_64-pc-windows-msvc` or
+`aarch64-pc-windows-msvc` and include
 [`include/native_oidc_windows.h`](include/native_oidc_windows.h) from C or C++.
 
 Call `native_oidc_windows_authorize` on a worker thread. Its request is a
@@ -135,7 +136,9 @@ skipping when the DLL cannot be loaded, and publishes the LCOV as the
 `windows-dotnet-lcov-coverage` artifact
 ([coverage documentation](https://github.com/ProjectFlora/NativeOIDC/blob/main/docs/coverage-report.md#net-wrapper-coverage)).
 
-The adapter currently targets the `x86_64-pc-windows-msvc` Rust target. The
+The adapter targets the `x86_64-pc-windows-msvc` and
+`aarch64-pc-windows-msvc` Rust targets, and the release packages ship one
+architecture per ZIP (Issue #434). The
 supported Windows client versions are those supported by Microsoft at each
 release; review the matrix and validation targets for every release.
 

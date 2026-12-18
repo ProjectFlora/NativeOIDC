@@ -248,12 +248,15 @@ always describe what they run.
 | `release.yml` `apple_consumer` | `Validate Apple release consumer` | Kept | `scripts/check-apple-release-consumer.sh` on the built archive |
 | `release.yml` `android_consumer` | `Validate Android release consumer` | Kept | `scripts/check-android-release-consumer.sh` on an emulator |
 | `release.yml` `windows_consumer` | `Validate Windows release consumers` | Kept | `scripts/check-windows-release-consumer.ps1` |
+| `release.yml` `windows_arm64` | `Build Windows ARM64 release package and run its tests` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | On `windows-11-arm`: build and test `aarch64-pc-windows-msvc` behind the Issue #68 trial lane's host and toolchain guard, `scripts/package-windows.ps1 -Architecture arm64`, and the packaged DLL's PE-machine check with its hashes in the step summary; the `release-windows-arm64` artifact |
+| `release.yml` `windows_arm64_consumer` | `Validate Windows ARM64 release consumers` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `scripts/check-windows-release-consumer.ps1 -Architecture arm64` natively on `windows-11-arm`, then every built consumer executable's PE machine recorded (all must be ARM64) |
 | `release.yml` `spm_manifest` | `Prepare and validate release Package.swift` | Kept | `scripts/update-package-swift.py`, then the manifest and package checks |
 | `release.yml` `publish` | `Publish GitHub Release` | Kept | The release commit, tag, checksums, and GitHub Release |
 | `release.yml` `publish_maven` | `Publish Android library to Maven Central` | Kept | `scripts/android_maven_central_release.py` and the signed bundle upload |
 | `release.yml` `dry_run_maven` | `Dry-run the Maven Central publication` | Kept | The same bundle and state checks, without uploading |
 | `release-consumer.yml` | `Published release consumer validation` | Kept | Consumers of a published release |
 | `release-consumer.yml` `apple`, `spm`, `legacy_spm`, `android`, `android_maven`, `windows`, `docs` | `Validate published Apple consumer`, `Validate published SPM consumer`, `Validate SPM consumer on the former repository URL`, `Validate published Android consumer`, `Validate published Android consumer (Maven Central)`, `Validate published Windows consumers`, `Validate published documentation set` | Kept | Each validates the published artifact it names |
+| `release-consumer.yml` `windows_arm64` | `Validate published Windows ARM64 consumers` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | Mirrors the `windows` job: tag fixtures, the PowerShell `SHA256SUMS` rule, `scripts/check-windows-release-consumer.ps1 -Architecture arm64` on `windows-11-arm`; skips releases that predate the ARM64 asset |
 | `dependency-audit.yml` | `Dependency audit` | Kept | The weekly and on-change RustSec check |
 | `dependency-audit.yml` `advisories` | `Security advisories` | Kept | `cargo deny check advisories` |
 
@@ -309,6 +312,11 @@ out part of what it runs; every other step was kept.
 | `release.yml` `android` | `Verify and stage Android AAR` | Kept | Requires both ABI libraries, then copies the AAR to `dist/` |
 | `release.yml` `release_docs` | `Build and validate the documentation set` | Kept | `build-release-docs.py`, then `check-release-docs.py` |
 | `release.yml` `windows` | `Build and package Windows library` | Kept | `package-windows.ps1` |
+| `release.yml` `windows_arm64` | `Add the ARM64 target and record host and toolchain` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `rustup target add aarch64-pc-windows-msvc`, the Issue #68 trial lane's Windows 11 client, ARM64 host, and MSVC ARM64 toolset checks, and the recorded host/toolchain versions in the step summary |
+| `release.yml` `windows_arm64` | `Build and package the Windows ARM64 library` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `package-windows.ps1 -Architecture arm64` |
+| `release.yml` `windows_arm64` | `Verify the packaged DLL is ARM64 and record its hashes` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | The DLL's PE machine must be 0xAA64; the DLL's and the ZIP's SHA-256 go into the step summary (the trial lane's package evidence) |
+| `release.yml` `windows_arm64_consumer` | `Run the native ARM64 C++ and .NET consumers` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `check-windows-release-consumer.ps1 -Architecture arm64 -KeepWorkDir` |
+| `release.yml` `windows_arm64_consumer` | `Record the consumer executable architectures` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | Every built consumer executable's PE machine must be 0xAA64; recorded in the step summary (the trial lane's consumer evidence) |
 | `release.yml` `android_consumer`; `release-consumer.yml` `android` | `Run Android release consumer on an emulator` | Kept | `check-android-release-consumer.sh` on the release AAR |
 | `release.yml` `spm_manifest` | `Point Package.swift at the release archive` | Kept | `update-package-swift.py` with the archive checksum |
 | `release.yml` `publish` | `Create release commit and tag` | Kept | Commits `Package.swift`, tags it, and pushes the tag |
@@ -322,6 +330,8 @@ out part of what it runs; every other step was kept.
 | `release.yml` `dry_run_maven` | `Check the Central Portal credentials (read-only)` | Kept | `android_maven_central_release.py probe --read-only` |
 | `release-consumer.yml` `apple`, `android` | `Download and verify Apple release archive`, `Download and verify Android release archive` | Kept | `download-release-asset.sh` |
 | `release-consumer.yml` `windows` | `Download and verify Windows release archive` | Kept | `gh release download`, then the `download-release-asset.sh` rule in PowerShell (the release tag checkout may predate the script) |
+| `release-consumer.yml` `windows_arm64` | `Check the release has the ARM64 asset` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `gh release view`; releases that predate the ARM64 asset skip the job, as the `docs` job skips releases without the documentation set |
+| `release-consumer.yml` `windows_arm64` | `Download and verify Windows ARM64 release archive` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `gh release download`, then the `download-release-asset.sh` rule in PowerShell, as the `windows` job |
 | `release-consumer.yml` `apple` | `Validate the published Apple consumer package` | Kept | `check-apple-release-consumer.sh` |
 | `release-consumer.yml` `spm`, `legacy_spm` | `Create the SPM consumer package` | Kept | Writes a consumer package that depends on the published release |
 | `release-consumer.yml` `spm` | `Resolve the published release tag and build for macOS` | Kept | `swift build`, which resolves the tag |
@@ -331,6 +341,7 @@ out part of what it runs; every other step was kept.
 | `release-consumer.yml` `android_maven` | `Fail fast if the version was never published to Maven Central` | Kept | `check-android-maven-publication-status.sh` |
 | `release-consumer.yml` `android_maven` | `Run Android release consumer (Maven Central) on an emulator` | Kept | `verify-android-maven-consumer.sh` |
 | `release-consumer.yml` `windows` | `Validate the published Windows consumer package` | Kept | `check-windows-release-consumer.ps1` |
+| `release-consumer.yml` `windows_arm64` | `Validate the published Windows ARM64 consumer package` | Added ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)) | `check-windows-release-consumer.ps1 -Architecture arm64` |
 | `release-consumer.yml` `docs` | `Find the commit the release was built from` | Kept | Resolves the release's build commit, or skips releases that predate the set |
 | `release-consumer.yml` `docs` | `Download and verify the documentation set` | Kept | `download-release-asset.sh` from a sparse checkout of the workflow revision (the build commit may predate the script) |
 | `release-consumer.yml` `docs` | `Validate the published documentation set` | Kept | `check-release-docs.py` against the build commit |

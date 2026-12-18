@@ -383,6 +383,7 @@ file for the standard library:
 | `NativeOIDC-Apple-<version>.zip` | In `NativeOIDC-Apple/` |
 | `native-oidc-android-<version>.aar` (GitHub Release and Maven Central) | In `META-INF/native-oidc/` in `classes.jar`; apps keep them at that path in the APK |
 | `native-oidc-windows-<version>.zip` | At the zip root |
+| `native-oidc-windows-arm64-<version>.zip` | At the zip root |
 
 An app that ships NativeOIDC distributes these dependencies too, so include
 the notices with the app, for example on its open-source licenses screen.
@@ -434,6 +435,19 @@ $expected = ((Select-String SHA256SUMS -Pattern '  native-oidc-windows-<version>
 $actual = (Get-FileHash native-oidc-windows-<version>.zip -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
 scripts/check-windows-release-consumer.ps1 -Package native-oidc-windows-<version>.zip
+```
+
+The Windows ZIP comes in one asset per architecture: `native-oidc-windows-<version>.zip` is x64, and
+`native-oidc-windows-arm64-<version>.zip` is the native ARM64 package (Issue #434),
+shipping from the release that includes that issue. Pick the asset
+that matches the architecture of your app; both have the same layout. Verify and
+check the ARM64 asset the same way, with `-Architecture arm64`:
+
+```powershell
+$expected = ((Select-String SHA256SUMS -Pattern '  native-oidc-windows-arm64-<version>\.zip$').Line -split '\s+')[0]
+$actual = (Get-FileHash native-oidc-windows-arm64-<version>.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
+scripts/check-windows-release-consumer.ps1 -Package native-oidc-windows-arm64-<version>.zip -Architecture arm64
 ```
 
 The PowerShell verification parses the portable `shasum`-format checksum file
@@ -695,7 +709,8 @@ the adapter.
   cargo test --locked --lib --target x86_64-pc-windows-msvc
   ```
 
-- The adapter targets `x86_64-pc-windows-msvc`. Review Microsoft's supported
+- The adapter targets `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`,
+  shipping one Windows release package per architecture (Issue #434). Review Microsoft's supported
   Windows client versions at each release and update the support matrix and
   validation targets.
 
@@ -720,7 +735,7 @@ the adapter.
     `aarch64-apple-ios-sim` (simulator)
   - macOS: `aarch64-apple-darwin`, `x86_64-apple-darwin`
   - Android: `aarch64-linux-android`, `x86_64-linux-android`
-  - Windows: `x86_64-pc-windows-msvc`
+  - Windows: `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`
   - Linux: `x86_64-unknown-linux-gnu` for development and CI only. 1.0.0
     does not support Linux: there is no Linux browser or loopback
     integration and no Linux package, and the Rust API can be used there
@@ -803,13 +818,18 @@ deviation, and a dated Play Console snapshot should be added there if one
 becomes available before the publish run.
 
 For Windows, review Microsoft's supported client versions at each release
-and update the support matrix and validation targets; the v1 target is
-currently `x86_64-pc-windows-msvc`. CI builds and tests that target on
-GitHub's hosted Windows runners (a Windows Server release), which is not one
-of the supported client editions. Regular CI additionally runs the x64
-C++/.NET package consumers on a `windows-11-arm` client runner under x64
-emulation and records the actual OS/build. Native x64 client-hardware execution
-remains unverified. CI does not open a real system browser; the manual
+and update the support matrix and validation targets; the distribution
+targets are `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`
+(Issue #434), one release package per architecture. The release workflow
+builds and tests each target natively on a runner of that architecture:
+x64 on `windows-latest` (a Windows Server release, which is not one of
+the supported client editions), ARM64 on a `windows-11-arm` client runner,
+and runs C++/.NET consumers against each package. Regular CI continues to
+build and test the x64 target on hosted Windows runners, and additionally
+runs the x64 C++/.NET package consumers on a `windows-11-arm` client runner
+under x64 emulation and records the actual OS/build. Native x64 client-hardware execution
+remains unverified, and the native ARM64 validation runs on hosted
+`windows-11-arm` runners, not physical devices. CI does not open a real system browser; the manual
 [real system-browser verification](docs/real-browser-verification.md) covers
 it on macOS and Windows for each release. See the
 [release support matrix](docs/support-matrix.md) for coverage limits and
