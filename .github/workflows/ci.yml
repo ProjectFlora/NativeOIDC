@@ -559,6 +559,39 @@ jobs:
           flags: android-unit
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+      # Kotlin unit-test coverage (Issue #433): the Kover XML report of the
+      # unit-test run above. The Kover plugin in build.gradle.kts instruments
+      # the test run itself; this task only renders the report from the data
+      # the run collected (the test task is up to date by now). Blocking, like
+      # the other coverage artifacts: a failed step stops the job, so a run
+      # that could not produce the report never advertises it. The generated
+      # UniFFI bindings are excluded by the build's Kover filter (#433).
+      - name: Generate Kotlin unit-test coverage report
+        run: ./native/android/gradlew -p native/android koverXmlReportDebug
+      - name: Upload the Kotlin unit-test coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-kotlin-coverage
+          path: native/android/build/reports/kover/kotlin-unit-coverage.xml
+          if-no-files-found: error
+          retention-days: 14
+      # Codecov upload of the same report (#433), with the kotlin flag that
+      # fills the android_adapter component of codecov.yml. Codecov parses the
+      # JaCoCo XML natively, so no format conversion runs. Non-blocking, like
+      # the .NET and Swift uploads (#432, #451): no coverage upload may fail
+      # the package validation.
+      - name: Upload Kotlin coverage to Codecov
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: native/android/build/reports/kover/kotlin-unit-coverage.xml
+          # Only the generated report, as for the other coverage uploads.
+          disable_search: true
+          flags: kotlin
+          # Available on main and same-repository PRs; fork PRs attempt a
+          # tokenless upload under the org's policy.
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - id: android_release_aar
         run: ./native/android/gradlew -p native/android assembleRelease
       - id: android_emulator_kvm
