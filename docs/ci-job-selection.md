@@ -85,7 +85,7 @@ package.
 | `deny.toml` | `licenses`, `test` | `cargo deny` reads it, and the release documentation set ships it. |
 | `about.toml`, `about.hbs` | `licenses`, packages | Every package ships the generated third-party notices. |
 | `LICENSE` | packages | Shipped in every package, and the package checks look for it. |
-| `codecov.yml` | `coverage` | Codecov reads it when it processes the coverage job's upload (components, [#448](https://github.com/ProjectFlora/NativeOIDC/issues/448); [coverage-report.md](coverage-report.md#codecov-components)); no job reads it. |
+| `codecov.yml` | `coverage`, `apple` | Codecov reads it when it processes the Rust upload of the coverage job and the Swift upload of the Apple lanes (components and flags, [#448](https://github.com/ProjectFlora/NativeOIDC/issues/448), [#451](https://github.com/ProjectFlora/NativeOIDC/issues/451); [coverage-report.md](coverage-report.md#codecov-components)); no job reads it. |
 | `Package.swift` | `apple`, `spm_manifest`, `swift_codeql` | Swift package build and manifest check; the CodeQL Swift job builds the package. |
 | `Sources/NativeOIDC/native_oidc.swift` | `apple`, `test`, `swift_codeql` | Generated bindings, compared with a fresh generation. The drift diff now runs in the `test` job, so `native_oidc.swift` (the checked-in copy) selects `test` as well as `apple`. The CodeQL Swift job compiles the checked-in copy. |
 | `Sources/**`, `SwiftTests/**` | `apple`, `test`, `swift_codeql` | Apple adapters, XCTest (including the tests #167 moves there). The guides link some of these files, so the release documentation set ships them. The CodeQL Swift job traces their macOS and iOS simulator builds. |
