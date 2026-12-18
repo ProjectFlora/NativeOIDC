@@ -64,8 +64,10 @@ alone**:
   (`#[cfg(any(windows, test))]` in `src/lib.rs`), so its shared layers
   (`data.rs`, `loopback.rs`, `ops.rs`) appear in the report with their Linux
   test runs. The C ABI layer (`abi.rs`) is compiled only for Windows; the
-  Windows jobs test it but do not instrument coverage, so it appears in no
-  report.
+  Windows jobs test it, and a non-blocking `cargo-llvm-cov` trial in the
+  `windows_core` job instruments that lib test execution into a raw LCOV
+  artifact of its own — see [Windows Rust coverage trial](#windows-rust-coverage-trial)
+  below — but it is not part of the `Coverage` job's report.
 - The Swift adapter code is instrumented on the Apple validation lanes, in
   its own report: see [Swift adapter coverage](#swift-adapter-coverage)
   below.
@@ -113,6 +115,30 @@ matches no repository file and is dropped, and the Swift test sources
 (`SwiftTests/**`) are ignored in `codecov.yml`, so only the adapter code
 counts. The artifact and the changed-line table still include the test
 sources.
+
+## Windows Rust coverage trial
+
+Issue #431 trialled `cargo-llvm-cov` on the Windows MSVC runner. The
+`windows_core` job (Windows package validation) runs the trial after its
+`cargo test` step, over the same lib test execution that step runs:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `windows-lcov-coverage` artifact | the run's artifacts | The raw LCOV file (`windows-lcov.info`) of the instrumented lib test run: `cargo llvm-cov --lib --target x86_64-pc-windows-msvc --lcov` |
+
+The trial is non-blocking end to end: the `llvm-tools-preview` and
+`cargo-llvm-cov` install steps and the artifact upload all carry
+`continue-on-error`, and the trial and the upload run only when the
+preceding trial steps succeeded. The trial verifies the pinned
+cargo-llvm-cov version against the Windows runner, and no trial failure
+may block the package validation. A failed or skipped trial produces no
+artifact, and the upload step warns instead of failing. The artifact is kept
+for **14 days**, like the other CI artifacts. The trial covers the lib test
+execution only, so
+it reports the `src/windows/**` module as compiled and tested on
+`x86_64-pc-windows-msvc`; it is not the whole-workspace measurement of the
+`Coverage` job, and it feeds no PR summary. The trial result is recorded on
+#431.
 
 ## Codecov components
 
