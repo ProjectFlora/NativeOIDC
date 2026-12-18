@@ -129,8 +129,10 @@ dotnet test native/windows/dotnet/NativeOidcWindows.Tests/NativeOidcWindows.Test
 The argument-validation tests always run. The tests that exercise the native
 library need `native_oidc.dll` next to the test assembly or on `PATH` (build
 the `cdylib` first, as described above) and skip when it is missing. The CI
-`windows_core` job runs the same project with coverlet coverage and publishes
-the LCOV as the `windows-dotnet-lcov-coverage` artifact
+`windows_core` job runs the same project with coverlet coverage, sets
+`NATIVE_OIDC_REQUIRE_NATIVE_TESTS=1` so the native tests fail instead of
+skipping when the DLL cannot be loaded, and publishes the LCOV as the
+`windows-dotnet-lcov-coverage` artifact
 ([coverage documentation](https://github.com/ProjectFlora/NativeOIDC/blob/main/docs/coverage-report.md#net-wrapper-coverage)).
 
 The adapter currently targets the `x86_64-pc-windows-msvc` Rust target. The

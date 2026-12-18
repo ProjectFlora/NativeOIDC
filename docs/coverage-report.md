@@ -164,9 +164,10 @@ artifact always comes from the run it is attached to. The Codecov upload is
 non-blocking, like the other uploads. The artifact is kept for **14 days**,
 like the other CI artifacts.
 
-The DLL-gated tests need the `native_oidc.dll` the job builds and skip when
-it cannot be loaded, so the project also runs on other operating systems.
-The report covers the managed wrapper code
+The DLL-gated tests need the `native_oidc.dll` the job builds: the CI job sets
+`NATIVE_OIDC_REQUIRE_NATIVE_TESTS=1`, so a run that cannot load the DLL fails
+instead of skipping, and the tests still skip on other operating systems or in
+local runs without the DLL. The report covers the managed wrapper code
 (`native/windows/dotnet/NativeOidcWindows.cs`) only: coverlet instruments
 managed assemblies and never covers the Rust DLL behind the P/Invoke calls,
 so the wrapper's correctness against the DLL stays with the consumer

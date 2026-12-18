@@ -11,8 +11,9 @@ namespace ProjectFlora.NativeOidc.Tests;
 /// listener work, so the tests need no live broker: invalid JSON fails
 /// parsing in the C ABI layer, the cancelled token is checked before the
 /// browser opens, and the duplicate-parameter check precedes transport
-/// creation. The tests skip when <c>native_oidc.dll</c> cannot be loaded
-/// (#432).
+/// creation. The tests need <c>native_oidc.dll</c>: they skip when it cannot
+/// be loaded locally, and the CI job requires them to run
+/// (#432, <see cref="NativeLibraryProbe.RequireVariable"/>).
 /// </summary>
 public class NativeErrorTests
 {
@@ -43,7 +44,7 @@ public class NativeErrorTests
     [Fact]
     public async Task AuthorizeMapsInvalidJsonToOperationFailure()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => NativeOidcWindows.AuthorizeAsync(NotJson, TestContext.Current.CancellationToken));
         Assert.False(string.IsNullOrWhiteSpace(error.Message));
@@ -52,7 +53,7 @@ public class NativeErrorTests
     [Fact]
     public async Task RefreshMapsInvalidJsonToOperationFailure()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => NativeOidcWindows.RefreshAsync(NotJson, TestContext.Current.CancellationToken));
         Assert.False(string.IsNullOrWhiteSpace(error.Message));
@@ -61,7 +62,7 @@ public class NativeErrorTests
     [Fact]
     public async Task EndSessionMapsInvalidJsonToOperationFailure()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => NativeOidcWindows.EndSessionAsync(NotJson, TestContext.Current.CancellationToken));
         Assert.False(string.IsNullOrWhiteSpace(error.Message));
@@ -70,7 +71,7 @@ public class NativeErrorTests
     [Fact]
     public async Task RevokeMapsInvalidJsonToOperationFailure()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => NativeOidcWindows.RevokeAsync(NotJson, TestContext.Current.CancellationToken));
         Assert.False(string.IsNullOrWhiteSpace(error.Message));
@@ -79,7 +80,7 @@ public class NativeErrorTests
     [Fact]
     public void IdTokenClaimsMapsInvalidStateToOperationFailure()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         var error = Assert.Throws<InvalidOperationException>(
             () => NativeOidcWindows.GetIdTokenClaims(NotJson));
         Assert.False(string.IsNullOrWhiteSpace(error.Message));
@@ -88,7 +89,7 @@ public class NativeErrorTests
     [Fact]
     public async Task AuthorizeMapsCancelledTokenToOperationCanceled()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
         await Assert.ThrowsAsync<OperationCanceledException>(
@@ -98,7 +99,7 @@ public class NativeErrorTests
     [Fact]
     public async Task AuthorizeMarshalsNonAsciiArgumentsBeforeFailingValidation()
     {
-        Assert.SkipUnless(NativeLibraryProbe.IsAvailable, SkipReason);
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
         // The duplicate-parameter check runs before any transport or browser
         // work. Receiving its message — instead of the native
         // "input string must be valid UTF-8" error or a JSON parse failure —

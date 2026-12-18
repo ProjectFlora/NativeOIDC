@@ -419,6 +419,11 @@ jobs:
             throw "native_oidc.dll not found under $dllDir; the cargo build step must produce it."
           }
           $env:PATH = "$dllDir;$env:PATH"
+          # The DLL-gated tests must run, not skip: with the requirement set,
+          # a run that cannot load the DLL fails instead of skipping, so the
+          # job cannot stay green without exercising the P/Invoke paths
+          # (NativeLibraryProbe). Local runs leave the variable unset.
+          $env:NATIVE_OIDC_REQUIRE_NATIVE_TESTS = "1"
           $results = Join-Path $env:RUNNER_TEMP "dotnet-coverage"
           if (Test-Path $results) { Remove-Item -Recurse -Force $results }
           dotnet test native/windows/dotnet/NativeOidcWindows.Tests/NativeOidcWindows.Tests.csproj --collect:"XPlat Code Coverage;Format=lcov" --results-directory $results
