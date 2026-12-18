@@ -1,0 +1,19 @@
+# Overlay for live validation: runs the same Keycloak in production mode
+# behind a TLS-terminating reverse proxy or tunnel that serves
+# KEYCLOAK_PUBLIC_URL with a publicly trusted certificate. Keycloak itself
+# still listens only on 127.0.0.1; the proxy forwards to it.
+#
+#   docker compose --env-file tests/live-idp/keycloak/.env \
+#     -f tests/live-idp/keycloak/docker-compose.yml \
+#     -f tests/live-idp/keycloak/docker-compose.public.yml up -d
+#
+# See docs/live-idp-interoperability.md ("Keycloak over public HTTPS").
+services:
+  keycloak:
+    command:
+      - start
+      - --import-realm
+    environment:
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:?set KEYCLOAK_PUBLIC_URL in .env to the public https:// origin}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded

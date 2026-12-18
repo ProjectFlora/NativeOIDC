@@ -60,11 +60,14 @@ alone**:
 
 - The shared Rust core (`src/` outside `src/windows/`), its integration
   tests, and the examples, as executed by the workspace test run.
-- The Windows-only Rust module (`src/windows/**`) is compiled and tested by
-  the Windows jobs. A non-blocking `cargo-llvm-cov` trial in the
-  `windows_core` job instruments that lib test execution and produces a raw
-  LCOV artifact of its own; see [Windows Rust coverage trial](#windows-rust-coverage-trial)
-  below. It is not part of the `Coverage` job's report.
+- The Windows Rust module (`src/windows/**`) is also compiled for tests
+  (`#[cfg(any(windows, test))]` in `src/lib.rs`), so its shared layers
+  (`data.rs`, `loopback.rs`, `ops.rs`) appear in the report with their Linux
+  test runs. The C ABI layer (`abi.rs`) is compiled only for Windows; the
+  Windows jobs test it, and a non-blocking `cargo-llvm-cov` trial in the
+  `windows_core` job instruments that lib test execution into a raw LCOV
+  artifact of its own — see [Windows Rust coverage trial](#windows-rust-coverage-trial)
+  below — but it is not part of the `Coverage` job's report.
 - The Swift adapter code is instrumented on the Apple validation lanes, in
   its own report: see [Swift adapter coverage](#swift-adapter-coverage)
   below.
@@ -120,6 +123,52 @@ it reports the `src/windows/**` module as compiled and tested on
 `x86_64-pc-windows-msvc`; it is not the whole-workspace measurement of the
 `Coverage` job, and it feeds no PR summary. The trial result is recorded on
 #431.
+
+## Codecov components
+
+The `Coverage` job also uploads its LCOV to Codecov, on pull requests and on
+pushes to `main` (the baseline for pull request comparisons). The
+`codecov.yml` file at the repository root groups the uploaded files by path into
+[Codecov components](https://docs.codecov.com/docs/components): named views
+with their own totals, shown on the Codecov pull request page (Components
+tab) and in the repository's history. Components need no change to the
+upload steps.
+
+| Component (`component_id`) | Paths | Data today |
+| --- | --- | --- |
+| Rust core (`rust_core`) | `src/**`, except `src/ffi.rs` and `src/windows/**` | Yes |
+| Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
+| Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
+| Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | No: the Swift LCOV is kept as the `swift-lcov-*` artifact and not uploaded |
+| Android adapter (`android_adapter`) | `native/android/**` | No: Kotlin coverage is [#433](https://github.com/ProjectFlora/NativeOIDC/issues/433) |
+| .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | No: .NET coverage is [#432](https://github.com/ProjectFlora/NativeOIDC/issues/432) |
+
+Every file in the uploaded Rust LCOV belongs to exactly one component. The
+components without data stay defined, and empty, until their coverage is
+uploaded to Codecov.
+
+Coverage stays informational: no component status is defined, so the
+components add views and never add a check to a pull request. The existing
+`codecov/project` and `codecov/patch` statuses are unchanged and are not
+required checks.
+
+### Adding a path or a component
+
+- **A new file under an existing path** needs no change: the glob already
+  covers it.
+- **A new source path** (a new top-level Rust file, or a new adapter
+  directory) goes into `codecov.yml`: add it to the `paths` of the component
+  it belongs to, or add a new entry under `individual_components` with a
+  `component_id`, a `name`, and its `paths`. Paths are globs relative to the
+  repository root; a `!` prefix excludes a path, as for the generated Swift
+  bindings.
+- Keep every uploaded path in exactly one component: when a new path falls
+  inside an existing glob but belongs elsewhere, exclude it there with `!`.
+- Check the file with Codecov's validator before pushing:
+  `curl --data-binary @codecov.yml https://codecov.io/validate`. A change to
+  `codecov.yml` selects the `coverage` job ([CI job selection](ci-job-selection.md)),
+  so the pull request's own upload shows the result on Codecov.
+- Update the table above.
 
 ## Consuming the raw LCOV
 
