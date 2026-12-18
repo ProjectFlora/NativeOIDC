@@ -183,9 +183,10 @@ class SharedInputTests(unittest.TestCase):
     def test_notice_template_runs_licenses_and_packages(self):
         self.assertEqual(selected("about.hbs"), {"licenses", "apple", "android", "windows"})
 
-    def test_codecov_config_runs_coverage_only(self):
-        # Codecov applies the components to the coverage upload (#448).
-        self.assertEqual(selected("codecov.yml"), {"coverage"})
+    def test_codecov_config_runs_the_uploading_jobs(self):
+        # Codecov applies the configuration to the Rust upload of the
+        # coverage job and the Swift upload of the Apple lanes (#448, #451).
+        self.assertEqual(selected("codecov.yml"), {"coverage", "apple"})
 
     def test_package_manifest_runs_apple_and_manifest_check(self):
         self.assertEqual(selected("Package.swift"), {"apple", "spm_manifest", "swift_codeql"})

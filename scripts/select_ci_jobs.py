@@ -86,9 +86,10 @@ RULES = (
     (("deny.toml",), {"licenses", "test"}, "cargo-deny policy"),
     (("about.toml", "about.hbs"), {"licenses"} | PACKAGES, "third-party notice template"),
     (("LICENSE",), PACKAGES, "LICENSE shipped in every package"),
-    # Codecov reads its configuration when it processes the coverage job's
-    # upload; no other job reads it (#448).
-    (("codecov.yml",), {"coverage"}, "Codecov configuration (read for the coverage upload)"),
+    # Codecov reads its configuration when it processes the uploads of the
+    # coverage job (Rust) and the Apple lanes (Swift); no job reads it
+    # (#448, #451).
+    (("codecov.yml",), {"coverage", "apple"}, "Codecov configuration (read for the coverage uploads)"),
     # Swift package and Apple adapters. The `swift_codeql` group covers what
     # the CodeQL Swift job traces: the checked-in Swift sources and tests,
     # the generated bindings and their generator, and the package manifest

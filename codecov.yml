@@ -1,12 +1,33 @@
-# Codecov configuration (#448). docs/coverage-report.md ("Codecov
-# components") lists the components, which ones have data today, and how to
-# add a path to one.
+# Codecov configuration (#448, #451). docs/coverage-report.md ("Codecov
+# components") lists the components, which ones have data today, the upload
+# flags, and how to add a path to one.
+
+# The Swift LCOV also covers the Swift test sources; like the Rust LCOV, which
+# has no test files, only the code under test is counted (#451).
+ignore:
+  - "SwiftTests/**"
+
+# One flag per upload: `rust` from the Coverage job, `swift` from the Xcode 27
+# Apple lane. Both jobs are path-filtered, so a commit often uploads only one
+# of them; carryforward keeps the other flag's last report instead of
+# dropping its files (#451).
+flag_management:
+  default_rules:
+    carryforward: true
+  individual_flags:
+    - name: rust
+      paths:
+        - "src/**"
+        - "uniffi-bindgen.rs"
+    - name: swift
+      paths:
+        - "Sources/NativeOIDC/**"
 
 # Components group the uploaded files by path into named views with their own
 # totals, on pull requests and over time. They need no change to the upload
 # steps. No component status is defined, so the components only add views and
-# never fail a pull request. Every path in the uploaded LCOV belongs to exactly
-# one component; a new source path needs a component entry here.
+# never fail a pull request. Every path in the uploaded reports belongs to
+# exactly one component; a new source path needs a component entry here.
 component_management:
   individual_components:
     - component_id: rust_core
@@ -25,14 +46,14 @@ component_management:
       name: Windows Rust (C ABI)
       paths:
         - "src/windows/**"
-    # The components below have no upload yet and stay empty until their
-    # coverage reaches Codecov.
     - component_id: swift_adapter
       name: Swift adapter
       paths:
         - "Sources/NativeOIDC/**"
         # Generated UniFFI bindings.
         - "!Sources/NativeOIDC/native_oidc.swift"
+    # The components below have no upload yet and stay empty until their
+    # coverage reaches Codecov.
     - component_id: android_adapter
       name: Android adapter
       paths:
