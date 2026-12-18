@@ -129,12 +129,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.apple != 'false') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    # The Swift changed-line step (Issue #430) posts its table as a PR comment
-    # for same-repository pull requests, so the job-level permissions replace
-    # the workflow default and keep contents at read (as the coverage job does).
-    permissions:
-      contents: read
-      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
@@ -238,23 +232,29 @@ jobs:
         run: scripts/check-apple-release-consumer.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       - name: Validate Swift package (host build, tests, iOS simulator)
         env:
-          # Swift coverage (Issue #430): the same test run, instrumented, with
-          # the exported LCOV written here. The script performs the export
-          # itself, before it removes its temporary package directory.
-          SWIFT_COVERAGE_LCOV_OUT: ${{ github.workspace }}/target/swift-coverage/lcov.info
+          # Swift coverage (Issue #430, lane-scoped by #455): the same test
+          # run, instrumented, with the exported LCOV written here. The
+          # script performs the export itself, before it removes its
+          # temporary package directory. Only the Xcode 27 lane instruments:
+          # it is the lane that uploads to Codecov and keeps the LCOV
+          # artifact. The Xcode 26 lane runs the same tests uninstrumented
+          # (the script treats the empty value as unset).
+          SWIFT_COVERAGE_LCOV_OUT: ${{ matrix.xcode == '27' && format('{0}/target/swift-coverage/lcov.info', github.workspace) || '' }}
         run: scripts/check-spm-package.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       # After the validation step, and before the changed-line step below: a
       # failed step stops the job, so a run that could not produce the LCOV
-      # never advertises it (as the coverage job's artifacts).
+      # never advertises it (as the coverage job's artifacts). Only the
+      # Xcode 27 lane instruments (#455), so only it produces the artifact.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.xcode == '27'
         with:
           name: swift-lcov-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
           path: target/swift-coverage/lcov.info
           if-no-files-found: error
           retention-days: 14
-      # Codecov upload of the same Swift LCOV (#451), from one lane only: both
-      # lanes instrument the same macOS host test run, so a second upload
-      # would add a duplicate session. The `swift` flag is carried forward
+      # Codecov upload of the same Swift LCOV (#451), from one lane only:
+      # since #455 the Xcode 27 lane is the only lane that instruments Swift
+      # coverage, so it is the only upload. The `swift` flag is carried forward
       # (codecov.yml) on commits that skip this job. The SF paths point into
       # the temporary package directory; Codecov maps them to the repository
       # files by path suffix (docs/coverage-report.md). The action's own setup
@@ -273,47 +273,23 @@ jobs:
           # tokenless upload under the org's policy.
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
-      # Swift changed-line coverage (Issue #430): the #414 script path over the
-      # Swift LCOV above, with the same shape as the Rust trial step in the
-      # coverage job. Both matrix lanes run it; each posts its own PR comment
-      # under a lane-specific marker (re-runs update it, never stack), and fork
-      # PRs keep the read-only-token behavior: the table is always in the job
-      # summary, the comment is same-repository only.
+      # Swift changed-line coverage (Issue #430, lane-scoped by #455): the
+      # #414 script path over the Swift LCOV above, with the same shape as
+      # the Rust step in the coverage job. Only the Xcode 27 lane instruments
+      # (#455), so only it produces the LCOV this step reads. As in the
+      # coverage job, Codecov is the standard PR view (#455) and the table
+      # stays in the job summary only, as the fallback for fork PRs and
+      # Codecov outages.
       - name: Swift changed-line coverage
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.xcode == '27'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          set -euo pipefail
-          marker="<!-- native-oidc-swift-diff-coverage-xcode-${{ matrix.xcode }} -->"
           python3 scripts/diff_coverage.py \
             --lcov target/swift-coverage/lcov.info \
             --base "origin/${BASE_REF}" \
             --head "${GITHUB_SHA}" > swift-diff-coverage-table.md
           cat swift-diff-coverage-table.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "$HEAD_REPO" != "$GH_REPO" ]; then
-            echo "Fork PR: skipping the PR comment (read-only token); the table is in the job summary."
-            exit 0
-          fi
-          { echo "$marker"; cat swift-diff-coverage-table.md; } > swift-diff-coverage-comment.md
-          # Collect every matching id first: piping --paginate into head can
-          # kill gh with SIGPIPE under pipefail once head exits. The author
-          # check matters: editing another author's comment fails the PATCH
-          # (and the job under set -e), so only the bot's own comment is
-          # edited and anything else falls through to creating a new one.
-          ids=$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"${marker}\"))) | .id")
-          existing=$(printf '%s\n' "$ids" | sed -n '1p')
-          if [ -n "$existing" ]; then
-            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" \
-              -F body=@swift-diff-coverage-comment.md
-          else
-            gh pr comment "${PR_NUMBER}" --body-file swift-diff-coverage-comment.md
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-xcframework-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
@@ -693,16 +669,11 @@ jobs:
       line_coverage: ${{ steps.coverage_summary.outputs.line_coverage }}
       function_coverage: ${{ steps.coverage_summary.outputs.function_coverage }}
     runs-on: ubuntu-latest
-    # Trial steps for #414 post the changed-line table as a PR comment; the
-    # job-level permissions replace the workflow default, so contents stays.
-    permissions:
-      contents: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Trial for #414: the changed-line script diffs against the base
-          # branch, which a depth-1 checkout does not have the history for.
+          # The changed-line script (#414) diffs against the base branch,
+          # which a depth-1 checkout does not have the history for.
           fetch-depth: 0
       - uses: $/.github/actions/setup-rust-toolchain
         with:
@@ -748,45 +719,19 @@ jobs:
           test -n "$function_coverage"
           echo "line_coverage=$line_coverage" >> "$GITHUB_OUTPUT"
           echo "function_coverage=$function_coverage" >> "$GITHUB_OUTPUT"
-      # The browsable per-file report (Issue #413). `report` reuses the
-      # profdata of the test execution above, so this is a third view of the
-      # same run as the LCOV and the text summary, with no second test pass.
-      # The output is target/llvm-cov/html: an index with per-file function,
-      # line, and region coverage, and annotated source pages with line hit
-      # counts. docs/coverage-report.md explains how reviewers use it.
-      - name: Generate HTML coverage report
-        run: |
-          cargo llvm-cov report --html
-
-          # A downloaded copy of the report must still identify its run: the
-          # artifact page names the run, this file names the commit and the
-          # run URL inside the downloaded directory.
-          {
-            echo "Repository: ${GITHUB_REPOSITORY}"
-            echo "Commit: ${GITHUB_SHA}"
-            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            echo "Tool: $(cargo llvm-cov --version)"
-            echo "Generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          } > target/llvm-cov/html/coverage-report-info.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-html
-          path: target/llvm-cov/html
-          if-no-files-found: error
-          retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lcov-coverage
           path: lcov.info
           if-no-files-found: error
           retention-days: 14
-      # After both uploads: a failed step stops the job, so a run that could
-      # not produce the artifacts never advertises them (Issue #413).
+      # After the upload: a failed step stops the job, so a run that could
+      # not produce the artifact never advertises it (Issue #413).
       - name: Record the coverage artifacts in the summary
         run: |
           {
             echo
-            echo "Per-file HTML report: download the \`coverage-html\` artifact from the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}); the raw LCOV is the \`lcov-coverage\` artifact. Both are kept for 14 days. See docs/coverage-report.md."
+            echo "Codecov is the standard coverage view (#455): on pull requests, its comment and the \`codecov/patch\` and \`codecov/project\` checks. For debugging, download the raw LCOV: the \`lcov-coverage\` artifact on the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}), kept for 14 days. See docs/coverage-report.md."
           } >> "$GITHUB_STEP_SUMMARY"
       # Pushes to main provide the baseline for Codecov's PR comparisons.
       - name: Upload LCOV to Codecov
@@ -794,8 +739,8 @@ jobs:
         with:
           files: lcov.info
           # No automatic discovery: the job directory also holds
-          # coverage-summary.txt, and the trial must upload exactly the same
-          # input the comparison script reads (Orca Bot review on #416).
+          # coverage-summary.txt, and the upload must ship exactly the same
+          # input the changed-line script reads (Orca Bot review on #416).
           disable_search: true
           # Carried forward (codecov.yml) on commits that skip this job (#451).
           flags: rust
@@ -803,44 +748,21 @@ jobs:
           # PRs. Fork PRs attempt a tokenless upload under the org's policy.
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
-      # The script alternative from #414: changed-line coverage from the LCOV
-      # above and the PR diff, posted as its own comment to compare with
-      # Codecov's. The comment marker makes re-runs update instead of stack.
-      - name: Changed-line coverage (trial)
+      # Changed-line coverage from the LCOV above and the PR diff (#414).
+      # Codecov's comment and patch status are the standard PR view (#455),
+      # so the table stays in the job summary only: the fallback for fork
+      # PRs, whose tokenless Codecov upload may be rejected by the org
+      # policy, and for Codecov outages.
+      - name: Changed-line coverage
         if: github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          set -euo pipefail
-          marker='<!-- native-oidc-diff-coverage-trial -->'
           python3 scripts/diff_coverage.py \
             --lcov lcov.info \
             --base "origin/${BASE_REF}" \
             --head "${GITHUB_SHA}" > diff-coverage-table.md
-          # The table always lands in the job summary: a fork PR has a
-          # read-only token, so the comment path below is same-repository
-          # only, the way the PR report job gates itself.
           cat diff-coverage-table.md >> "$GITHUB_STEP_SUMMARY"
-          if [ "$HEAD_REPO" != "$GH_REPO" ]; then
-            echo "Fork PR: skipping the PR comment (read-only token); the table is in the job summary."
-            exit 0
-          fi
-          { echo "$marker"; cat diff-coverage-table.md; } > diff-coverage-comment.md
-          # Collect every matching id first: piping --paginate into head can
-          # kill gh with SIGPIPE under pipefail once head exits.
-          ids=$(gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
-            --jq ".[] | select(.body | startswith(\"${marker}\")) | .id")
-          existing=$(printf '%s\n' "$ids" | sed -n '1p')
-          if [ -n "$existing" ]; then
-            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" \
-              -F body=@diff-coverage-comment.md
-          else
-            gh pr comment "${PR_NUMBER}" --body-file diff-coverage-comment.md
-          fi
 
   # One check for the whole run: it passes only when every job passed or was
   # skipped because the selection left it out, and names each job that
@@ -899,14 +821,15 @@ jobs:
             const lineCoverage = formatCoverage('${{ needs.coverage.outputs.line_coverage }}');
             const functionCoverage = formatCoverage('${{ needs.coverage.outputs.function_coverage }}');
             const { owner, repo } = context.repo;
-            // The per-file HTML report and the raw LCOV (Issue #413), linked
-            // only when the coverage job succeeded and produced them: a
+            // Codecov is the standard PR coverage view (#455): its comment
+            // and the codecov/patch and codecov/project checks. The raw LCOV
+            // (Issue #413) stays linked for debugging Codecov path mapping,
+            // and only when the coverage job succeeded and produced it: a
             // skipped or failed run must not advertise a report that does
-            // not exist. The run page lists the artifacts (the run's
-            // /artifacts path is not a page GitHub serves);
-            // docs/coverage-report.md explains how to open them.
+            // not exist. docs/coverage-report.md explains the views.
+            const codecovPullRequest = `https://app.codecov.io/gh/${owner}/${repo}/pull/${context.payload.pull_request.number}`;
             const coverageData = coverageResult === 'success'
-              ? `Coverage data: [per-file HTML report and raw LCOV](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}) (download the \`coverage-html\` and \`lcov-coverage\` artifacts).`
+              ? `Coverage data: the [Codecov report](${codecovPullRequest}) for this pull request; the raw LCOV is the \`lcov-coverage\` artifact on the [Actions run](${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}).`
               : null;
             const body = [
               marker,
