@@ -257,9 +257,12 @@ jobs:
       # would add a duplicate session. The `swift` flag is carried forward
       # (codecov.yml) on commits that skip this job. The SF paths point into
       # the temporary package directory; Codecov maps them to the repository
-      # files by path suffix (docs/coverage-report.md).
+      # files by path suffix (docs/coverage-report.md). The action's own setup
+      # steps (its system dependency check) can exit 1 before the upload reads
+      # fail_ci_if_error, so the step itself never fails the lane either.
       - name: Upload Swift LCOV to Codecov
         if: matrix.xcode == '27'
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: target/swift-coverage/lcov.info
