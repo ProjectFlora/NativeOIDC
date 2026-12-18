@@ -60,7 +60,13 @@ internal static class NativeLibraryProbe
     {
         try
         {
-            return NativeLibrary.TryLoad("native_oidc.dll", out _);
+            // Resolve beside the wrapper assembly, as the wrapper's DllImport
+            // does, so the "next to the test assembly" placement documented in
+            // native/windows/README.md works even when the test host runs from
+            // another directory. A null resolver falls back to the default
+            // search, so a DLL on PATH still loads.
+            return NativeLibrary.TryLoad(
+                "native_oidc.dll", typeof(NativeOidcWindows).Assembly, null, out _);
         }
         catch (Exception)
         {
