@@ -445,7 +445,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           $asset = "native-oidc-windows-arm64-$env:RELEASE_VERSION.zip"
-          $names = gh release view "v$env:RELEASE_VERSION" --json assets --jq ".assets[].name"
+          $names = gh release view "v$env:RELEASE_VERSION" --repo $env:GITHUB_REPOSITORY --json assets --jq ".assets[].name"
           if ($LASTEXITCODE -ne 0) {
             throw "gh release view failed for v$env:RELEASE_VERSION"
           }
