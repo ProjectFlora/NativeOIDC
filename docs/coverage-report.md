@@ -4,11 +4,12 @@ Codecov is the standard coverage report for pull requests (#455): its PR
 comment, the `codecov/patch` and `codecov/project` checks, the component
 views, and the per-file browsing. The CI `Coverage` job measures Rust code
 coverage and uploads its LCOV; the `apple_adapters` job does the same for the
-Swift adapter coverage, and the `windows_core` job for the .NET wrapper
-(#432). Each run also keeps local views of the same test execution — per-file
-and changed-line tables in the job summary, and the raw LCOV artifact — as
-fallbacks for fork pull requests and Codecov outages. This page explains how
-to find and read them, what they cover, and how long they are kept.
+Swift adapter coverage, the `windows_core` job for the .NET wrapper (#432),
+and the `android_adapters` job for the Kotlin adapter (#433). Each run also
+keeps local views of the same test execution — per-file and changed-line
+tables in the job summary, and the raw LCOV artifact — as fallbacks for fork
+pull requests and Codecov outages. This page explains how to find and read
+them, what they cover, and how long they are kept.
 
 The workflow and job structure these reports run in are described in
 [CI job selection](ci-job-selection.md), and the tool versions in
@@ -72,9 +73,12 @@ The Rust report is **measured on Linux, by the `Coverage` job alone**:
   lane, in its own report: see [.NET wrapper coverage](#net-wrapper-coverage)
   below. coverlet measures the managed wrapper only, never the Rust DLL
   behind its P/Invoke calls.
-- The Kotlin, C++, and C# adapter code is a separate surface with its own
-  tests and is not instrumented; see the
-  [API coverage matrix](api-coverage.md) for what verifies it.
+- The Kotlin adapter code is instrumented on the Android job's unit-test
+  run, in its own report: see [Kotlin adapter coverage](#kotlin-adapter-coverage)
+  below.
+- The C++ and C# adapter code is a separate surface with its own tests and
+  is not instrumented; see the [API coverage matrix](api-coverage.md) for
+  what verifies it.
 
 A percentage is execution data from one CI run on one platform, not a
 compatibility or quality guarantee; consult the
@@ -178,9 +182,50 @@ the changed-line view is Codecov's patch coverage, and no changed-line step
 runs over this LCOV. The raw artifact keeps the `scripts/diff_coverage.py`
 path available for debugging and fork runs; the script reads any LCOV.
 
+## Kotlin adapter coverage
+
+The `android_adapters` job runs the Android unit tests
+(`testDebugUnitTest`) with the Kover Gradle plugin (#433). Kover instruments
+the JVM test run itself; the job then renders the run's JaCoCo-compatible
+XML report with `koverXmlReportDebug`, from the data the run collected:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `android-kotlin-coverage` artifact | the run's artifacts | The JaCoCo XML report (`kotlin-unit-coverage.xml`) of the unit-test run |
+| Codecov upload (`kotlin` flag) | Codecov | The same report, for the `android_adapter` component; Codecov parses the JaCoCo XML natively, so no format conversion runs |
+
+The report-generating step and the artifact upload are blocking, like the
+other coverage artifacts: a run that could not produce the report never
+advertises it, and the upload fails when the report is missing. The Codecov
+upload is non-blocking, like the others: no coverage upload may fail the
+package validation. The artifact is kept for **14 days**, like the other CI
+artifacts.
+
+The report covers the hand-written Kotlin code of the debug variant
+(`native/android/src/main` and `native/android/src/debug`). Kover leaves the
+unit-test sources out, and the generated UniFFI bindings
+(`build/generated/uniffi/kotlin`, package `uniffi.native_oidc`) are excluded
+by a Kover filter in the build, so neither the artifact nor the Codecov
+upload carries generated code. The debug source set's flow-test activities
+do appear in the report as uncovered by the unit tests: the emulator tests
+that exercise them are not instrumented (Kover does not support on-device
+instrumented tests, below).
+
+The path into the PR summary is Codecov, as for the Rust, Swift, and .NET
+reports: the changed-line view is Codecov's patch coverage, and no
+changed-line step runs over this report. `scripts/diff_coverage.py` reads
+LCOV, and this is the only adapter report that is not LCOV-native; the raw
+artifact stays available for debugging and fork runs, for any JaCoCo tool.
+
+Instrumented-test (emulator) coverage is out of scope (#433): the
+`connectedDebugAndroidTest` runs of the job are not instrumented and
+contribute nothing to the report. If the emulator suite grows into the
+adapter's main verification surface, revisit with AGP instrumentation as a
+separate issue.
+
 ## Codecov components
 
-Three CI uploads reach Codecov, on pull requests and on pushes to `main` (the
+Four CI uploads reach Codecov, on pull requests and on pushes to `main` (the
 baseline for pull request comparisons):
 
 | Flag | Uploaded by | Report |
@@ -188,6 +233,7 @@ baseline for pull request comparisons):
 | `rust` | the `Coverage` job | The Rust LCOV (`lcov-coverage` artifact) |
 | `swift` | the `apple_adapters` job, Xcode 27 lane | The Swift adapter LCOV ([Swift adapter coverage](#swift-adapter-coverage)) |
 | `dotnet` | the `windows_core` job | The .NET wrapper LCOV ([.NET wrapper coverage](#net-wrapper-coverage)) |
+| `kotlin` | the `android_adapters` job | The Kotlin adapter JaCoCo XML ([Kotlin adapter coverage](#kotlin-adapter-coverage)) |
 
 These jobs are path-filtered ([CI job selection](ci-job-selection.md)), so a
 commit often uploads only some of the flags. Every flag is carried forward
@@ -209,7 +255,7 @@ upload steps.
 | Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
 | Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
 | Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | Yes, from the `swift` flag ([#451](https://github.com/ProjectFlora/NativeOIDC/issues/451)) |
-| Android adapter (`android_adapter`) | `native/android/**` | No: Kotlin coverage is [#433](https://github.com/ProjectFlora/NativeOIDC/issues/433) |
+| Android adapter (`android_adapter`) | `native/android/**` | Yes, from the `kotlin` flag ([Kotlin adapter coverage](#kotlin-adapter-coverage), #433) |
 | .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | Yes, from the `dotnet` flag ([.NET wrapper coverage](#net-wrapper-coverage), #432) |
 
 Every file that Codecov keeps from the uploads belongs to exactly one
@@ -237,12 +283,13 @@ required checks.
 - Check the file with Codecov's validator before pushing:
   `curl --data-binary @codecov.yml https://codecov.io/validate`. A change to
   `codecov.yml` selects the uploading jobs — the `coverage` job, the Apple
-  lanes, and the Windows job ([CI job selection](ci-job-selection.md)) — so
+  lanes, the Windows job, and the Android job ([CI job selection](ci-job-selection.md)) — so
   the pull request's own uploads, not carried-forward reports, show the
   result on Codecov.
-- **A new upload** (for example Windows MSVC Rust, .NET, or Kotlin) gets its
-  own flag on its upload step and an entry under `individual_flags` with its
-  paths, so that it is carried forward like the others.
+- **A new upload** (for example the Windows MSVC Rust trial, if it ever
+  uploads) gets its own flag on its upload step and an entry under
+  `individual_flags` with its paths, so that it is carried forward like the
+  others.
 - Update the table above.
 
 ## Consuming the raw LCOV
