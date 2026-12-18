@@ -101,8 +101,9 @@ Build checks, mock-provider tests, and real-provider/device verification are
 different kinds of evidence. Consult the [coverage matrix](api-coverage.md)
 and [interoperability limits](live-idp-interoperability.md) before treating an
 example or CI fixture as a compatibility guarantee. The
-[coverage reports](coverage-report.md) explain the per-PR code-coverage
-table, HTML report, and raw LCOV the CI produces. The
+[coverage reports](coverage-report.md) explain the Codecov coverage reports
+the CI produces, and the job-summary tables and raw LCOV it keeps as
+fallbacks. The
 [test analytics](test-analytics.md) page records which CI test suites upload
 their JUnit reports to Codecov Test Analytics and where to inspect them. The
 [OIDC platform evaluation](oidc-platform-evaluation.md) records, for v0.9.0,
