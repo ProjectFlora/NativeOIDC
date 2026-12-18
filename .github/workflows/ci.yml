@@ -379,6 +379,59 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - run: dotnet build native/windows/dotnet/NativeOidcWindows.csproj --configuration Release
+      # .NET wrapper tests with coverlet coverage (Issue #432): the run is
+      # blocking — these tests are package validation, not the #431 trial.
+      # The DLL-gated tests need the native_oidc.dll the cargo build step
+      # above produced, so its directory goes on PATH — the search
+      # DllImport and the test probe share. The LCOV is staged at the
+      # repository root, like the Windows Rust trial's windows-lcov.info:
+      # rust-cache restores target/, so a root file can never be a stale
+      # copy of an earlier run's output.
+      - name: Run .NET wrapper tests with coverage
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dllDir = Join-Path $env:GITHUB_WORKSPACE "target/x86_64-pc-windows-msvc/debug"
+          if (-not (Test-Path (Join-Path $dllDir "native_oidc.dll"))) {
+            throw "native_oidc.dll not found under $dllDir; the cargo build step must produce it."
+          }
+          $env:PATH = "$dllDir;$env:PATH"
+          # The DLL-gated tests must run, not skip: with the requirement set,
+          # a run that cannot load the DLL fails instead of skipping, so the
+          # job cannot stay green without exercising the P/Invoke paths
+          # (NativeLibraryProbe). Local runs leave the variable unset.
+          $env:NATIVE_OIDC_REQUIRE_NATIVE_TESTS = "1"
+          $results = Join-Path $env:RUNNER_TEMP "dotnet-coverage"
+          if (Test-Path $results) { Remove-Item -Recurse -Force $results }
+          dotnet test native/windows/dotnet/NativeOidcWindows.Tests/NativeOidcWindows.Tests.csproj --collect:"XPlat Code Coverage;Format=lcov" --results-directory $results
+          if ($LASTEXITCODE -ne 0) { throw "dotnet test failed with exit code $LASTEXITCODE." }
+          $lcov = Get-ChildItem -Recurse -Filter coverage.info $results | Select-Object -First 1
+          if (-not $lcov) { throw "No coverage.info produced under $results; the coverlet collector did not run." }
+          Copy-Item $lcov.FullName "dotnet-lcov.info"
+      # The upload fails when the LCOV is missing: the artifact must come
+      # from the real run above, never be assumed (Issue #432).
+      - name: Upload the .NET wrapper LCOV
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-dotnet-lcov-coverage
+          path: dotnet-lcov.info
+          if-no-files-found: error
+          retention-days: 14
+      # Codecov upload of the same LCOV (#432), with the dotnet flag the
+      # #417 aggregation analysis named; it fills the dotnet_wrapper
+      # component of codecov.yml. Non-blocking, like the Swift upload
+      # (#451, #454): no coverage upload may fail the package validation.
+      - name: Upload .NET wrapper LCOV to Codecov
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: dotnet-lcov.info
+          # Only the staged LCOV, as for the Rust and Swift uploads.
+          disable_search: true
+          flags: dotnet
+          # Available on main and same-repository PRs; fork PRs attempt a
+          # tokenless upload under the org's policy.
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       # cargo-about at the version scripts/generate-third-party-licenses.sh requires.
       - uses: $/.github/actions/setup-cargo-tools
         with:

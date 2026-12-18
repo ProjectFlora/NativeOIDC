@@ -4,4 +4,10 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The test project sits in a subdirectory of this project (#432); its
+         sources belong to NativeOidcWindows.Tests.csproj, not to the
+         library. -->
+    <Compile Remove="NativeOidcWindows.Tests/**" />
+  </ItemGroup>
 </Project>

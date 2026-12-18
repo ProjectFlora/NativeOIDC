@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <!-- Pinned to the VSTest-compatible stack (docs/ci-toolchains.md): the
+       xunit.v3 4.x line is Microsoft.Testing.Platform-only and its VSTest
+       path fails on SDK 10 and later, so the tests run on the 3.x line with
+       the pure VSTest adapter. coverlet.collector produces the LCOV the CI
+       job publishes (#432). -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.2" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+    <PackageReference Include="coverlet.collector" Version="10.1.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NativeOidcWindows.csproj" />
+  </ItemGroup>
+</Project>

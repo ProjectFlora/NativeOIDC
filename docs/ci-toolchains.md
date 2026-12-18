@@ -190,6 +190,28 @@ When bumping `cargo-about`, update
 the report (its table and the PR report percentages come from the
 `cargo llvm-cov report` output of the installed version).
 
+## .NET test stack (wrapper tests)
+
+The .NET wrapper tests (`native/windows/dotnet/NativeOidcWindows.Tests/`,
+#432) run in the `windows_core` job with the runner's preinstalled .NET SDK
+— the same SDK the job's consumer checks already build the `net8.0`
+consumers with — so no setup action pins them. The test stack is pinned in
+the test project's `.csproj`:
+
+| Package | Version | Why it is pinned |
+|---|---|---|
+| `Microsoft.NET.Test.Sdk` | `17.14.2` | the VSTest integration of `dotnet test`; the `--collect:` coverage machinery the CI step uses is VSTest's |
+| `xunit.v3` | `3.2.2` | the newest xUnit v3 line with VSTest support: the 4.x line enables Microsoft.Testing Platform v2 by default, and its VSTest path fails on SDK 10 and later (verified); v3 also carries `Assert.Skip`, which the DLL-gated tests use when `native_oidc.dll` cannot be loaded |
+| `xunit.runner.visualstudio` | `3.1.5` | the pure VSTest adapter for xUnit v3 (it depends only on `Microsoft.TestPlatform.ObjectModel`, with no Microsoft.Testing.Platform package behind it) |
+| `coverlet.collector` | `10.1.1` | produces the LCOV the CI job publishes (`--collect:"XPlat Code Coverage;Format=lcov"`); the fallback if a runner SDK ever turns out to be too old for it is `6.0.4` |
+
+**Bumping:** edit the versions in the test `.csproj`. Before moving
+`xunit.v3` or `xunit.runner.visualstudio` past the `3.x` lines, check that
+`dotnet test --collect:` still works on the runner's SDK; after bumping
+`coverlet.collector`, check that the LCOV still carries its `SF:`/`DA:`
+records and only the wrapper assembly, which is what the CI step stages and
+uploads ([coverage-report.md](coverage-report.md)).
+
 ## Referencing the actions
 
 The actions are referenced with the self-repo `$/` syntax
