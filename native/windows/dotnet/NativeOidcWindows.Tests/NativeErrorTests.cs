@@ -41,6 +41,17 @@ public class NativeErrorTests
         {"client_id":"cliënt","redirect_uri":"http://127.0.0.1/callback","scopes":["openid"],"additional_parameters":[{"name":"pässé","value":"1"},{"name":"pässé","value":"2"}]}
         """;
 
+    /// <summary>
+    /// Valid JSON with non-ASCII values and two <c>additional_parameters</c>
+    /// names that differ only in their final character (<c>pässé</c> vs
+    /// <c>pässè</c>), so a lossy conversion that maps the non-ASCII
+    /// characters onto the same replacement text collides the names.
+    /// </summary>
+    private const string DistinctNonAsciiParameterRequest =
+        """
+        {"client_id":"cliënt","redirect_uri":"http://127.0.0.1/callback","scopes":["openid"],"additional_parameters":[{"name":"pässé","value":"1"},{"name":"pässè","value":"2"}]}
+        """;
+
     [Fact]
     public async Task AuthorizeMapsInvalidJsonToOperationFailure()
     {
@@ -107,5 +118,20 @@ public class NativeErrorTests
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => NativeOidcWindows.AuthorizeAsync(DuplicateNonAsciiParameterRequest, TestContext.Current.CancellationToken));
         Assert.Contains("parameter names must be unique", error.Message);
+    }
+
+    [Fact]
+    public async Task AuthorizeKeepsNonAsciiParameterNamesDistinct()
+    {
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
+        // The two names differ only in their final non-ASCII character, so a
+        // lossy conversion that maps both onto the same replacement text
+        // collides them and produces the duplicate-name error. With correct
+        // marshalling the names stay distinct, the duplicate check passes,
+        // and the request fails later at the missing issuer — deterministic,
+        // and before any network, listener, or browser work.
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => NativeOidcWindows.AuthorizeAsync(DistinctNonAsciiParameterRequest, TestContext.Current.CancellationToken));
+        Assert.Contains("issuer URL is invalid", error.Message);
     }
 }
