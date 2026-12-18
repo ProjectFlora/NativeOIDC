@@ -1,16 +1,19 @@
-# Codecov configuration (#448, #451). docs/coverage-report.md ("Codecov
+# Codecov configuration (#448, #451, #432). docs/coverage-report.md ("Codecov
 # components") lists the components, which ones have data today, the upload
 # flags, and how to add a path to one.
 
 # The Swift LCOV also covers the Swift test sources; like the Rust LCOV, which
-# has no test files, only the code under test is counted (#451).
+# has no test files, only the code under test is counted (#451). The .NET
+# wrapper LCOV counts only the wrapper itself: coverlet leaves the test
+# assembly out (#432).
 ignore:
   - "SwiftTests/**"
 
 # One flag per upload: `rust` from the Coverage job, `swift` from the Xcode 27
-# Apple lane. Both jobs are path-filtered, so a commit often uploads only one
-# of them; carryforward keeps the other flag's last report instead of
-# dropping its files (#451).
+# Apple lane, and `dotnet` from the windows_core job's .NET wrapper test run
+# (#432). The jobs are path-filtered, so a commit often uploads only some of
+# them; carryforward keeps the other flags' last reports instead of
+# dropping their files (#451).
 flag_management:
   default_rules:
     carryforward: true
@@ -22,6 +25,9 @@ flag_management:
     - name: swift
       paths:
         - "Sources/NativeOIDC/**"
+    - name: dotnet
+      paths:
+        - "native/windows/dotnet/**"
 
 # Components group the uploaded files by path into named views with their own
 # totals, on pull requests and over time. They need no change to the upload
@@ -52,13 +58,13 @@ component_management:
         - "Sources/NativeOIDC/**"
         # Generated UniFFI bindings.
         - "!Sources/NativeOIDC/native_oidc.swift"
+    - component_id: dotnet_wrapper
+      name: .NET wrapper
+      paths:
+        - "native/windows/dotnet/**"
     # The components below have no upload yet and stay empty until their
     # coverage reaches Codecov.
     - component_id: android_adapter
       name: Android adapter
       paths:
         - "native/android/**"
-    - component_id: dotnet_wrapper
-      name: .NET wrapper
-      paths:
-        - "native/windows/dotnet/**"
