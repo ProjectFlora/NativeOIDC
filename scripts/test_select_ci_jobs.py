@@ -185,8 +185,9 @@ class SharedInputTests(unittest.TestCase):
 
     def test_codecov_config_runs_the_uploading_jobs(self):
         # Codecov applies the configuration to the Rust upload of the
-        # coverage job and the Swift upload of the Apple lanes (#448, #451).
-        self.assertEqual(selected("codecov.yml"), {"coverage", "apple"})
+        # coverage job, the Swift upload of the Apple lanes (#448, #451),
+        # and the .NET wrapper upload of the Windows job (#432).
+        self.assertEqual(selected("codecov.yml"), {"coverage", "apple", "windows"})
 
     def test_package_manifest_runs_apple_and_manifest_check(self):
         self.assertEqual(selected("Package.swift"), {"apple", "spm_manifest", "swift_codeql"})

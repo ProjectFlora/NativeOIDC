@@ -3,8 +3,9 @@
 The CI `Coverage` job measures Rust code coverage and publishes three views
 of one test execution: a per-file Markdown table in the job summary, a raw
 LCOV file, and a browsable HTML report. The `apple_adapters` job adds a
-Swift adapter report of its own (see below). This page explains how to find
-and read them, what they cover, and how long they are kept.
+Swift adapter report of its own, and the `windows_core` job a .NET wrapper
+report (see below). This page explains how to find and read them, what they
+cover, and how long they are kept.
 
 ## What runs and what it produces
 
@@ -71,8 +72,12 @@ alone**:
 - The Swift adapter code is instrumented on the Apple validation lanes, in
   its own report: see [Swift adapter coverage](#swift-adapter-coverage)
   below.
-- The Kotlin, C++, .NET, and C# adapter and wrapper code is a separate
-  surface with its own tests and is not instrumented; see the
+- The .NET wrapper code is instrumented on the Windows package-validation
+  lane, in its own report: see [.NET wrapper coverage](#net-wrapper-coverage)
+  below. coverlet measures the managed wrapper only, never the Rust DLL
+  behind its P/Invoke calls.
+- The Kotlin, C++, and C# adapter code is a separate surface with its own
+  tests and is not instrumented; see the
   [API coverage matrix](api-coverage.md) for what verifies it.
 
 A percentage is execution data from one CI run on one platform, not a
@@ -140,18 +145,52 @@ it reports the `src/windows/**` module as compiled and tested on
 `Coverage` job, and it feeds no PR summary. The trial result is recorded on
 #431.
 
+## .NET wrapper coverage
+
+The `windows_core` job runs the .NET wrapper test project
+(`native/windows/dotnet/NativeOidcWindows.Tests/`) with coverlet coverage:
+one instrumented `dotnet test` run
+(`--collect:"XPlat Code Coverage;Format=lcov"`) produces, from the same
+execution:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `windows-dotnet-lcov-coverage` artifact | the run's artifacts | The raw LCOV file (`dotnet-lcov.info`) of the instrumented test run |
+| Codecov upload (`dotnet` flag) | Codecov | The same LCOV, for the `dotnet_wrapper` component (#432) |
+
+The test run is blocking — the tests are package validation, not the #431
+trial — and the artifact upload fails when the LCOV is missing, so the
+artifact always comes from the run it is attached to. The Codecov upload is
+non-blocking, like the other uploads. The artifact is kept for **14 days**,
+like the other CI artifacts.
+
+The DLL-gated tests need the `native_oidc.dll` the job builds and skip when
+it cannot be loaded, so the project also runs on other operating systems.
+The report covers the managed wrapper code
+(`native/windows/dotnet/NativeOidcWindows.cs`) only: coverlet instruments
+managed assemblies and never covers the Rust DLL behind the P/Invoke calls,
+so the wrapper's correctness against the DLL stays with the consumer
+checks. The test sources are not part of the report — coverlet leaves the
+test assembly out.
+
+The path into the PR summary is Codecov, as for the Rust and Swift reports:
+the changed-line view is Codecov's patch coverage, and no changed-line step
+runs over this LCOV. The raw artifact keeps the `scripts/diff_coverage.py`
+path available for debugging and fork runs; the script reads any LCOV.
+
 ## Codecov components
 
-Two CI uploads reach Codecov, on pull requests and on pushes to `main` (the
+Three CI uploads reach Codecov, on pull requests and on pushes to `main` (the
 baseline for pull request comparisons):
 
 | Flag | Uploaded by | Report |
 | --- | --- | --- |
 | `rust` | the `Coverage` job | The Rust LCOV (`lcov-coverage` artifact) |
 | `swift` | the `apple_adapters` job, Xcode 27 lane | The Swift adapter LCOV ([Swift adapter coverage](#swift-adapter-coverage)) |
+| `dotnet` | the `windows_core` job | The .NET wrapper LCOV ([.NET wrapper coverage](#net-wrapper-coverage)) |
 
-Both jobs are path-filtered ([CI job selection](ci-job-selection.md)), so a
-commit often uploads only one flag. Every flag is carried forward
+These jobs are path-filtered ([CI job selection](ci-job-selection.md)), so a
+commit often uploads only some of the flags. Every flag is carried forward
 (`flag_management` in `codecov.yml`): a flag that a commit does not upload
 keeps its report from the parent commit, so a Rust-only pull request still
 shows the Swift numbers, and the other way round. A carried-forward flag is
@@ -171,7 +210,7 @@ upload steps.
 | Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
 | Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | Yes, from the `swift` flag ([#451](https://github.com/ProjectFlora/NativeOIDC/issues/451)) |
 | Android adapter (`android_adapter`) | `native/android/**` | No: Kotlin coverage is [#433](https://github.com/ProjectFlora/NativeOIDC/issues/433) |
-| .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | No: .NET coverage is [#432](https://github.com/ProjectFlora/NativeOIDC/issues/432) |
+| .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | Yes, from the `dotnet` flag ([.NET wrapper coverage](#net-wrapper-coverage), #432) |
 
 Every file that Codecov keeps from the uploads belongs to exactly one
 component (the Swift test sources are ignored, as above). The

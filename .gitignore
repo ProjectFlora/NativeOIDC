@@ -29,6 +29,11 @@ __pycache__/
 local.properties
 tests/live-idp/keycloak/.env
 
+# .NET build output and test results (the wrapper test project, #432)
+bin/
+obj/
+TestResults/
+
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
