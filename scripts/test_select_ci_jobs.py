@@ -186,8 +186,12 @@ class SharedInputTests(unittest.TestCase):
     def test_codecov_config_runs_the_uploading_jobs(self):
         # Codecov applies the configuration to the Rust upload of the
         # coverage job, the Swift upload of the Apple lanes (#448, #451),
-        # and the .NET wrapper upload of the Windows job (#432).
-        self.assertEqual(selected("codecov.yml"), {"coverage", "apple", "windows"})
+        # the .NET wrapper upload of the Windows job (#432), and the Kover
+        # unit-test report upload of the Android job (#433).
+        self.assertEqual(
+            selected("codecov.yml"),
+            {"coverage", "apple", "windows", "android"},
+        )
 
     def test_diff_coverage_script_runs_the_jobs_that_run_it(self):
         # The coverage job's Rust changed-line step and the Xcode 27 Apple
