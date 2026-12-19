@@ -6,6 +6,69 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-20
+
+A minor release that adds optional end-session parameters, IPv6 loopback
+redirects on macOS and Windows, and a native ARM64 Windows package. Existing
+callers need no change: no public name, signature, or error type is removed
+or renamed over v1.0.1, the new Swift and Kotlin end-session options default
+to absent, the new Windows request JSON keys are optional, and the
+authentication-state JSON and the Windows C ABI function set are unchanged.
+
+### Added
+
+- End-session requests accept the OpenID Connect RP-Initiated Logout
+  `logout_hint` and `ui_locales` parameters: `EndSessionRequest` gains
+  `with_logout_hint` and `with_ui_locales` (empty values are rejected, like
+  `with_id_token_hint`), `FfiEndSessionOptions` gains optional `logout_hint`
+  and `ui_locales` fields for Swift and Kotlin, and the Windows end-session
+  request JSON accepts optional `logout_hint` and `ui_locales` keys. Both
+  names stay reserved in the end-session endpoint query, and `logout_hint`
+  is redacted in the `FfiEndSessionOptions` `Debug`/`Display` forms like
+  `id_token_hint`
+  ([#268](https://github.com/ProjectFlora/NativeOIDC/issues/268)).
+- The macOS and Windows loopback adapters accept IPv6 loopback redirect
+  templates, `http://[::1]/...` (RFC 8252 section 7.3), in addition to
+  `http://127.0.0.1/...`. The template's host selects the address family of
+  the single listener each operation binds, and the expected `Host` header
+  and the callback URL use the bound authority. Windows canonicalizes other
+  IPv6 loopback spellings such as `[0:0:0:0:0:0:0:1]`; macOS compares the
+  host as written and rejects them
+  ([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)).
+
+### Distribution
+
+- Published as a regular GitHub Release, with the Apple XCFramework, Android
+  AAR, the Windows DLL/C ABI packages, the documentation set, and SHA-256
+  checksums. The Android library is published to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:1.1.0`.
+- A native ARM64 Windows package, `native-oidc-windows-arm64-1.1.0.zip`
+  (`aarch64-pc-windows-msvc`), ships beside the x64 package, whose asset
+  name is unchanged. The release workflow builds and tests it natively on a
+  `windows-11-arm` runner and runs the C++ and .NET consumers against it,
+  recording that the packaged DLL and every consumer executable are ARM64
+  ([#434](https://github.com/ProjectFlora/NativeOIDC/issues/434)).
+- The Android library is built with Gradle 9.9.4 and the Android Gradle
+  Plugin 9.5.3. `minSdk` 28, `compileSdk`/`targetSdk` 35, and the
+  dependencies the published POM declares are unchanged
+  ([#429](https://github.com/ProjectFlora/NativeOIDC/issues/429)).
+
+### Known limitations
+
+- Live identity-provider interoperability has not been validated, including
+  token revocation.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
+- The Windows ARM64 package is validated on hosted `windows-11-arm`
+  runners, not physical devices, and has no coverage instrumentation
+  ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)).
+
 ## [1.0.1] - 2026-12-15
 
 A patch release after the first stable release. No public name, signature,
