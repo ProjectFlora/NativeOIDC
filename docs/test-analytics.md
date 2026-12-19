@@ -22,7 +22,8 @@ The upload step in that job:
   the action's default otherwise),
 - passes the repository `CODECOV_TOKEN` secret: the org's Codecov policy
   requires a token for uploads it treats as protected-branch commits (#414),
-- never changes the job result (`fail_ci_if_error: false`), and
+- never changes the job result (`continue-on-error: true` and
+  `fail_ci_if_error: false`), and
 - runs even when the tests failed (`if: !cancelled()`), so a failed run still
   reports its results while the Actions job stays failed.
 
@@ -44,9 +45,9 @@ and flakiness signals are most useful.
 Same-repository pull requests and pushes to `main` have the `CODECOV_TOKEN`
 repository secret, so the upload is authorized. A fork pull request has no
 secret: the action attempts a tokenless upload, which the org policy may
-reject. Either way the upload cannot fail the job (`fail_ci_if_error: false`),
-and the test result itself is unchanged: a failing test fails the job exactly
-as before.
+reject. Either way the upload cannot fail the job (`continue-on-error: true`
+and `fail_ci_if_error: false`), and the test result itself is unchanged: a
+failing test fails the job exactly as before.
 
 ## Other suites
 
