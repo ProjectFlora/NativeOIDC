@@ -36,7 +36,7 @@ provider. See [section 9](#9-verification-coverage-and-known-limits).
 | Wrapper | C# source, `ProjectFlora.NativeOidc.NativeOidcWindows`, targeting .NET Standard 2.1 |
 | Hosts | Any .NET implementation of .NET Standard 2.1 on Windows: .NET Core 3.0 or later and .NET 5 or later. .NET Framework does not implement .NET Standard 2.1 |
 | Examples | C# 12 on .NET 8 (`net8.0-windows`); they use `System.Text.Json`, which is part of .NET Core 3.0 and later |
-| Architecture | x64 (`x86_64-pc-windows-msvc`). The process must be x64: Windows on Arm runs an x64 process under emulation; there is no Arm64 DLL |
+| Architecture | x64 (`x86_64-pc-windows-msvc`). The v0.12.0 process must be x64: Windows on Arm runs an x64 process under emulation; releases that include [Issue #434](https://github.com/ProjectFlora/NativeOIDC/issues/434) also ship a native ARM64 package (see [Download and verify](#download-and-verify)) |
 | Toolchain | The .NET SDK. No C++ toolchain is needed |
 | Windows versions | Microsoft-supported Windows client versions, reviewed each release (see the [support matrix](support-matrix.md)) |
 | Runtime dependencies | The .NET runtime (or a self-contained publish). The DLL contains its HTTP client and async runtime |
@@ -55,6 +55,14 @@ $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
 Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.12.0
 ```
+
+The v0.12.0 release ships the x64 asset only. From the release that includes
+[Issue #434](https://github.com/ProjectFlora/NativeOIDC/issues/434), releases also
+ship `native-oidc-windows-arm64-<version>.zip`: the same package layout built for
+`aarch64-pc-windows-msvc`. Pick the asset that matches your app's architecture —
+a Windows on Arm app can target ARM64 and use the ARM64 asset natively, or stay
+x64 and run under emulation — and verify it against `SHA256SUMS` the same way as
+above.
 
 The ZIP has no top-level directory, so the extracted
 `third_party/native-oidc-windows-0.12.0` directory is the package root. It

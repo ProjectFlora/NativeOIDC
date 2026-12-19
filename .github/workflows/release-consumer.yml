@@ -426,6 +426,106 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: scripts/check-windows-release-consumer.ps1 -Package "dist/native-oidc-windows-$env:RELEASE_VERSION.zip"
 
+  # The native ARM64 package (Issue #434), validated the way the x64 asset
+  # above is: the fixtures and the consumer script come from the release tag,
+  # and the download follows the documented SHA256SUMS rule in PowerShell, on
+  # an ARM64 runner so the consumers build and run natively. Whether a release
+  # is expected to ship the ARM64 asset is decided independently of the
+  # assets, from the release tag's own release workflow: a tag whose
+  # release.yml carries the windows_arm64 job was built to ship the package,
+  # so a missing asset fails the job, while a tag without the job predates
+  # #434 and skips it, as the docs job skips releases that predate the
+  # documentation set.
+  windows_arm64:
+    name: Validate published Windows ARM64 consumers
+    runs-on: windows-11-arm
+    steps:
+      - name: Decide ARM64 applicability from the release tag
+        id: asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $asset = "native-oidc-windows-arm64-$env:RELEASE_VERSION.zip"
+          $names = gh release view "v$env:RELEASE_VERSION" --repo $env:GITHUB_REPOSITORY --json assets --jq ".assets[].name"
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release view failed for v$env:RELEASE_VERSION"
+          }
+          $hasAsset = @($names) -contains $asset
+          # The tag's own release workflow decides applicability, independently
+          # of the assets: the asset list alone cannot tell a release that
+          # predates the ARM64 package from one whose publication lost the
+          # asset, and would let the latter pass silently. release.yml predates
+          # the first release, so every release tag carries it and a failed
+          # read here is an anomaly, not a legacy release.
+          $workflow = gh api -H "Accept: application/vnd.github.raw" "repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/release.yml?ref=v$env:RELEASE_VERSION" | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "could not read .github/workflows/release.yml at v$env:RELEASE_VERSION"
+          }
+          $shipsArm64 = $workflow -cmatch '(?m)^\s*windows_arm64:'
+          if ($shipsArm64 -and -not $hasAsset) {
+            throw "v$env:RELEASE_VERSION is built by a release workflow with the windows_arm64 job, but the release has no ${asset}: the ARM64 package is expected but missing"
+          }
+          if (-not $shipsArm64) {
+            "v$env:RELEASE_VERSION predates the native ARM64 package (#434): its release workflow has no windows_arm64 job; nothing to validate." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+          else {
+            "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+      # The Windows fixtures and consumer script come from the release tag, as
+      # in the windows job above: each published package is checked against
+      # the fixtures it was released with.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.asset.outputs.present == 'true'
+        with:
+          ref: v${{ inputs.version }}
+      # The rule of scripts/download-release-asset.sh, in PowerShell, as in the
+      # windows job above: the release tag checked out may predate that
+      # script. Exactly one SHA256SUMS line whose file name field equals the
+      # asset name, a 64-character lowercase hexadecimal digest, and an equal
+      # SHA-256.
+      - name: Download and verify Windows ARM64 release archive
+        if: steps.asset.outputs.present == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $asset = "native-oidc-windows-arm64-$env:RELEASE_VERSION.zip"
+          gh release download "v$env:RELEASE_VERSION" `
+            --pattern $asset `
+            --pattern SHA256SUMS `
+            --dir dist
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release download failed for v$env:RELEASE_VERSION"
+          }
+          $lines = @(Get-Content "dist/SHA256SUMS" | Where-Object {
+            $fields = -split $_
+            $fields.Count -ge 2 -and $fields[1] -ceq $asset
+          })
+          if ($lines.Count -ne 1) {
+            throw "SHA256SUMS of v$env:RELEASE_VERSION must list $asset exactly once"
+          }
+          $expected = (-split $lines[0])[0]
+          if ($expected -cnotmatch '^[0-9a-f]{64}$') {
+            throw "SHA256SUMS of v$env:RELEASE_VERSION has a malformed digest for ${asset}: $expected"
+          }
+          $actual = (Get-FileHash "dist/$asset" -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) {
+            throw "$asset has SHA-256 $actual, but SHA256SUMS of v$env:RELEASE_VERSION lists $expected"
+          }
+          "The GitHub Release asset $asset matches SHA256SUMS: $actual"
+      - name: Validate the published Windows ARM64 consumer package
+        if: steps.asset.outputs.present == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: scripts/check-windows-release-consumer.ps1 -Package "dist/native-oidc-windows-arm64-$env:RELEASE_VERSION.zip" -Architecture arm64
+
   docs:
     name: Validate published documentation set
     runs-on: ubuntu-latest
