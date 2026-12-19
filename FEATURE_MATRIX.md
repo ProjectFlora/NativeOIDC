@@ -115,13 +115,21 @@ adds `max_age` with the `auth_time` check and the explicit `iss`
 requirement. The published
 [v0.12.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0)
 bounds HTTP requests through the supplied transports with a 60-second
-deadline. See
-[Download and verify v0.12.0](README.md#download-and-verify-v0120) for exact asset
+deadline. The
+[v1.0.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.0.0)
+is the first stable release, and the
+[v1.0.1 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.0.1)
+is a patch after it. The
+[v1.1.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.1.0)
+adds the `logout_hint` and `ui_locales` end-session parameters, IPv6
+loopback redirects on macOS and Windows, and a native ARM64 Windows package.
+See
+[Download and verify v1.1.0](README.md#download-and-verify-v110) for exact asset
 names, download links, and checksum verification using the same release's
 `SHA256SUMS`. The XCFramework contains the generated Swift API and Rust
 library; the AAR contains the generated Kotlin API and Android Rust libraries;
-the Windows package contains the DLL, import library, C header, and .NET
-wrapper. Compiled binaries stay out of the source repository. Swift Package
+each Windows package (x64 and ARM64) contains the DLL, import library, C
+header, and .NET wrapper. Compiled binaries stay out of the source repository. Swift Package
 Manager is available from v0.5.0, Maven Central from v0.7.0, and Carthage was
 declined; see
 [docs/distribution-channels.md](docs/distribution-channels.md).
