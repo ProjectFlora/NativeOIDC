@@ -539,12 +539,15 @@ jobs:
       # above, uploaded with a distinct flag. The step runs even when the
       # tests failed (!cancelled()), so a failed run still reports its
       # results; the upload never changes the job result
-      # (fail_ci_if_error: false, as the #414 coverage trial). Same-repository
+      # (continue-on-error: true and fail_ci_if_error: false, as the #414
+      # coverage trial): the action's own setup steps can exit 1 before the
+      # upload reads fail_ci_if_error (#454). Same-repository
       # PRs and main pushes pass the repository token the org policy
       # requires; fork PRs have no secret and attempt a tokenless upload,
       # which the policy may reject without affecting CI.
       - name: Upload Android unit-test results to Codecov
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: native/android/build/test-results/testDebugUnitTest/*.xml
@@ -819,8 +822,13 @@ jobs:
             echo
             echo "Codecov is the standard coverage view (#455): on pull requests, its comment and the \`codecov/patch\` and \`codecov/project\` checks. For debugging, download the raw LCOV: the \`lcov-coverage\` artifact on the [Actions run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}), kept for 14 days. See docs/coverage-report.md."
           } >> "$GITHUB_STEP_SUMMARY"
-      # Pushes to main provide the baseline for Codecov's PR comparisons.
+      # Pushes to main provide the baseline for Codecov's PR comparisons. The
+      # action's own setup steps (its system dependency check) can exit 1
+      # before the upload reads fail_ci_if_error, so the step carries
+      # continue-on-error: a setup failure must not fail the job or skip the
+      # changed-line coverage step below (#454).
       - name: Upload LCOV to Codecov
+        continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: lcov.info

@@ -164,8 +164,9 @@ execution:
 The test run is blocking — the tests are package validation, not the #431
 trial — and the artifact upload fails when the LCOV is missing, so the
 artifact always comes from the run it is attached to. The Codecov upload is
-non-blocking, like the other uploads. The artifact is kept for **14 days**,
-like the other CI artifacts.
+non-blocking (`continue-on-error: true` and `fail_ci_if_error: false`), like
+the other uploads. The artifact is kept for **14 days**, like the other CI
+artifacts.
 
 The DLL-gated tests need the `native_oidc.dll` the job builds: the CI job sets
 `NATIVE_OIDC_REQUIRE_NATIVE_TESTS=1`, so a run that cannot load the DLL fails
@@ -197,9 +198,9 @@ XML report with `koverXmlReportDebug`, from the data the run collected:
 The report-generating step and the artifact upload are blocking, like the
 other coverage artifacts: a run that could not produce the report never
 advertises it, and the upload fails when the report is missing. The Codecov
-upload is non-blocking, like the others: no coverage upload may fail the
-package validation. The artifact is kept for **14 days**, like the other CI
-artifacts.
+upload is non-blocking (`continue-on-error: true` and `fail_ci_if_error:
+false`), like the others: no coverage upload may fail the package
+validation. The artifact is kept for **14 days**, like the other CI artifacts.
 
 The report covers the hand-written Kotlin code of the debug variant
 (`native/android/src/main` and `native/android/src/debug`). Kover leaves the
