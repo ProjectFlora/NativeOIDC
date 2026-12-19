@@ -70,11 +70,11 @@ jobs:
           ./native/consumer-smoke/windows/dotnet-guide/extract-guide-blocks.ps1
           -Guide docs/windows-dotnet-guide.md
           -OutputDirectory target/codeql-dotnet-guide
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
 
@@ -99,7 +99,7 @@ jobs:
       # the Kotlin compile alone.
       - name: Generate the UniFFI bindings
         run: ./native/android/gradlew -p native/android generateUniFfiBindings --no-daemon
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: java-kotlin
           build-mode: manual
@@ -107,7 +107,7 @@ jobs:
       # compile task would be skipped instead of observed by CodeQL.
       - name: Compile the library's Kotlin
         run: ./native/android/gradlew -p native/android compileDebugKotlin --no-daemon --no-build-cache
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:java-kotlin
 
@@ -163,7 +163,7 @@ jobs:
           cp target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip .
           python3 scripts/rewrite_spm_binary_target.py NativeOIDC-Apple-0.0.0-ci.zip Package.swift
           swift package dump-package | grep -qF NativeOIDC-Apple-0.0.0-ci.zip
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: swift
           build-mode: manual
@@ -181,6 +181,6 @@ jobs:
               build
       - name: Build the macOS static-link smoke
         run: scripts/check-apple-static-link-smoke.sh
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:swift
