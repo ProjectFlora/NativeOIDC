@@ -42,8 +42,8 @@ end-session.
 
 - Xcode 16 or later, with the iOS 18 SDK or later (the project uses the Xcode
   16 project format). The app targets iOS/iPadOS 18 or later.
-- The published NativeOIDC Swift package. The project pins the released 0.12
-  line ("Up to Next Minor Version" from `0.12.0`).
+- The published NativeOIDC Swift package. The project pins the released 1.1
+  line ("Up to Next Minor Version" from `1.1.0`).
 - For the simulator: an Apple silicon Mac. The package's simulator slice is
   arm64-only, so the project excludes `x86_64` from simulator builds.
 - For a device: an Apple developer team to sign the app (below).
@@ -184,10 +184,10 @@ never acts on them.
 
 ## Verified environment
 
-NativeOIDC 0.12.0 has not been run in this sample yet: the version pin was
-updated for v0.12.0, which changes no API, without a Xcode build. 0.11.0,
-whose API changes need no source change here, was not run either, nor was
-0.10.0 (its pin and the sources were updated
+NativeOIDC 1.1.0 has not been run in this sample yet: the version pin was
+updated for v1.1.0, whose additions need no source change here, without a
+Xcode build. 1.0.1, 1.0.0, 0.12.0, and 0.11.0 (whose API changes need no
+source change here) were not run either, nor was 0.10.0 (its pin and the sources were updated
 for the `InvalidInput` rename and the removed `Transport` case without a
 build). The last recorded run, with NativeOIDC 0.9.0, follows.
 

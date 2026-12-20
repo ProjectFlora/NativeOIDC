@@ -40,7 +40,7 @@ production patterns.
 
 - macOS 15 or later and a Swift 6.0+ toolchain (Xcode 16+).
 - The published NativeOIDC Swift package: the sample's manifest pins the
-  released 0.12 line with `.upToNextMinor(from: "0.12.0")`.
+  released 1.1 line with `.upToNextMinor(from: "1.1.0")`.
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "My own provider" mode: a **public client** registration at that
@@ -75,7 +75,7 @@ swift run NativeOidcSample
 ```
 
 The SDK dependency resolves from the published package
-(`https://github.com/ProjectFlora/NativeOIDC`, 0.12.x by default). For SDK
+(`https://github.com/ProjectFlora/NativeOIDC`, 1.1.x by default). For SDK
 development against a local checkout, edit `samples/macos/Package.swift` and
 replace the URL dependency with a path dependency:
 
