@@ -43,13 +43,15 @@ production patterns.
 
 ## Requirements
 
-- Windows x64. The DLL is x64 only; Windows on Arm runs an x64 process under
-  emulation.
+- Windows x64. The apps build for x64 against the x64 package; on Windows on
+  Arm they run as x64 processes under emulation. The native ARM64 package
+  (`native-oidc-windows-arm64-<version>.zip`, from v1.1.0) is not wired into
+  the samples.
 - C++ app: MSVC with a Windows 10/11 SDK (the app uses the C++/WinRT JSON
   parser from the SDK) and CMake 3.20 or later. .NET app: the .NET SDK; the
   app targets .NET 8 and the wrapper targets .NET Standard 2.1.
-- The published `native-oidc-windows` ZIP (v0.12.0) and `SHA256SUMS` from the
-  [v0.12.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.12.0).
+- The published `native-oidc-windows` ZIP (v1.1.0) and `SHA256SUMS` from the
+  [v1.1.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.1.0).
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "your own provider" mode: a **public client** registration at that
@@ -81,11 +83,11 @@ the app's `third_party` directory (the ZIP has no top-level directory, so the
 extracted directory is the package root):
 
 ```powershell
-$asset = 'native-oidc-windows-0.12.0.zip'
+$asset = 'native-oidc-windows-1.1.0.zip'
 $expected = ((Select-String SHA256SUMS -Pattern "  $([regex]::Escape($asset))$").Line -split '\s+')[0]
 $actual = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw 'SHA-256 mismatch' }
-Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-0.12.0
+Expand-Archive $asset -DestinationPath third_party/native-oidc-windows-1.1.0
 ```
 
 Run this from `samples/windows/cpp` or `samples/windows/dotnet`. To build
@@ -200,14 +202,14 @@ describe the categories and the process constraints.
 
 ## Verified environment
 
-Both apps were verified with NativeOIDC 0.12.0 (the published
-`native-oidc-windows-0.12.0.zip`, checked against `SHA256SUMS`), built in
+Both apps were verified with NativeOIDC 1.1.0 (the published
+`native-oidc-windows-1.1.0.zip`, checked against `SHA256SUMS`), built in
 Release on Windows x64 build 26300 with MSVC 19.52, Windows SDK 10.0.26100.0,
-and the .NET 8.0.34 runtime. The sources needed no change for v0.11.0 or
-v0.12.0. The
+and the .NET 8.0.34 runtime. The sources needed no change from v0.11.0
+through v1.1.0. The
 C++ app uses the result API names introduced in v0.10.0 and built without
 compiler warnings, and the .NET app built with no warnings. Each app ran
-against a fresh instance of the local mock provider: Chrome 158 opened the
+against a fresh instance of the local mock provider: Chrome 159 opened the
 authorization endpoint, the app received the loopback callback and exchanged
 the code, and both apps printed `Signed in.` and exited with 0.
 

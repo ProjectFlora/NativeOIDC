@@ -40,7 +40,7 @@ production patterns.
 
 - macOS 15 or later and a Swift 6.0+ toolchain (Xcode 16+).
 - The published NativeOIDC Swift package: the sample's manifest pins the
-  released 0.12 line with `.upToNextMinor(from: "0.12.0")`.
+  released 1.1 line with `.upToNextMinor(from: "1.1.0")`.
 - A desktop session where a browser window can open, with the default browser
   past its first-run setup.
 - For "My own provider" mode: a **public client** registration at that
@@ -75,7 +75,7 @@ swift run NativeOidcSample
 ```
 
 The SDK dependency resolves from the published package
-(`https://github.com/ProjectFlora/NativeOIDC`, 0.12.x by default). For SDK
+(`https://github.com/ProjectFlora/NativeOIDC`, 1.1.x by default). For SDK
 development against a local checkout, edit `samples/macos/Package.swift` and
 replace the URL dependency with a path dependency:
 
@@ -223,7 +223,18 @@ them as-is but never acts on them.
 
 ## Verified environment
 
-NativeOIDC 0.12.0 (the published package the manifest pins) was run on
+NativeOIDC 1.1.0 (the published package the manifest pins) passed the
+`--run-flow` self-test in the CI job `macOS sample authorization flow` on the
+`macos-26-arm64` runner image (2026-12-20,
+[job 156084762886](https://github.com/ProjectFlora/NativeOIDC/actions/runs/50584513372/job/156084762886)):
+SPM resolved the package at 1.1.0 and downloaded
+`NativeOIDC-Apple-1.1.0.zip` from the v1.1.0 release, the sample built
+without source changes, and the success flow (signed in) and the
+cancellation flow (cancelled) behaved as expected against the local mock
+provider. The sample has not been run with 1.1.0 on a desktop Mac or inside
+the app window, and 1.0.0 and 1.0.1 were not run.
+
+Before that, NativeOIDC 0.12.0 (the published package the manifest pinned) was run on
 macOS 27.2.1 (Apple silicon) with Swift 6.4.2 through the `--run-flow`
 self-test (2026-12-14): `scripts/check-macos-sample-flow.sh` built the
 sample and verified the success flow (callback received, code exchanged,
