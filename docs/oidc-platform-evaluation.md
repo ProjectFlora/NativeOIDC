@@ -292,6 +292,20 @@ promise a Rust API compatibility surface that #64 chose not to publish.
 Revisit after 1.0.0 together with #64, or earlier if a Linux consumer appears;
 option B is the path then.
 
+## Status after v1.1.0
+
+v1.1.0 closed the last two follow-ups this evaluation left open:
+
+| Item | Issue | Outcome in v1.1.0 |
+| --- | --- | --- |
+| G9 | [#268](https://github.com/ProjectFlora/NativeOIDC/issues/268) | End-session requests accept the optional `logout_hint` and `ui_locales` parameters ([#442](https://github.com/ProjectFlora/NativeOIDC/pull/442)) |
+| G11 | [#270](https://github.com/ProjectFlora/NativeOIDC/issues/270) | macOS and Windows accept IPv6 loopback (`http://[::1]/...`) redirect templates ([#444](https://github.com/ProjectFlora/NativeOIDC/pull/444)) |
+
+With these two closed, no follow-up this evaluation recorded stays open
+after v1.1.0: G1–G12 are closed across the three status sections in this
+document. The [Release bucket proposal](#release-bucket-proposal) table keeps
+the original buckets as that record.
+
 ## Status after v0.11.0
 
 v0.11.0 closed the follow-ups that [Status after v0.10.0](#status-after-v0100)
@@ -305,8 +319,8 @@ left in v0.11.0:
 | G8 | [#267](https://github.com/ProjectFlora/NativeOIDC/issues/267) | The host's `token_type` check and the UserInfo `sub` comparison are documented |
 
 G9 ([#268](https://github.com/ProjectFlora/NativeOIDC/issues/268)) and G11
-([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) stay open
-after 1.0.0.
+([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) stayed open
+until v1.1.0 (see [Status after v1.1.0](#status-after-v110)).
 
 ## Status after v0.10.0
 
@@ -330,8 +344,8 @@ The other follow-ups stay open: G7
 ([#267](https://github.com/ProjectFlora/NativeOIDC/issues/267)), and G4
 ([#263](https://github.com/ProjectFlora/NativeOIDC/issues/263)) in
 v0.11.0, and G9 ([#268](https://github.com/ProjectFlora/NativeOIDC/issues/268))
-and G11 ([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) after
-1.0.0.
+and G11 ([#270](https://github.com/ProjectFlora/NativeOIDC/issues/270)) until
+v1.1.0 (see [Status after v1.1.0](#status-after-v110)).
 
 ## Release bucket proposal
 
