@@ -6,6 +6,16 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Fixed
+
+- The Windows package's .NET wrapper declares `#nullable enable`, so hosts
+  that compile it without a nullable annotations context — `Add-Type`, used
+  by the `-InProcess` mode of the real system-browser check — no longer
+  reject the `GetIdTokenClaims` annotation with CS8632. The wrapper shipped
+  without the directive from v0.10.0 through v1.1.0, so `-InProcess` failed
+  at its first step on every release in that range
+  ([#465](https://github.com/ProjectFlora/NativeOIDC/issues/465)).
+
 ## [1.1.0] - 2026-12-20
 
 A minor release that adds optional end-session parameters, IPv6 loopback
