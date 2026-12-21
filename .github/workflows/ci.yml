@@ -443,6 +443,21 @@ jobs:
         run: |
           scripts/package-windows.ps1 -Package target/windows-package
           scripts/check-windows-release-consumer.ps1 -Package target/windows-package.zip
+      # The -InProcess real-browser check (docs/real-browser-verification.md)
+      # compiles the packaged wrapper with Add-Type, which has no nullable
+      # annotations context: a nullable annotation without '#nullable enable'
+      # fails there with CS8632 (Issue #465). Compile the packaged copy so a
+      # future annotation cannot break that mode silently.
+      - name: Compile the packaged .NET wrapper with Add-Type
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $wrapper = Join-Path $env:GITHUB_WORKSPACE "target/windows-package/dotnet/NativeOidcWindows.cs"
+          if (-not (Test-Path $wrapper)) {
+            throw "$wrapper not found; the package build step above must produce it."
+          }
+          Add-Type -Path $wrapper
+          Write-Output "Add-Type compiled the packaged wrapper."
       # The Authenticode check that the release consumer validation runs
       # with -RequireAuthenticodeSignature once releases are signed
       # (Issue #258). Packages are unsigned until then, so it must reject
