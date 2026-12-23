@@ -118,11 +118,23 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+
+    // Emulator-test coverage (Issue #471): -PandroidTestCoverage makes AGP
+    // instrument the debug classes with JaCoCo for the connected tests, and
+    // createDebugAndroidTestCoverageReport writes their JaCoCo XML report.
+    // Opt-in per Gradle invocation: only the CI emulator steps pass it, so
+    // the Kover unit-test run, local builds, and the release AAR never use
+    // offline-instrumented classes.
+    if (providers.gradleProperty("androidTestCoverage").isPresent) {
+        buildTypes.getByName("debug").enableAndroidTestCoverage = true
+    }
 }
 
 // Kotlin unit-test coverage (Issue #433): the generated UniFFI bindings
 // (package uniffi.native_oidc, under build/generated/uniffi/kotlin) are
 // generated code, not adapter code: they are excluded from every report.
+// So are the debug source set's flow-test activities (Issue #471): they are
+// test scaffolding for the emulator tests, not adapter code.
 // The debug variant's XML report has a fixed path, so the CI artifact and
 // Codecov upload steps reference it; the debug variant is the one whose
 // unit tests CI runs (testDebugUnitTest).
@@ -131,6 +143,7 @@ kover {
         filters {
             excludes {
                 packages("uniffi.native_oidc")
+                classes("net.projectflora.nativeoidc.Android*FlowTestActivity*")
             }
         }
         variant("debug") {

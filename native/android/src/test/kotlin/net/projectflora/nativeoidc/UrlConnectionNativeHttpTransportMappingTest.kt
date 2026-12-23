@@ -96,8 +96,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
     @Test
     fun decodesRequestHeaderBytesAsIso88591AndEncodesResponseHeadersTheSameWay() =
         runBlocking {
-            // "café": the last byte is 0xE9 in ISO-8859-1 and is not valid UTF-8 on its own.
-            val latin1 = "café"
+            // "caf" plus 0xE9 (e acute in ISO-8859-1), a byte that is not valid UTF-8 on its own.
+            val latin1 = "caf" + 0xE9.toChar()
             val url = FakeConnections.register("latin1", FakeBehavior(responseHeaders = mapOf("X-Name" to listOf(latin1))))
             val response =
                 execute(
