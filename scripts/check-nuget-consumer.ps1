@@ -176,7 +176,7 @@ try {
         "",
         "| Item | Value |",
         "| --- | --- |",
-        "| Package | $([System.IO.Path]::GetFileName($Package)) |",
+        "| Package | $(if ($Package) { [System.IO.Path]::GetFileName($Package) } else { "NativeOIDC $Version, restored from the feed" }) |",
         "| Version | $Version |",
         "| Feed | $(if ($Source) { $Source } else { 'isolated local directory, plus nuget.org for the runtime packs' }) |",
         "| native_oidc.dll PE machine | $nativeMachine |",
