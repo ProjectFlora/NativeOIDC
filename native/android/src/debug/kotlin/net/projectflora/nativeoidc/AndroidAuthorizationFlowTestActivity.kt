@@ -26,10 +26,12 @@ open class AndroidAuthorizationFlowTestActivity : Activity() {
         // Seams for tests that reach the adapter, for example to call cancel()
         // while the operation waits for a callback.
         onAdapter: (AndroidAuthorizationAdapter) -> Unit = {},
+        // Reuses an adapter from an earlier call instead of creating a new
+        // one, for tests of the adapter's own state across operations.
+        adapter: AndroidAuthorizationAdapter = AndroidAuthorizationAdapter(this),
         onResult: (Result<FfiAuthenticationState>) -> Unit,
     ) {
         scope.launch {
-            val adapter = AndroidAuthorizationAdapter(this@AndroidAuthorizationFlowTestActivity)
             onAdapter(adapter)
             val result: Result<FfiAuthenticationState> =
                 try {

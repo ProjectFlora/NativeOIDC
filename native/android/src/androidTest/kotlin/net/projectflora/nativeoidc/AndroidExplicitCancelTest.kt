@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +50,43 @@ class AndroidExplicitCancelTest {
         }
     }
 
+    @Test
+    fun secondAuthorizationOnTheSameAdapterFailsWhileTheFirstRuns() = runBlocking {
+        val scenario = ActivityScenario.launch(AndroidFakeBrowserFlowTestActivity::class.java)
+        try {
+            val first = startAuthorization(scenario)
+            val adapter = first.adapter ?: throw AssertionError("the adapter was not created")
+
+            // The adapter rejects the second operation before it selects a
+            // redirect or touches the callback registry. The second call has
+            // no redirect configured: without the adapter's guard it would
+            // fail redirect selection with InvalidRedirectConfiguration
+            // instead, so this tells the guard apart from the registry, which
+            // also rejects a second registration of the same route.
+            val noRedirect = AndroidRedirectConfiguration(null, null)
+            val second = runCatching { adapter.authorize(configuration, options, noRedirect, UrlConnectionNativeHttpTransport()) }
+            val error = second.exceptionOrNull()
+            assertTrue(
+                "Expected AuthorizationAlreadyRunning, got $second",
+                error is AndroidAuthorizationAdapterException.AuthorizationAlreadyRunning,
+            )
+
+            // The rejected call left the first operation running: it still
+            // waits for its callback and cancels normally.
+            assertTrue("the first authorization ended early", !first.result.isCompleted)
+            cancelAndExpectCancelled(first)
+
+            // With the first operation gone, the next authorization starts on
+            // the same adapter: the cancelled operation cleared its active
+            // slot. A new adapter would start even if the slot were left set.
+            val third = startAuthorization(scenario, expectedLaunch = 2, adapter = adapter)
+            assertSame("the third authorization ran on another adapter", adapter, third.adapter)
+            cancelAndExpectCancelled(third)
+        } finally {
+            scenario.close()
+        }
+    }
+
     private class AuthorizationAttempt(
         val result: CompletableDeferred<Result<FfiAuthenticationState>>,
     ) {
@@ -62,26 +100,17 @@ class AndroidExplicitCancelTest {
     private fun startAuthorization(
         scenario: ActivityScenario<AndroidFakeBrowserFlowTestActivity>,
         expectedLaunch: Int = 1,
+        adapter: AndroidAuthorizationAdapter? = null,
     ): AuthorizationAttempt {
         val attempt = AuthorizationAttempt(CompletableDeferred())
         scenario.onActivity { activity ->
             activity.authorize(
-                configuration =
-                    FfiServiceConfiguration(
-                        authorizationEndpoint = "https://issuer.example/authorize",
-                        tokenEndpoint = "https://issuer.example/token",
-                    ),
-                options =
-                    FfiAuthorizationOptions(
-                        clientId = "client",
-                        redirectUri = redirectUri,
-                        scopes = emptyList(),
-                        additionalParameters = emptyList(),
-                        additionalTokenParameters = emptyList(),
-                    ),
-                redirects = AndroidRedirectConfiguration(null, redirectUri),
+                configuration = configuration,
+                options = options,
+                redirects = redirects,
                 transport = UrlConnectionNativeHttpTransport(),
                 onAdapter = { attempt.adapter = it },
+                adapter = adapter ?: AndroidAuthorizationAdapter(activity),
             ) { result ->
                 attempt.failure = result.exceptionOrNull()
                 attempt.result.complete(result)
@@ -146,5 +175,22 @@ class AndroidExplicitCancelTest {
         // Registered for the callback activity in the androidTest manifest,
         // the same route the other adapter tests use.
         const val redirectUri = "com.example.app:/oauth/callback"
+
+        val configuration =
+            FfiServiceConfiguration(
+                authorizationEndpoint = "https://issuer.example/authorize",
+                tokenEndpoint = "https://issuer.example/token",
+            )
+
+        val options =
+            FfiAuthorizationOptions(
+                clientId = "client",
+                redirectUri = redirectUri,
+                scopes = emptyList(),
+                additionalParameters = emptyList(),
+                additionalTokenParameters = emptyList(),
+            )
+
+        val redirects = AndroidRedirectConfiguration(null, redirectUri)
     }
 }

@@ -74,8 +74,8 @@ The Rust report is **measured on Linux, by the `Coverage` job alone**:
   below. coverlet measures the managed wrapper only, never the Rust DLL
   behind its P/Invoke calls.
 - The Kotlin adapter code is instrumented on the Android job's unit-test
-  run, in its own report: see [Kotlin adapter coverage](#kotlin-adapter-coverage)
-  below.
+  run and on its API 28 and API 35 emulator-test runs, in reports of its
+  own: see [Kotlin adapter coverage](#kotlin-adapter-coverage) below.
 - The C++ and C# adapter code is a separate surface with its own tests and
   is not instrumented; see the [API coverage matrix](api-coverage.md) for
   what verifies it.
@@ -185,6 +185,19 @@ path available for debugging and fork runs; the script reads any LCOV.
 
 ## Kotlin adapter coverage
 
+Both Android test suites are measured (#471), and both reports reach Codecov
+under the `kotlin` flag:
+
+| Suite | Runs | Instrumented by | Report |
+| --- | --- | --- | --- |
+| JVM unit tests (`testDebugUnitTest`) | once per job | Kover (#433) | `kotlin-unit-coverage.xml` |
+| Emulator tests (`connectedDebugAndroidTest`) | on the API 28 and the API 35 emulator | AGP's JaCoCo instrumentation (`enableAndroidTestCoverage`, #471) | `api-28.xml` and `api-35.xml` |
+
+Codecov merges every upload of a flag on a commit, so the `android_adapter`
+component shows the lines either suite executed.
+
+### Unit tests
+
 The `android_adapters` job runs the Android unit tests
 (`testDebugUnitTest`) with the Kover Gradle plugin (#433). Kover instruments
 the JVM test run itself; the job then renders the run's JaCoCo-compatible
@@ -202,27 +215,71 @@ upload is non-blocking (`continue-on-error: true` and `fail_ci_if_error:
 false`), like the others: no coverage upload may fail the package
 validation. The artifact is kept for **14 days**, like the other CI artifacts.
 
-The report covers the hand-written Kotlin code of the debug variant
-(`native/android/src/main` and `native/android/src/debug`). Kover leaves the
-unit-test sources out, and the generated UniFFI bindings
-(`build/generated/uniffi/kotlin`, package `uniffi.native_oidc`) are excluded
-by a Kover filter in the build, so neither the artifact nor the Codecov
-upload carries generated code. The debug source set's flow-test activities
-do appear in the report as uncovered by the unit tests: the emulator tests
-that exercise them are not instrumented (Kover does not support on-device
-instrumented tests, below).
+The report covers the hand-written adapter code of the debug variant
+(`native/android/src/main`). Kover leaves the unit-test sources out, and
+two Kover filters in the build exclude code that is not adapter code: the
+generated UniFFI bindings (`build/generated/uniffi/kotlin`, package
+`uniffi.native_oidc`) and the debug source set's flow-test activities
+(`native/android/src/debug`, `Android*FlowTestActivity`), which are
+scaffolding for the emulator tests. Neither the artifact nor the Codecov
+upload carries them.
+
+### Emulator tests
+
+Kover does not support on-device instrumented tests, so the emulator suite
+uses AGP's own JaCoCo instrumentation (#471). Both emulator steps of the job
+run the connected tests through
+`createDebugAndroidTestCoverageReport -PandroidTestCoverage`: the
+`androidTestCoverage` Gradle property sets `enableAndroidTestCoverage` on the
+debug build type, so AGP instruments the debug classes, runs
+`connectedDebugAndroidTest` on them, and writes the JaCoCo XML report of the
+run. The property is opt-in per Gradle invocation: the unit-test run, local
+builds, and the release AAR never use the offline-instrumented classes. Each
+step copies its report to `build/reports/android-test-coverage/api-{level}.xml`,
+with the level read from the emulator, before the next step overwrites it:
+
+| Output | Where | What it is |
+| --- | --- | --- |
+| `android-kotlin-emulator-coverage` artifact | the run's artifacts | The JaCoCo XML reports (`api-28.xml`, `api-35.xml`) of the two emulator runs |
+| Codecov upload (`kotlin` flag) | Codecov | The same reports, merged with the unit-test report into the `android_adapter` component |
+
+Both levels are measured because each runs code the other cannot: API 28
+alone runs the API < 31 App Link fallback, and API 35 alone the API 31
+domain verification. The emulator steps stay blocking, as before, because
+they are the tests; the artifact upload (`if-no-files-found: warn`) and the
+Codecov upload (`continue-on-error: true`, `fail_ci_if_error: false`) are
+non-blocking, and the Codecov upload runs only when a report exists. A lane
+whose tests failed produces no report, and the other lane's report still
+uploads. The artifact is kept for **14 days**, like the other CI artifacts.
+
+AGP's report has no class filter. Its generated UniFFI bindings
+(`uniffi/native_oidc/...`) match no repository file, so Codecov drops them,
+and the flow-test activities are ignored in `codecov.yml`
+(`native/android/src/debug/**`); the raw artifact still contains both.
+
+### What the reports do not cover
+
+Two adapter branches are verified without an end-to-end test:
+
+- **A cancel between the callback registration and the browser launch.**
+  `authorize()` runs from the registration to the launch on the main
+  thread with no suspension point, so only a `cancel()` from another thread
+  at that exact moment reaches the skipped launch. The unit tests drive the
+  same `AuthorizationOperation` ordering directly
+  (`AuthorizationOperationTest`).
+- **A host activity that is destroyed but not finishing.** The emulator
+  tests cover a finishing activity and a destroyed one; Android cannot
+  produce a destroyed activity that is not also finishing on demand, so the
+  `isDestroyed` operand alone is covered only together with `isFinishing`.
+
+### Reading the reports
 
 The path into the PR summary is Codecov, as for the Rust, Swift, and .NET
 reports: the changed-line view is Codecov's patch coverage, and no
-changed-line step runs over this report. `scripts/diff_coverage.py` reads
-LCOV, and this is the only adapter report that is not LCOV-native; the raw
-artifact stays available for debugging and fork runs, for any JaCoCo tool.
-
-Instrumented-test (emulator) coverage is out of scope (#433): the
-`connectedDebugAndroidTest` runs of the job are not instrumented and
-contribute nothing to the report. If the emulator suite grows into the
-adapter's main verification surface, revisit with AGP instrumentation as a
-separate issue.
+changed-line step runs over these reports. `scripts/diff_coverage.py` reads
+LCOV, and these are the only adapter reports that are not LCOV-native; the
+raw artifacts stay available for debugging and fork runs, for any JaCoCo
+tool.
 
 ## Codecov components
 
@@ -234,7 +291,7 @@ baseline for pull request comparisons):
 | `rust` | the `Coverage` job | The Rust LCOV (`lcov-coverage` artifact) |
 | `swift` | the `apple_adapters` job, Xcode 27 lane | The Swift adapter LCOV ([Swift adapter coverage](#swift-adapter-coverage)) |
 | `dotnet` | the `windows_core` job | The .NET wrapper LCOV ([.NET wrapper coverage](#net-wrapper-coverage)) |
-| `kotlin` | the `android_adapters` job | The Kotlin adapter JaCoCo XML ([Kotlin adapter coverage](#kotlin-adapter-coverage)) |
+| `kotlin` | the `android_adapters` job | The Kotlin adapter JaCoCo XML reports: the unit tests and the two emulator runs ([Kotlin adapter coverage](#kotlin-adapter-coverage)) |
 
 These jobs are path-filtered ([CI job selection](ci-job-selection.md)), so a
 commit often uploads only some of the flags. Every flag is carried forward
@@ -260,7 +317,8 @@ upload steps.
 | .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | Yes, from the `dotnet` flag ([.NET wrapper coverage](#net-wrapper-coverage), #432) |
 
 Every file that Codecov keeps from the uploads belongs to exactly one
-component (the Swift test sources are ignored, as above). The
+component (the Swift test sources and the Android flow-test activities are
+ignored, as above). The
 components without data stay defined, and empty, until their coverage is
 uploaded to Codecov.
 

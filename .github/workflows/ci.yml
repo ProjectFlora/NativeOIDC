@@ -651,7 +651,14 @@ jobs:
       # ANDROID_COMPILE_SDK). On failure, the diagnostics dump the connected
       # test result XML first: Gradle reports only "There were failing tests",
       # so without the XML the failing test and its message stay invisible in
-      # the log (PR #445 review).
+      # the log (PR #445 review). The connected tests run through
+      # createDebugAndroidTestCoverageReport with -PandroidTestCoverage
+      # (#471): the task runs connectedDebugAndroidTest on JaCoCo-instrumented
+      # debug classes and writes its JaCoCo XML report, which is copied per API
+      # level (read from the emulator, as the script is shared) for the
+      # uploads after the API 35 step. Both levels are measured: only API 28
+      # runs the API < 31 App Link fallback, and only API 35 the API 31
+      # domain verification.
       - name: Run Android callback and release consumer tests on an emulator (API 28)
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -661,7 +668,8 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           script: &android-emulator-tests |
-            ./native/android/gradlew -p native/android connectedDebugAndroidTest || { echo "::group::Android emulator diagnostics"; cat native/android/build/outputs/androidTest-results/connected/*/*.xml 2>/dev/null || true; adb devices -l || true; adb shell getprop || true; adb shell dumpsys activity activities || true; adb shell dumpsys window windows || true; adb exec-out uiautomator dump /dev/tty || true; adb logcat -d -t 500 || true; echo "::endgroup::"; exit 1; }
+            ./native/android/gradlew -p native/android -PandroidTestCoverage createDebugAndroidTestCoverageReport || { echo "::group::Android emulator diagnostics"; cat native/android/build/outputs/androidTest-results/connected/*/*.xml 2>/dev/null || true; adb devices -l || true; adb shell getprop || true; adb shell dumpsys activity activities || true; adb shell dumpsys window windows || true; adb exec-out uiautomator dump /dev/tty || true; adb logcat -d -t 500 || true; echo "::endgroup::"; exit 1; }
+            mkdir -p native/android/build/reports/android-test-coverage && cp native/android/build/reports/coverage/androidTest/debug/connected/report.xml "native/android/build/reports/android-test-coverage/api-$(adb shell getprop ro.build.version.sdk | tr -d '\r').xml"
             scripts/check-android-release-consumer.sh native/android/build/outputs/aar/native-oidc-android-release.aar
       # Runs even when the API 28 step fails, so each level reports its own
       # result. It still needs the release AAR and KVM from the steps above.
@@ -675,6 +683,33 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           script: *android-emulator-tests
+      # The emulator-test coverage reports (#471), one JaCoCo XML per API level
+      # whose emulator step produced one. Non-blocking, unlike the unit-test
+      # report: a failed emulator step already fails the job, and a lane that
+      # produced no report leaves only the other one (if-no-files-found: warn).
+      - name: Upload the Kotlin emulator-test coverage reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-kotlin-emulator-coverage
+          path: native/android/build/reports/android-test-coverage/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+      # The same reports, under the kotlin flag of the unit-test report: Codecov
+      # merges every upload of a flag on a commit, so the android_adapter
+      # component reflects the unit and emulator suites together (#471).
+      # Non-blocking, like the other coverage uploads.
+      - name: Upload Kotlin emulator-test coverage to Codecov
+        if: ${{ !cancelled() && hashFiles('native/android/build/reports/android-test-coverage/*.xml') != '' }}
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: native/android/build/reports/android-test-coverage/*.xml
+          # Only the copied reports, as for the other coverage uploads.
+          disable_search: true
+          flags: kotlin
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
       - name: Verify Android native libraries in AAR
         run: |
           aar=native/android/build/outputs/aar/native-oidc-android-release.aar
