@@ -366,8 +366,8 @@ Central. The package is this run's own `release-nuget` artifact: the
 and notices, validated on both architectures (`nuget_package` with the x64
 consumer, `nuget_arm64_consumer` natively on ARM64) before the tag exists. The
 nupkg is not a GitHub Release asset; the publish job consumes the run artifact,
-and a run whose artifact expired re-dispatches like every other release
-failure.
+so recovering a failed publication depends on whether that artifact still
+exists (see below).
 
 The job pushes through nuget.org Trusted Publishing, the setup SlimBridge
 established (ProjectFlora/SlimBridge#218): it exchanges its GitHub OIDC token
@@ -378,6 +378,43 @@ immutable and a duplicate push is refused, so the push uses
 skipping the version that already landed, and no Maven-style deployment record
 is needed. The `nuget` environment's required reviewer is the explicit
 maintainer step: the job waits for an approval before it can obtain a key.
+
+### Recovering a failed publication
+
+When `publish_nuget` fails after the GitHub Release exists, the recovery
+depends on the run's `release-nuget` artifact:
+
+- **While the artifact exists**: fix the cause, then **Re-run failed jobs**.
+  The re-run reuses the run's jobs: it downloads the same artifact and does
+  not rebuild the package (`nuget_package` already succeeded, so it does not
+  re-run), waits for the `nuget` environment's reviewer again, and
+  `--skip-duplicate` skips a version that already landed. The general re-run
+  window in [Recovering from a failed run](#recovering-from-a-failed-run)
+  applies here as well.
+- **After the artifact expired**: **Re-run failed jobs** fails at the artifact
+  download — the re-run does not rebuild the package, because `nuget_package`
+  already succeeded and does not re-run — and a fresh publish dispatch of the
+  same version stops at the existing-tag guard in `validate_version`, which
+  refuses a publish whose `vX.Y.Z` tag already exists. The tag and the Release
+  stay, so the version cannot be published again: fix forward with a
+  new patch release, the way [Recovering from a failed
+  run](#recovering-from-a-failed-run) does for a version whose tag exists.
+
+A version skipped this way simply has no package on nuget.org, and that is the
+record of the skip: the feed's version list shows the gap, the skipped
+version's GitHub Release and ZIP assets are unaffected, and the README's
+statement that the channel starts at the first release published through it
+stays true. The `release-consumer.yml` NuGet jobs do fail for the skipped tag,
+because its tag carries a `release.yml` with `publish_nuget`, so those jobs
+expect the package and do not skip the release; if the published consumer
+checks are ever run for that version, the NuGet failure is expected. Note the
+skipped version in the fix-forward release's commit or release notes, so the
+generated notes carry the explanation forward.
+
+Rebuilding the same version from the Release's Windows ZIPs and pushing it by
+hand is not the documented path: it needs a nuget.org API key outside Trusted
+Publishing, and the rebuilt package would skip both the CI consumer validation
+and the `nuget` environment's gate.
 
 ### One-time setup (lead-time item)
 
