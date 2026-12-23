@@ -118,13 +118,21 @@ public class NativeCancellationTests
         // pre-cancelled token deterministically produces the cancelled
         // status. The existing authorize test covers the same point for
         // authorize.
+        // The post_logout_redirect_uri below is a regression fixture, not
+        // part of the cancelled path: it deserializes as a string but fails
+        // the native loopback validation (the URI must be an unported
+        // http://127.0.0.1 or http://[::1] address), which runs before the
+        // browser launcher. If the native cancellation check were ever
+        // removed, this test would fail on the validation error instead of
+        // opening a real browser on the runner.
         var request =
             """
             {
               "authorization_endpoint": "https://issuer.example/authorize",
               "token_endpoint": "https://issuer.example/token",
               "end_session_endpoint": "https://issuer.example/logout",
-              "client_id": "wrapper-test-client"
+              "client_id": "wrapper-test-client",
+              "post_logout_redirect_uri": "https://issuer.example/callback"
             }
             """;
         await Assert.ThrowsAsync<OperationCanceledException>(
