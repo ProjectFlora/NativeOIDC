@@ -235,7 +235,9 @@ class AndroidAuthorizationCallbackActivity : Activity() {
     }
 }
 
-private class AuthorizationOperation(
+// Internal, not private, only so that the unit tests can drive the
+// cancel, attach, launch, and close orderings directly (Issue #471).
+internal class AuthorizationOperation(
     private val cancellation: FfiCancellationHandle,
 ) {
     private var redirect: PendingRedirect? = null
