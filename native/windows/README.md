@@ -115,6 +115,15 @@ The [Windows .NET user guide](https://github.com/ProjectFlora/NativeOIDC/blob/ma
 builds on this with project setup, JSON request construction, DPAPI-protected state storage,
 refresh, logout, cancellation, and error handling.
 
+From the first release published through the NuGet channel
+([Issue #469](https://github.com/ProjectFlora/NativeOIDC/issues/469)), .NET
+applications can also install the compiled wrapper and the native libraries
+for `win-x64` and `win-arm64` with a `PackageReference` to
+[`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC) instead of adding
+the wrapper source and the DLL by hand; see
+[Install from NuGet](https://github.com/ProjectFlora/NativeOIDC/blob/main/docs/windows-dotnet-guide.md#install-from-nuget).
+The ZIP above remains the channel for C and C++ consumers.
+
 VB.NET can call the same C ABI with P/Invoke.
 
 ### Wrapper tests

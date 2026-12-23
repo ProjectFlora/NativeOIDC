@@ -11,7 +11,7 @@ creates the tag itself (see [Why CI creates the tag](#why-ci-creates-the-tag)).
 | --- | --- | --- |
 | 1. Prepare | Pull request to `main` | Version, changelog, and docs updated |
 | 2. Candidate run | Release workflow, `publish: false` | All packages built and consumer-validated; nothing published |
-| 3. Publish run | Release workflow from `main`, `publish: true` | Release commit, `vX.Y.Z` tag, GitHub Release with assets and `SHA256SUMS`, and the Android library on Maven Central |
+| 3. Publish run | Release workflow from `main`, `publish: true` | Release commit, `vX.Y.Z` tag, GitHub Release with assets and `SHA256SUMS`, the Android library on Maven Central, and the .NET wrapper on NuGet (see [Publishing to NuGet](#publishing-to-nuget)) |
 | 4. Verify | Published release consumer validation workflow; real system-browser verification on a Mac and a Windows machine; sample app update | Published assets and the Swift package resolve and build; the published documentation set matches its commit; the real-browser result is recorded; a pull request updates the sample apps |
 
 Every release run — a candidate or a publish — starts with a key server
@@ -149,6 +149,18 @@ records every built consumer executable's PE machine (all must be 0xAA64).
 Together these step summaries are the release record's copy of the trial
 lane's evidence ([docs/windows-arm64-trial.md](windows-arm64-trial.md)).
 The x64 package keeps its own jobs and asset name unchanged.
+
+The NuGet package (Issue #469) is validated by **Build the NuGet package and
+validate its x64 consumer** (`nuget_package`): it builds `NativeOIDC-X.Y.Z.nupkg`
+from the run's two Windows ZIP assets with `scripts/package-nuget.ps1`, which
+checks both DLLs' PE machines and version resources against the release
+version, requires the ZIPs to carry the same notice and wrapper-source bytes,
+verifies the packed entries and bytes and the nuspec identity, and runs the
+x64 consumer against the package. **Validate the NuGet package ARM64
+consumer** (`nuget_arm64_consumer`) runs the same consumer natively on
+`windows-11-arm` against the `win-arm64` native asset. A candidate run is
+the package's validation gate before publication (see
+[Publishing to NuGet](#publishing-to-nuget)).
 
 To change the release Xcode, update the runner label and the action's
 `version` input together, after checking the
@@ -289,6 +301,13 @@ same check signed, with a generated throwaway key and a Central Portal
 bundle, so the signature checks run on every pull request that touches
 Android.
 
+After the Maven publication, the `publish_nuget` job publishes the
+.NET wrapper to nuget.org (see [Publishing to NuGet](#publishing-to-nuget)):
+it pushes this run's `release-nuget` artifact — the package the candidate
+validation above built from the same ZIP bytes — through nuget.org Trusted
+Publishing, in the `nuget` environment whose required reviewer is the
+explicit maintainer gate.
+
 ### The Maven Central state
 
 `publish_maven` records each upload in the GitHub Release: an
@@ -337,6 +356,53 @@ flight or published.
 Publishing is refused unless the run is dispatched from `main`, the commit is
 on `main`, and the `vX.Y.Z` tag does not already exist.
 
+## Publishing to NuGet
+
+The `publish_nuget` job publishes `NativeOIDC` to nuget.org after the GitHub
+Release exists, the way `publish_maven` publishes the Android library to Maven
+Central. The package is this run's own `release-nuget` artifact: the
+`nuget_package` job built it from the run's two Windows ZIP assets with
+`scripts/package-nuget.ps1`, so the nupkg carries the release's own DLL bytes
+and notices, validated on both architectures (`nuget_package` with the x64
+consumer, `nuget_arm64_consumer` natively on ARM64) before the tag exists. The
+nupkg is not a GitHub Release asset; the publish job consumes the run artifact,
+and a run whose artifact expired re-dispatches like every other release
+failure.
+
+The job pushes through nuget.org Trusted Publishing, the setup SlimBridge
+established (ProjectFlora/SlimBridge#218): it exchanges its GitHub OIDC token
+(`id-token: write`) for a one-hour API key with the SHA-pinned `NuGet/login`
+action, and no long-lived NuGet key is stored anywhere. NuGet versions are
+immutable and a duplicate push is refused, so the push uses
+`--skip-duplicate`: **Re-run failed jobs** after a partial failure resumes by
+skipping the version that already landed, and no Maven-style deployment record
+is needed. The `nuget` environment's required reviewer is the explicit
+maintainer step: the job waits for an approval before it can obtain a key.
+
+### One-time setup (lead-time item)
+
+Before the first publication, the maintainer completes — as the Maven
+namespace registration was for #81:
+
+1. nuget.org: a Trusted Publishing policy owned by the ProjectFlora account,
+   scoped to the `NativeOIDC` package ID, for repository
+   `ProjectFlora/NativeOIDC`, workflow `release.yml`, environment `nuget`.
+2. GitHub: the `nuget` environment on this repository, with a required
+   reviewer. The first run that references the environment creates it without
+   protection, so add the reviewer before the first publish dispatch; until
+   then the job would run without the gate.
+3. GitHub: the `NUGET_USER` secret — the nuget.org profile name the policy
+   belongs to, which `NuGet/login` needs as its `user` input. If the same
+   nuget.org account publishes SlimBridge's packages, the organization-level
+   `NUGET_USER` from that setup already exists.
+
+Versions released before the first publication are not backfilled: NuGet
+versions are immutable, and the channel starts at the first release published
+through `publish_nuget`. The `release-consumer.yml` NuGet jobs skip such
+releases, decided from the release tag's own `release.yml`: a tag whose
+workflow carries `publish_nuget` must have the package on nuget.org and fails
+without it, as the `windows_arm64` job fails without the ARM64 asset.
+
 ## 4. Verify the published release
 
 Tags pushed by the workflow's `GITHUB_TOKEN` do not trigger other workflows,
@@ -379,6 +445,14 @@ the entry page, the required files, every relative link, the file list,
 and that every repository file in the set is byte-identical to that
 commit. A successful candidate run does not show that the published set is
 correct; this job does.
+
+Its `nuget` and `nuget_arm64` jobs consume the .NET wrapper from nuget.org
+the way a foreign consumer would (see
+[Publishing to NuGet](#publishing-to-nuget)): they skip releases whose tag's
+`release.yml` predates the `publish_nuget` job, and otherwise restore
+`NativeOIDC` at the version from nuget.org — a restore failure fails the job —
+then build and run the consumer natively on their architecture against the
+package's RID asset.
 
 Record the run URL, with the result of every job including `docs`, in the
 release tracking issue.
@@ -773,6 +847,14 @@ fails closed instead of uploading a second deployment. To resume:
     are checked; a lookup by primary fingerprint returns the whole key
     block, subkeys included.
   - `GPG_PASSPHRASE`: the passphrase of that key.
+
+- The `publish_nuget` job runs in the `nuget` environment — its required
+  reviewer is the explicit maintainer gate for the NuGet publication — and
+  reads the `NUGET_USER` secret; both are set up with the nuget.org Trusted
+  Publishing policy under
+  [Publishing to NuGet](#publishing-to-nuget). The job needs `id-token: write`
+  for the OIDC exchange and no repository write: it pushes the run's package
+  artifact and records nothing.
 
 - `keys.openpgp.org`'s live lookup endpoints are the `vks/v1/...` ones; the
   older `vkb/v1/...` endpoints answer `404` even for published keys, so do

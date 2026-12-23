@@ -6,6 +6,23 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Added
+
+- The Windows .NET wrapper is published to NuGet as
+  [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
+  release from the release's own Windows binaries: the package carries the
+  compiled wrapper and the matching `native_oidc.dll` for `win-x64` and
+  `win-arm64` as NuGet runtime assets, so for .NET consumers a
+  `PackageReference` replaces the ZIP download and NuGet copies the native
+  library for the project's runtime identifier. The release workflow builds
+  the package from the release ZIPs, validates it on both architectures with
+  an independent .NET consumer, and publishes it to nuget.org through
+  Trusted Publishing behind the `nuget` environment's required reviewer.
+  The GitHub Release ZIPs remain the channel for C and C++ consumers. The
+  channel starts at the first release published through it; the one-time
+  nuget.org setup is a documented lead-time item of the release procedure
+  ([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469)).
+
 ### Fixed
 
 - The Windows package's .NET wrapper declares `#nullable enable`, so hosts

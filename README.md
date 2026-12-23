@@ -214,11 +214,16 @@ The sources, the dated findings, and the evidence gap are in the
 The crate is not published on crates.io. Binary distribution uses versioned
 GitHub Releases on all platforms. The package-channel evaluation recorded in
 [docs/distribution-channels.md](docs/distribution-channels.md) (issue #44)
-adopts Maven Central for Android and Swift Package Manager for Apple, with the
-GitHub Release assets remaining the fallback channel. Swift Package Manager is
+adopts Maven Central for Android, Swift Package Manager for Apple, and NuGet
+for the Windows .NET wrapper, with the GitHub Release assets remaining the
+fallback channel. Swift Package Manager is
 available from v0.5.0 ([#82](https://github.com/ProjectFlora/NativeOIDC/issues/82));
 Maven Central is available from v0.7.0
-([#81](https://github.com/ProjectFlora/NativeOIDC/issues/81)). Carthage
+([#81](https://github.com/ProjectFlora/NativeOIDC/issues/81)); the
+[`NativeOIDC` NuGet package](https://www.nuget.org/packages/NativeOIDC)
+starts at the first release published through the NuGet channel
+([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469), see
+[docs/releasing.md](docs/releasing.md#publishing-to-nuget)). Carthage
 was evaluated and declined. The published [v0.1.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.1.0) contains the
 Apple XCFramework, Android AAR, API reference, and checksums; it predates the
 Windows adapter. The published [v0.2.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v0.2.0) adds the Windows DLL/C ABI package with
@@ -349,6 +354,15 @@ of the temporary CI validation artifacts:
 | Windows ARM64 DLL/C ABI and C++/.NET interop files | [native-oidc-windows-arm64-1.1.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.1.0/native-oidc-windows-arm64-1.1.0.zip) |
 | Documentation set: guides, references, examples, and the Rust API reference | [NativeOIDC-Docs-1.1.0.zip](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.1.0/NativeOIDC-Docs-1.1.0.zip) |
 | SHA-256 checksums for all five assets | [SHA256SUMS](https://github.com/ProjectFlora/NativeOIDC/releases/download/v1.1.0/SHA256SUMS) |
+
+.NET consumers on Windows have an alternative to the two Windows ZIPs: from
+the first release published through the NuGet channel
+([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469)), the wrapper
+and both native libraries ship as the [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC)
+package on nuget.org, installed with a `PackageReference` instead of a
+downloaded and verified ZIP. The ZIPs remain the channel for C and C++
+consumers. See [Install from NuGet](docs/windows-dotnet-guide.md#install-from-nuget)
+and [docs/releasing.md](docs/releasing.md#publishing-to-nuget).
 
 From v0.9.0, `NativeOIDC-Docs-<version>.zip` replaces
 `NativeOIDC-API-Docs-<version>.zip`, which releases up to v0.8.0 publish
@@ -699,7 +713,13 @@ the adapter.
 - The C# wrappers in `native/windows/dotnet` (`AuthorizeAsync`,
   `RefreshAsync`, `EndSessionAsync`, and `RevokeAsync`) run the blocking ABI on
   a worker and connect .NET cancellation to the native cancellation handle.
-  C++ and VB.NET hosts can call the C ABI directly. The
+  C++ and VB.NET hosts can call the C ABI directly. From the first release
+  published through the NuGet channel ([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469)),
+  .NET hosts can also install the compiled wrapper and the matching native
+  library for both architectures as the [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC)
+  package on nuget.org (see
+  [Install from NuGet](docs/windows-dotnet-guide.md#install-from-nuget));
+  the release ZIPs remain the channel for C and C++ hosts. The
   [Windows C++ user guide](docs/windows-cpp-guide.md) walks a C++ host from
   the release ZIP through sign-in, DPAPI-protected state, refresh, logout,
   cancellation, and error handling. The
