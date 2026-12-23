@@ -301,12 +301,15 @@ same check signed, with a generated throwaway key and a Central Portal
 bundle, so the signature checks run on every pull request that touches
 Android.
 
-After the Maven publication, the `publish_nuget` job publishes the
-.NET wrapper to nuget.org (see [Publishing to NuGet](#publishing-to-nuget)):
-it pushes this run's `release-nuget` artifact — the package the candidate
-validation above built from the same ZIP bytes — through nuget.org Trusted
-Publishing, in the `nuget` environment whose required reviewer is the
-explicit maintainer gate.
+In parallel with it, the `publish_nuget` job publishes the .NET wrapper
+to nuget.org (see [Publishing to NuGet](#publishing-to-nuget)): it pushes
+this run's `release-nuget` artifact — the package the candidate validation
+above built from the same ZIP bytes — through nuget.org Trusted Publishing,
+in the `nuget` environment whose required reviewer is the explicit
+maintainer gate. Both publication jobs need only `validate_version` and
+`publish`, so neither is a prerequisite for the other: a pending or failed
+Maven publication does not hold the NuGet publication back, and a partial
+release is diagnosed per job, not per order.
 
 ### The Maven Central state
 
