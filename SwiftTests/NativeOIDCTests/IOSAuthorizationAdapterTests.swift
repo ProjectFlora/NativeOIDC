@@ -115,6 +115,14 @@
     /// on the same adapter is rejected with
     /// `authorizationSessionAlreadyRunning`; after the first operation ends,
     /// the adapter accepts a new one.
+    ///
+    /// Every attempt runs as an observable task and every wait is bounded, so
+    /// a regression fails this test instead of stalling the suite: a guard
+    /// that lets the second call through suspends it waiting for its session's
+    /// completion, which nothing below can finish while the test awaits it,
+    /// and the bounded wait reports that instead of hanging until the job
+    /// times out. The cleanup on every exit finishes the created sessions, so
+    /// a failed assertion leaves no authorization suspended.
     @MainActor
     func testSecondAuthorizeWhileRunningIsRejected() async throws {
       let recorder = SessionRecorder()
@@ -129,43 +137,81 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let first = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
-      }
+      // Finish every session the factory created on every exit, so a failed
+      // assertion leaves no authorize suspended waiting for its completion.
+      defer { recorder.completeAllPendingSessions() }
+
+      // The first attempt must reach its session and stay suspended there.
+      let first = SettledAuthorize(adapter, configuration, options, transport)
+      first.start()
       guard await recorder.waitUntilSessionCount(1) else {
-        return XCTFail("the browser session factory never created a session")
+        first.cancel()
+        XCTFail("the browser session factory never created a session")
+        return
       }
-      do {
-        _ = try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+
+      // While the first operation is active, a second authorize must be
+      // rejected. A regressed guard lets the second call create a session and
+      // suspend waiting for its completion; the bounded wait fails the test
+      // instead of awaiting a call that only returns once the session
+      // cleanup at the test's end finishes it.
+      let second = SettledAuthorize(adapter, configuration, options, transport)
+      second.start()
+      guard let secondOutcome = await second.waitUntilSettled() else {
+        second.cancel()
+        first.cancel()
+        XCTFail("the second authorize did not finish while the first was active")
+        return
+      }
+      switch secondOutcome {
+      case .success:
         XCTFail("a second authorize ran while the first was still active")
-      } catch IOSAuthorizationAdapterError.authorizationSessionAlreadyRunning {
+        return
+      case .failure(IOSAuthorizationAdapterError.authorizationSessionAlreadyRunning):
+        break
+      case .failure(let error):
+        XCTFail("the second authorize failed with \(error)")
+        return
       }
+
       // End the first operation with a generic error, which must surface.
       recorder.sessions[0].complete(
         url: nil, error: NSError(domain: "nativeoidc.unit-test", code: 1, userInfo: nil))
-      do {
-        _ = try await first.value
-        XCTFail("the first authorize completed despite its error")
-      } catch let error as NSError {
-        XCTAssertEqual(error.domain, "nativeoidc.unit-test")
-        XCTAssertEqual(error.code, 1)
+      guard let firstOutcome = await first.waitUntilSettled() else {
+        first.cancel()
+        XCTFail("the first authorize did not finish after its session errored")
+        return
       }
+      switch firstOutcome {
+      case .success:
+        XCTFail("the first authorize completed despite its error")
+        return
+      case .failure(let error):
+        let surfaced = error as NSError
+        guard surfaced.domain == "nativeoidc.unit-test", surfaced.code == 1 else {
+          XCTFail("the first authorize failed with \(error)")
+          return
+        }
+      }
+
       // The adapter cleared its state: a new authorize reaches the factory
       // again.
-      let second = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
-      }
+      let third = SettledAuthorize(adapter, configuration, options, transport)
+      third.start()
       guard await recorder.waitUntilSessionCount(2) else {
-        second.cancel()
-        return XCTFail("the reused adapter never opened a browser session")
+        third.cancel()
+        XCTFail("the reused adapter never opened a browser session")
+        return
       }
-      // Finish the second operation so nothing is left suspended.
+      // Finish the third operation so nothing is left suspended.
       recorder.sessions[1].complete(
         url: nil, error: ASWebAuthenticationSessionError(.canceledLogin))
-      _ = try? await second.value
+      let thirdSettled = await third.waitUntilSettled()
+      guard thirdSettled != nil else {
+        third.cancel()
+        XCTFail("the third authorize did not finish after its session completed")
+        return
+      }
     }
 
     /// Redirect URIs the callback rules reject fail with
@@ -385,6 +431,9 @@
 
     private(set) var startCount = 0
     private(set) var cancelCount = 0
+    /// Whether a result was already delivered; the test cleanup skips
+    /// completed sessions, so no completion handler runs twice.
+    private(set) var isCompleted = false
     private let completion: IOSBrowserCompletion
 
     init(completion: @escaping IOSBrowserCompletion) {
@@ -400,8 +449,11 @@
       cancelCount += 1
     }
 
-    /// Delivers a result the way the system would.
+    /// Delivers a result the way the system would. Completing an already
+    /// completed session does nothing.
     func complete(url: URL?, error: (any Error)?) {
+      guard !isCompleted else { return }
+      isCompleted = true
       completion(url, error)
     }
   }
@@ -432,6 +484,76 @@
         try? await Task.sleep(nanoseconds: 10_000_000)
       }
       return true
+    }
+
+    /// Completes every session that has not finished yet, so a failed
+    /// assertion leaves no authorize suspended waiting for its completion.
+    func completeAllPendingSessions() {
+      for session in sessions where !session.isCompleted {
+        session.complete(url: nil, error: ASWebAuthenticationSessionError(.canceledLogin))
+      }
+    }
+  }
+
+  /// One `authorize` attempt running as an observable test task: the test
+  /// starts it, waits for its outcome within a bounded time, and can cancel
+  /// it, so a hung attempt fails the test instead of stalling the suite on
+  /// an operation that never returns. Main-actor only, like the tests that
+  /// use it.
+  @MainActor
+  private final class SettledAuthorize {
+    private let adapter: IOSAuthorizationAdapter
+    private let configuration: FfiServiceConfiguration
+    private let options: FfiAuthorizationOptions
+    private let transport: NativeHttpTransport
+    private var task: Task<Void, Never>?
+    private var settled = false
+    private var outcome: Result<Void, any Error>?
+
+    init(
+      _ adapter: IOSAuthorizationAdapter, _ configuration: FfiServiceConfiguration,
+      _ options: FfiAuthorizationOptions, _ transport: NativeHttpTransport
+    ) {
+      self.adapter = adapter
+      self.configuration = configuration
+      self.options = options
+      self.transport = transport
+    }
+
+    /// Starts the attempt as a task in the current isolation.
+    func start() {
+      task = Task {
+        do {
+          _ = try await adapter.authorize(
+            configuration: configuration, options: options, transport: transport)
+          complete(.success(()))
+        } catch {
+          complete(.failure(error))
+        }
+      }
+    }
+
+    private func complete(_ result: Result<Void, any Error>) {
+      outcome = result
+      settled = true
+    }
+
+    /// Cancels the attempt: the adapter's cancellation handler finishes its
+    /// suspended session wait, and the test's session cleanup completes any
+    /// session still waiting for a result.
+    func cancel() {
+      task?.cancel()
+    }
+
+    /// Polls until the attempt finishes, giving up after five seconds:
+    /// returns its outcome, or `nil` on the timeout.
+    func waitUntilSettled() async -> Result<Void, any Error>? {
+      let deadline = Date().addingTimeInterval(5)
+      while !settled {
+        guard Date() < deadline else { return nil }
+        try? await Task.sleep(nanoseconds: 10_000_000)
+      }
+      return outcome
     }
   }
 
