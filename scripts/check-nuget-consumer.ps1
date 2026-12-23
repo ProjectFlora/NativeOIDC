@@ -1,4 +1,4 @@
-# Validates a NuGet package (NativeOIDC-<version>.nupkg) the way a consumer
+# Validates a NuGet package (NativeOIDC.<version>.nupkg) the way a consumer
 # uses it (Issue #469): restores the package from a feed into the NuGet
 # consumer fixture, builds it self-contained for one architecture, checks the
 # output carries the managed wrapper and the matching native DLL, and runs the
@@ -16,7 +16,9 @@
 # restore resolves the version from the feed itself. Without -Source,
 # -Package (the .nupkg) is required and is copied into an isolated local feed
 # directory; nuget.org then joins as a second source, because a local-only
-# feed cannot supply the self-contained runtime packs.
+# feed cannot supply the self-contained runtime packs, and a package source
+# mapping keeps the NativeOIDC ID on the local feed alone so the restore
+# exercises the candidate this run staged.
 param(
     [string]$Package,
     [ValidateSet("x64", "arm64")]
@@ -95,10 +97,14 @@ try {
 
     # The consumer project is copied next to the nuget.config so the restore
     # resolves through this check's feeds only: <clear/> drops every inherited
-    # source, so a candidate package is the only NativeOIDC the restore can
-    # see. A URL -Source (the published-package validation) stands alone; a
+    # source. A URL -Source (the published-package validation) stands alone; a
     # local feed cannot supply the self-contained runtime packs, so nuget.org
-    # joins as the second source then.
+    # joins as the second source then. With two feeds a package source mapping
+    # routes the NativeOIDC ID to the local feed alone (the exact-ID pattern
+    # outranks the "*" default), so a rerun after publication — where nuget.org
+    # already carries the same version — cannot serve the published copy
+    # instead of the candidate staged here; every other package, the runtime
+    # packs included, comes from nuget.org.
     $consumerDir = Join-Path $workDir "consumer"
     Copy-Item -Recurse $fixture $consumerDir
     $sources = @()
@@ -114,6 +120,23 @@ try {
     $sourceXml = for ($index = 0; $index -lt $sources.Count; $index++) {
         "    <add key=`"source$index`" value=`"$($sources[$index].Replace('\', '/'))`" />"
     }
+    # In -Package mode source0 is the local feed and source1 nuget.org, as
+    # above. Once packageSourceMapping exists every package must match a
+    # pattern, so nuget.org carries the "*" default for everything else.
+    $mappingXml = if ($Source) {
+        @()
+    } else {
+        @(
+            '  <packageSourceMapping>'
+            '    <packageSource key="source0">'
+            '      <package pattern="NativeOIDC" />'
+            '    </packageSource>'
+            '    <packageSource key="source1">'
+            '      <package pattern="*" />'
+            '    </packageSource>'
+            '  </packageSourceMapping>'
+        )
+    }
     @(
         '<?xml version="1.0" encoding="utf-8"?>'
         '<configuration>'
@@ -121,6 +144,7 @@ try {
         '    <clear />'
         $sourceXml
         '  </packageSources>'
+        $mappingXml
         '</configuration>'
     ) -join "`n" | Set-Content -Path (Join-Path $consumerDir "nuget.config") -Encoding utf8
 

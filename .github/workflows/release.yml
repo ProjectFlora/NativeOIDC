@@ -625,7 +625,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-nuget
-          path: dist/nuget/NativeOIDC-${{ needs.validate_version.outputs.version }}.nupkg
+          path: dist/nuget/NativeOIDC.${{ needs.validate_version.outputs.version }}.nupkg
           if-no-files-found: error
 
   # The NuGet package's ARM64 consumer (#469), on an ARM64 runner so the
@@ -647,7 +647,7 @@ jobs:
           path: dist
       - name: Run the ARM64 consumer against the package
         shell: pwsh
-        run: scripts/check-nuget-consumer.ps1 -Package "dist/NativeOIDC-$env:RELEASE_VERSION.nupkg" -Architecture arm64 -Version $env:RELEASE_VERSION
+        run: scripts/check-nuget-consumer.ps1 -Package "dist/NativeOIDC.$env:RELEASE_VERSION.nupkg" -Architecture arm64 -Version $env:RELEASE_VERSION
 
   spm_manifest:
     name: Prepare and validate release Package.swift

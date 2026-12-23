@@ -1,4 +1,4 @@
-# Builds the NuGet package (NativeOIDC-<version>.nupkg) from the two Windows
+# Builds the NuGet package (NativeOIDC.<version>.nupkg) from the two Windows
 # release ZIPs and validates it (Issue #469; docs/releasing.md). The release
 # workflow runs scripts/package-windows.ps1 for both architectures first:
 # the package takes its DLLs and its license notices from the ZIPs, so the

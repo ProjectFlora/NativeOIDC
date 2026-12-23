@@ -151,7 +151,7 @@ lane's evidence ([docs/windows-arm64-trial.md](windows-arm64-trial.md)).
 The x64 package keeps its own jobs and asset name unchanged.
 
 The NuGet package (Issue #469) is validated by **Build the NuGet package and
-validate its x64 consumer** (`nuget_package`): it builds `NativeOIDC-X.Y.Z.nupkg`
+validate its x64 consumer** (`nuget_package`): it builds `NativeOIDC.X.Y.Z.nupkg`
 from the run's two Windows ZIP assets with `scripts/package-nuget.ps1`, which
 checks both DLLs' PE machines and version resources against the release
 version, requires the ZIPs to carry the same notice and wrapper-source bytes,
