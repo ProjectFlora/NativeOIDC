@@ -309,6 +309,35 @@ class UrlConnectionNativeHttpTransportMappingTest {
         }
 
     @Test
+    fun headNoContentAndNotModifiedNeverOpenTheResponseBody() =
+        runBlocking {
+            // The wire tests above cannot tell a skipped body from an empty
+            // one, so the fake connection offers a body and records whether
+            // the transport asked for it.
+            for ((method, status) in listOf("HEAD" to 200, "GET" to 204, "GET" to 304)) {
+                val bodyOpened = AtomicBoolean(false)
+                val host = "no-body-${method.lowercase()}-$status"
+                val url =
+                    FakeConnections.register(
+                        host,
+                        FakeBehavior(
+                            responseCode = { status },
+                            inputStream = {
+                                bodyOpened.set(true)
+                                ByteArrayInputStream("unexpected".toByteArray())
+                            },
+                        ),
+                    )
+
+                val response = execute(FfiHttpRequest(method, url, emptyList(), byteArrayOf()))
+
+                assertEquals(status.toUShort(), response.status)
+                assertEquals(0, response.body.size)
+                assertFalse("$method $status opened the response body", bodyOpened.get())
+            }
+        }
+
+    @Test
     fun errorStatusBodyIsReadFromTheErrorStream() =
         runBlocking {
             val payload = """{"error":"invalid_grant"}"""
