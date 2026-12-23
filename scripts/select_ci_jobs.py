@@ -166,6 +166,7 @@ RULES = (
     (("scripts/android_maven_central_release.py", "scripts/download-release-asset.sh",
       "scripts/check-android-maven-consumer.sh", "scripts/check-android-maven-publication-status.sh",
       "scripts/verify-android-maven-consumer.sh", "scripts/check-gpg-keyserver.sh",
+      "scripts/package-nuget.ps1", "scripts/check-nuget-consumer.ps1",
       "scripts/check-macos-real-browser.sh", "scripts/check-windows-real-browser.ps1",
       "scripts/mock_oauth_provider_common.py",
       "scripts/openpgp_key.py", "scripts/test_*.py"),

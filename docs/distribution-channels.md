@@ -301,12 +301,19 @@ when it reflects an API shape a real Swift 6 consumer would hit.
   maintenance has slowed, and the compiler-version comparison adds a
   recurring failure mode. Revisit only if a concrete Carthage-only consumer
   need emerges.
-- **Windows — continue GitHub Releases.** No package manager fits a C ABI
-  package; the manual-channel friction is inherent to the target.
+- **Windows — continue GitHub Releases for the C ABI.** No package manager fits a C ABI
+  package; the manual-channel friction is inherent to the target. The .NET
+  wrapper is the exception the evaluation did not cover: it is a managed
+  assembly over the C ABI, and NuGet's runtime assets carry it with the
+  matching native DLL. NuGet was adopted for it in
+  [#469](https://github.com/ProjectFlora/NativeOIDC/issues/469) (the
+  `NativeOIDC` package, published from the release workflow); the Windows ZIPs
+  remain the channel for C and C++ consumers and the fallback channel.
 - **Adjacent channels — not evaluated here.** Publishing the Rust core to
-  crates.io and the .NET wrapper to NuGet were named in issue #44 but are
-  separate platform decisions; they are intentionally not evaluated or
-  scheduled by this document.
+  crates.io was named in issue #44 and is a separate platform decision,
+  intentionally not evaluated or scheduled by this document. The .NET wrapper
+  on NuGet, also named in issue #44, is decided in #469 and recorded under
+  "Decisions" above.
 
 ## Follow-up work
 

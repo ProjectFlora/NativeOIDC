@@ -34,6 +34,7 @@ provider. See [section 9](#9-verification-coverage-and-known-limits).
 | Item | v0.12.0 |
 | --- | --- |
 | Wrapper | C# source, `ProjectFlora.NativeOidc.NativeOidcWindows`, targeting .NET Standard 2.1 |
+| Distribution | The ZIP below. From the first release published through the NuGet channel, also the `NativeOIDC` package on nuget.org (see [Install from NuGet](#install-from-nuget)) |
 | Hosts | Any .NET implementation of .NET Standard 2.1 on Windows: .NET Core 3.0 or later and .NET 5 or later. .NET Framework does not implement .NET Standard 2.1 |
 | Examples | C# 12 on .NET 8 (`net8.0-windows`); they use `System.Text.Json`, which is part of .NET Core 3.0 and later |
 | Architecture | x64 (`x86_64-pc-windows-msvc`). The v0.12.0 process must be x64: Windows on Arm runs an x64 process under emulation; releases that include [Issue #434](https://github.com/ProjectFlora/NativeOIDC/issues/434) also ship a native ARM64 package (see [Download and verify](#download-and-verify)) |
@@ -77,11 +78,61 @@ contains:
 | `README.md` | The [Windows adapter README](../native/windows/README.md) of the release |
 | `LICENSE`, `THIRD_PARTY_LICENSES.txt`, `RUST_STANDARD_LIBRARY_COPYRIGHT.html` | Ship these notices with the application (see [third-party licenses](../README.md#third-party-licenses)) |
 
+### Install from NuGet
+
+From the first release published through the NuGet channel, the wrapper and
+both native libraries are also published to nuget.org as
+[`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC) (see
+[Releasing](releasing.md#publishing-to-nuget) for the publication procedure
+and the one-time setup it needs). A .NET consumer then installs them with a
+package reference instead of downloading and verifying a ZIP:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- Pick the architecture your app runs on: win-x64 or win-arm64. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Use the version the package page shows as the latest. -->
+    <PackageReference Include="NativeOIDC" Version="X.Y.Z" />
+  </ItemGroup>
+</Project>
+```
+
+Build or publish for the RID your app runs on — `dotnet build --runtime
+win-x64`, `dotnet publish -r win-arm64`, or `RuntimeIdentifier` in the
+project as above. NuGet then copies the matching `native_oidc.dll` into the
+output directory next to the app, and the `DllImport` finds it exactly as in
+the ZIP flow. A build without a runtime identifier does not copy the native
+DLL, so set a RID the same way the ZIP flow's `PlatformTarget` guidance below
+does.
+
+The package carries the same bytes as the ZIPs of its release:
+
+| File | Use |
+| --- | --- |
+| `lib/netstandard2.1/NativeOidcWindows.dll` | The compiled wrapper; the `ProjectFlora.NativeOidc` namespace is the ZIP's source compiled |
+| `runtimes/win-x64/native/native_oidc.dll`, `runtimes/win-arm64/native/native_oidc.dll` | The native library per architecture; NuGet selects the pair for the project's RID |
+| `LICENSE`, `THIRD_PARTY_LICENSES.txt`, `RUST_STANDARD_LIBRARY_COPYRIGHT.html` | The release's notices, at the package root |
+
+Everything after this section is identical under either installation: the
+wrapper API, the request JSON, and the state lifecycle do not change. The ZIP
+flow stays the channel for C and C++ consumers and the fallback when NuGet is
+unavailable. The `NativeOIDC` package itself is validated after publication by
+the [release consumer validation](../README.md#release-consumer-validation)
+NuGet jobs, which restore it from nuget.org and run a consumer on both
+architectures.
+
 ### Project file
 
 Compile the wrapper source into the application and copy the DLL to the
 output directory. The examples also use DPAPI through the
-`System.Security.Cryptography.ProtectedData` package:
+`System.Security.Cryptography.ProtectedData` package. (With the
+[Install from NuGet](#install-from-nuget) package, the `PackageReference`
+replaces both the source compilation and the DLL copy, and the RID setup
+replaces `PlatformTarget` and `RuntimeIdentifier`.)
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">

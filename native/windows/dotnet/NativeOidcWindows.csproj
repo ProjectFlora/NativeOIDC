@@ -3,11 +3,45 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
+    <!-- NuGet package metadata for the .NET distribution channel
+         (#469; docs/releasing.md). scripts/package-nuget.ps1 packs this
+         project from the release ZIP with the NativeOidc* properties set
+         below; a plain dotnet build or dotnet test never sees them. -->
+    <PackageId>NativeOIDC</PackageId>
+    <Description>Windows .NET wrapper and native runtime library for NativeOIDC, a Rust OAuth 2.0 and OpenID Connect client for native apps: authorization, token refresh, end-session, and revocation through the native core, for win-x64 and win-arm64. NativeOIDC is an independent project by ProjectFlora. It is not affiliated with, endorsed by, or sponsored by the OpenID Foundation or the AppAuth projects (AppAuth-iOS, AppAuth-Android). OpenID is a trademark of the OpenID Foundation.</Description>
+    <Authors>ProjectFlora</Authors>
+    <Company>ProjectFlora</Company>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/ProjectFlora/NativeOIDC</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ProjectFlora/NativeOIDC.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>oauth;oauth2;oidc;openid-connect;authentication;windows</PackageTags>
+    <!-- Set only when package-nuget.ps1 packs, together with the
+         NativeOidcPackageReadme item below: nuget.org shows the packed
+         README.md on the package page. -->
+    <PackageReadmeFile Condition="'$(NativeOidcPackageReadme)' != ''">README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
     <!-- The test project sits in a subdirectory of this project (#432); its
          sources belong to NativeOidcWindows.Tests.csproj, not to the
          library. -->
     <Compile Remove="NativeOidcWindows.Tests/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The release package's runtime assets and notices (#469), packed
+         only when scripts/package-nuget.ps1 passes their staged paths, so
+         the nupkg carries the release ZIP's own DLLs and notice bytes and
+         ordinary builds pack nothing extra: the managed assembly stays in
+         lib/ and NuGet selects each RID's native asset by runtime
+         identifier (https://learn.microsoft.com/nuget/create-packages/native-files-in-net-packages). -->
+    <None Include="$(NativeOidcX64Native)" Pack="true" PackagePath="runtimes/win-x64/native/native_oidc.dll" Condition="'$(NativeOidcX64Native)' != ''" Visible="false" />
+    <None Include="$(NativeOidcArm64Native)" Pack="true" PackagePath="runtimes/win-arm64/native/native_oidc.dll" Condition="'$(NativeOidcArm64Native)' != ''" Visible="false" />
+    <!-- The root files keep their own names: PackagePath="/" is a
+         directory, and an extension-less PackagePath such as "LICENSE"
+         would be read as one and nest the file. -->
+    <None Include="$(NativeOidcPackageReadme)" Pack="true" PackagePath="README.md" Condition="'$(NativeOidcPackageReadme)' != ''" Visible="false" />
+    <None Include="$(NativeOidcLicenseFile)" Pack="true" PackagePath="/" Condition="'$(NativeOidcLicenseFile)' != ''" Visible="false" />
+    <None Include="$(NativeOidcThirdPartyLicenses)" Pack="true" PackagePath="/" Condition="'$(NativeOidcThirdPartyLicenses)' != ''" Visible="false" />
+    <None Include="$(NativeOidcRustCopyright)" Pack="true" PackagePath="/" Condition="'$(NativeOidcRustCopyright)' != ''" Visible="false" />
   </ItemGroup>
 </Project>

@@ -488,6 +488,35 @@ jobs:
           Assert-AuthenticodeRejection -What "unsigned DLL $unsigned" { scripts/check-authenticode-signature.ps1 -Path $unsigned }
           Assert-AuthenticodeRejection -What "packaged DLL" { scripts/check-windows-release-consumer.ps1 -Package target/windows-package.zip -RequireAuthenticodeSignature }
           scripts/check-authenticode-signature.ps1 -Path (Join-Path $PSHOME "pwsh.exe") -ExpectedSigner "Microsoft Corporation"
+      # Packaging-metadata smoke for the NuGet channel (#469): the release
+      # workflow packs the nupkg from this csproj, so a packaging regression
+      # fails here on every pull request that touches Windows. The
+      # two-architecture package itself is validated by the release
+      # candidate run's nuget_package and nuget_arm64_consumer jobs; PR CI
+      # builds no ARM64 library, so this packs the managed assembly alone.
+      - name: Pack the .NET wrapper (NuGet packaging metadata smoke)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object { $_.name -eq "native-oidc" } |
+            Select-Object -First 1 -ExpandProperty version
+          if (-not $version) { throw "cargo metadata has no native-oidc package." }
+          $out = Join-Path $env:RUNNER_TEMP "nuget-pack-smoke"
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          dotnet pack native/windows/dotnet/NativeOidcWindows.csproj --configuration Release "-p:PackageVersion=$version" --output $out
+          if ($LASTEXITCODE -ne 0) { throw "dotnet pack failed with exit code $LASTEXITCODE." }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $out "NativeOIDC.$version.nupkg"))
+          try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName })
+            $entries | ForEach-Object { Write-Output $_ }
+            if ($entries -notcontains "lib/netstandard2.1/NativeOidcWindows.dll") {
+              throw "The packed package has no lib/netstandard2.1/NativeOidcWindows.dll."
+            }
+          } finally {
+            $zip.Dispose()
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-package
