@@ -119,11 +119,14 @@ internal sealed class TestHttpProvider : IAsyncDisposable
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
+        // Cancelling ends every pending exchange (its catch returns null);
+        // the source is not disposed, so a token a pending read still holds
+        // can never observe an ObjectDisposedException.
         _lifetime.Cancel();
         _listener.Stop();
-        _lifetime.Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private static bool IsExpected(HttpRequest request, string path) =>

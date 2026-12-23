@@ -178,6 +178,15 @@ so the wrapper's correctness against the DLL stays with the consumer
 checks. The test sources are not part of the report — coverlet leaves the
 test assembly out.
 
+Beyond the error and argument-validation paths, the tests drive the wrapper
+through the real DLL to its result-handling branches ([#472](https://github.com/ProjectFlora/NativeOIDC/issues/472)): the success branches of refresh and revocation against an in-process test provider whose request and response shapes mirror the consumer-smoke fixtures, the `GetIdTokenClaims` mappings (claims read from a saved state's ID Token, and `null` for a state without one), cancellation of a running refresh or revocation (cancelled after the provider's request arrives), and cancellation of end-session and authorize before the call.
+
+Three groups of branches stay uncovered, by decision ([#472](https://github.com/ProjectFlora/NativeOIDC/issues/472)):
+
+- The success branches of `AuthorizeAsync` and `EndSessionAsync`, and their cancellation *during* the call. Both operations open the system browser through the C ABI before any callback can arrive — `open_system_browser` is hardcoded in `src/windows/abi.rs`, and the closure seam exists only at the Rust level — so reaching those wrapper arms in CI would mean running the real-browser path there, which [#65](https://github.com/ProjectFlora/NativeOIDC/issues/65) and [real system-browser verification](real-browser-verification.md) keep out of CI as a release-time manual procedure. The full authorize and end-session flows are verified with a simulated browser by the Rust tests in `src/windows/ops.rs`, which run in the same job.
+- `GetIdTokenClaims` has no cancelled branch: neither the wrapper API nor the ABI takes a cancellation parameter for it.
+- The defensive branches for a null cancellation handle, a null result pointer, and an empty result value. They fire only when a native allocation fails — `Box::into_raw` does not return null, and a live result always carries a value pointer — so the real DLL cannot produce them on demand. They stay untested defensive code; no managed-side seam restructures the shipped wrapper for them.
+
 The path into the PR summary is Codecov, as for the Rust and Swift reports:
 the changed-line view is Codecov's patch coverage, and no changed-line step
 runs over this LCOV. The raw artifact keeps the `scripts/diff_coverage.py`
