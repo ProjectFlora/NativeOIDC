@@ -123,12 +123,15 @@ class AuthorizationOperationTest {
         assertEquals(0, handle.cancelCount)
     }
 
+    // FfiException's toString() and message call the Rust core's exported
+    // Display, and JVM unit tests run without the native library, so the
+    // failure message names the class only.
     private suspend inline fun <reified T : Throwable> assertAwaitFailsWith(redirect: PendingRedirect) {
         try {
             val value = redirect.await()
             fail("Expected ${T::class.java.simpleName}, got the callback $value")
         } catch (error: Throwable) {
-            assertTrue("Expected ${T::class.java.simpleName}, got $error", error is T)
+            assertTrue("Expected ${T::class.java.simpleName}, got ${error.javaClass.name}", error is T)
         }
     }
 }

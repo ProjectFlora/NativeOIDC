@@ -57,8 +57,13 @@ class AndroidExplicitCancelTest {
             val adapter = first.adapter ?: throw AssertionError("the adapter was not created")
 
             // The adapter rejects the second operation before it selects a
-            // redirect or touches the callback registry.
-            val second = runCatching { adapter.authorize(configuration, options, redirects, UrlConnectionNativeHttpTransport()) }
+            // redirect or touches the callback registry. The second call has
+            // no redirect configured: without the adapter's guard it would
+            // fail redirect selection with InvalidRedirectConfiguration
+            // instead, so this tells the guard apart from the registry, which
+            // also rejects a second registration of the same route.
+            val noRedirect = AndroidRedirectConfiguration(null, null)
+            val second = runCatching { adapter.authorize(configuration, options, noRedirect, UrlConnectionNativeHttpTransport()) }
             val error = second.exceptionOrNull()
             assertTrue(
                 "Expected AuthorizationAlreadyRunning, got $second",

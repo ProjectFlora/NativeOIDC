@@ -36,6 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Request encoding, error mapping, cancellation points, and response body
  * handling of [UrlConnectionNativeHttpTransport] (Issue #471). The deadline
  * and cancellation races are in [UrlConnectionNativeHttpTransportTest].
+ *
+ * The assertions read the variant fields (`v1`), never `toString()` or
+ * `message`: those call the Rust core's exported Display, and JVM unit
+ * tests run without the native library.
  */
 class UrlConnectionNativeHttpTransportMappingTest {
     @Test
@@ -132,8 +136,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
         runBlocking {
             val error = executeFailure(get("not a url"))
 
-            assertTrue("Expected InvalidInput, got $error", error is FfiException.InvalidInput)
-            assertEquals("HTTP request URL is invalid", error.message)
+            assertTrue("Expected InvalidInput, got ${error.javaClass.name}", error is FfiException.InvalidInput)
+            assertEquals("HTTP request URL is invalid", (error as FfiException.InvalidInput).v1)
         }
 
     @Test
@@ -141,8 +145,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
         runBlocking {
             val error = executeFailure(get("file:///nonexistent/native-oidc-test"))
 
-            assertTrue("Expected InvalidInput, got $error", error is FfiException.InvalidInput)
-            assertEquals("HTTP request URL must use HTTP or HTTPS", error.message)
+            assertTrue("Expected InvalidInput, got ${error.javaClass.name}", error is FfiException.InvalidInput)
+            assertEquals("HTTP request URL must use HTTP or HTTPS", (error as FfiException.InvalidInput).v1)
         }
 
     @Test
@@ -156,8 +160,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url))
 
-            assertTrue("Expected TransportFailure, got $error", error is FfiException.TransportFailure)
-            assertTrue(error.message.orEmpty().contains("network access denied"))
+            assertTrue("Expected TransportFailure, got ${error.javaClass.name}", error is FfiException.TransportFailure)
+            assertTrue((error as FfiException.TransportFailure).v1.contains("network access denied"))
         }
 
     @Test
@@ -171,8 +175,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url))
 
-            assertTrue("Expected TransportFailure, got $error", error is FfiException.TransportFailure)
-            assertTrue(error.message.orEmpty().contains("socket denied"))
+            assertTrue("Expected TransportFailure, got ${error.javaClass.name}", error is FfiException.TransportFailure)
+            assertTrue((error as FfiException.TransportFailure).v1.contains("socket denied"))
         }
 
     @Test
@@ -191,7 +195,7 @@ class UrlConnectionNativeHttpTransportMappingTest {
                     ),
                 )
 
-            assertTrue("Expected InvalidInput, got $error", error is FfiException.InvalidInput)
+            assertTrue("Expected InvalidInput, got ${error.javaClass.name}", error is FfiException.InvalidInput)
         }
 
     @Test
@@ -201,8 +205,8 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url))
 
-            assertTrue("Expected TransportFailure, got $error", error is FfiException.TransportFailure)
-            assertEquals("connection reset", error.message)
+            assertTrue("Expected TransportFailure, got ${error.javaClass.name}", error is FfiException.TransportFailure)
+            assertEquals("connection reset", (error as FfiException.TransportFailure).v1)
         }
 
     @Test
@@ -220,7 +224,7 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url), cancellation)
 
-            assertTrue("Expected Cancelled, got $error", error is FfiException.Cancelled)
+            assertTrue("Expected Cancelled, got ${error.javaClass.name}", error is FfiException.Cancelled)
         }
 
     @Test
@@ -240,7 +244,7 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url), cancellation)
 
-            assertTrue("Expected Cancelled, got $error", error is FfiException.Cancelled)
+            assertTrue("Expected Cancelled, got ${error.javaClass.name}", error is FfiException.Cancelled)
             // Give a worker that wrongly went on time to reach the request.
             Thread.sleep(200)
             assertFalse("the request was sent after cancellation", connected.get())
@@ -268,7 +272,7 @@ class UrlConnectionNativeHttpTransportMappingTest {
 
             val error = executeFailure(get(url), cancellation)
 
-            assertTrue("Expected Cancelled, got $error", error is FfiException.Cancelled)
+            assertTrue("Expected Cancelled, got ${error.javaClass.name}", error is FfiException.Cancelled)
             // The worker stops right after the status line; the body is never opened.
             assertFalse("the response body was read after cancellation", bodyRead.get())
         }
@@ -495,7 +499,9 @@ private class RecordingHttpServer(
                         head.append(next.toChar())
                     }
                     val length =
-                        Regex("(?im)^Content-Length:\\s*(\\d+)\\r$")
+                        // In multiline mode `$` matches before the CRLF
+                        // pair, so the line end is not consumed here.
+                        Regex("(?im)^Content-Length:[ \\t]*(\\d+)[ \\t]*$")
                             .find(head)
                             ?.groupValues
                             ?.get(1)
