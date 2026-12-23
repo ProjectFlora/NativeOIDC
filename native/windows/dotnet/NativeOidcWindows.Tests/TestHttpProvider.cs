@@ -76,15 +76,15 @@ internal sealed class TestHttpProvider : IAsyncDisposable
     }
 
     /// <summary>
-    /// Accepts one <c>POST</c> to <paramref name="path"/>, reads it, signals
+    /// Accepts one <c>POST</c> to <paramref name="path"/>, reads it, releases
     /// <paramref name="requestRead"/>, and then holds the connection open
     /// without answering, until the client gives up (the cancellation aborts
     /// the request) or the provider is disposed. Completes with the recorded
     /// request once the connection ends. Any other request is answered with
-    /// <c>404</c> without the signal, so the test fails instead of passing
+    /// <c>404</c> without the release, so the test fails instead of passing
     /// against the wrong endpoint.
     /// </summary>
-    public async Task<RecordedRequest?> StallOnceAsync(string path, ManualResetEventSlim requestRead)
+    public async Task<RecordedRequest?> StallOnceAsync(string path, SemaphoreSlim requestRead)
     {
         try
         {
@@ -103,7 +103,7 @@ internal sealed class TestHttpProvider : IAsyncDisposable
                 await WriteResponseAsync(stream, 404, "text/plain", "", _lifetime.Token);
                 return recorded;
             }
-            requestRead.Set();
+            requestRead.Release();
 
             // Wait until the client closes the connection or the provider is
             // disposed; the response never arrives.
