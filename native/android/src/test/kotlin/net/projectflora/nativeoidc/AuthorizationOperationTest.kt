@@ -125,8 +125,11 @@ class AuthorizationOperationTest {
 
     // FfiException's toString() and message call the Rust core's exported
     // Display, and JVM unit tests run without the native library, so the
-    // failure message names the class only.
+    // failure message names the class only. The operation must complete the
+    // wait synchronously; checking that before awaiting makes a missed
+    // completion fail here instead of suspending runBlocking forever.
     private suspend inline fun <reified T : Throwable> assertAwaitFailsWith(redirect: PendingRedirect) {
+        assertTrue("Expected the callback wait to complete immediately", redirect.isCompleted)
         try {
             val value = redirect.await()
             fail("Expected ${T::class.java.simpleName}, got the callback $value")
