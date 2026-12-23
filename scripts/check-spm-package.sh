@@ -22,6 +22,17 @@ set -euo pipefail
 #     surface is the hand-written Swift adapter code. When unset, the tests
 #     run uninstrumented, as before. This output file is the only thing the
 #     script writes outside its temporary package directory.
+#   SWIFT_IOS_TEST_LCOV_OUT  Optional output path for the iOS simulator unit
+#     test coverage LCOV (Issue #473). When set, the script additionally runs
+#     the package's tests on a booted iOS simulator with
+#     `xcodebuild test -enableCodeCoverage YES`, exports the result bundle's
+#     coverage archive with `xcrun xccov view --archive --json`, and converts
+#     it to LCOV with `scripts/xccov_to_lcov.py`, excluding the generated
+#     UniFFI bindings as the macOS export does. The simulator selection uses
+#     `IOS_SIMULATOR_MAJOR_VERSION` like `scripts/check-ios-authorization-flow.sh`;
+#     a simulator this script boots is shut down on exit. When unset, the iOS
+#     tests do not run. Like the macOS output, this file is the only thing the
+#     script writes outside its temporary package directory.
 
 if [[ $# -ne 1 ]]; then
     echo "Usage: $0 <NativeOIDC-Apple-<version>.zip>" >&2
@@ -51,7 +62,17 @@ fi
 # SIGKILL can leave the temporary directory behind in the system temporary
 # directory, but never anything in the repository.
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+# The iOS test step (#473) may boot a simulator; one this script boots is
+# shut down here, before the temporary package directory is removed.
+ios_simulator_id=""
+ios_booted_by_script=false
+cleanup() {
+    if [[ -n "$ios_simulator_id" && "$ios_booted_by_script" == true ]]; then
+        xcrun simctl shutdown "$ios_simulator_id" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 
 cp Package.swift "$work/"
 cp -R Sources "$work/"
@@ -134,5 +155,55 @@ xcodebuild \
     -destination 'generic/platform=iOS Simulator' \
     -derivedDataPath .derived \
     build
+
+# iOS simulator unit tests with coverage (#473): requested with
+# SWIFT_IOS_TEST_LCOV_OUT, with the same lane-scoping as the macOS
+# instrumentation (#455) - only the lane that uploads to Codecov pays for the
+# simulator run. The test target's iOS tests run headless on a booted
+# simulator; the result bundle's coverage archive is exported with xccov and
+# converted to LCOV, excluding the generated UniFFI bindings as the macOS
+# export does. Like the macOS export, this runs before the EXIT trap removes
+# the temporary package directory.
+ios_test_lcov_out=${SWIFT_IOS_TEST_LCOV_OUT:-}
+if [[ -n "$ios_test_lcov_out" ]]; then
+    echo "Running iOS simulator unit tests with code coverage"
+    # Resolve the output path against the repository, as the macOS export
+    # above does.
+    if [[ "$ios_test_lcov_out" != /* ]]; then
+        ios_test_lcov_out="$repo_root/$ios_test_lcov_out"
+    fi
+    mkdir -p -- "$(dirname -- "$ios_test_lcov_out")"
+    ios_test_lcov_out="$(cd -- "$(dirname -- "$ios_test_lcov_out")" && pwd)/$(basename -- "$ios_test_lcov_out")"
+
+    # Select a simulator the way the iOS flow check does, and boot it if
+    # needed; the EXIT trap shuts down a simulator this script booted.
+    ios_simulator_selection=$(
+        xcrun simctl list devices available -j |
+            python3 "$repo_root/scripts/select_ios_simulator.py" "${IOS_SIMULATOR_MAJOR_VERSION:-}"
+    )
+    IFS=$'\t' read -r ios_simulator_id ios_simulator_state ios_simulator_runtime <<< "$ios_simulator_selection"
+    echo "iOS test simulator: $ios_simulator_id ($ios_simulator_runtime; $ios_simulator_state)"
+    if [[ "$ios_simulator_state" != Booted ]]; then
+        xcrun simctl boot "$ios_simulator_id"
+        ios_booted_by_script=true
+    fi
+
+    xcodebuild \
+        -scheme NativeOIDC \
+        -destination "platform=iOS Simulator,id=$ios_simulator_id" \
+        -derivedDataPath .derived-ios-test \
+        -enableCodeCoverage YES \
+        -resultBundlePath ios-tests.xcresult \
+        test
+
+    # The archive's SF: paths point into the temporary package directory, as
+    # the macOS export's do; Codecov maps them to the repository files by
+    # path suffix.
+    xcrun xccov view --archive --json ios-tests.xcresult > ios-coverage-archive.json
+    python3 "$repo_root/scripts/xccov_to_lcov.py" ios-coverage-archive.json \
+        --exclude-suffix native_oidc.swift \
+        > "$ios_test_lcov_out"
+    echo "iOS simulator test coverage LCOV written to $ios_test_lcov_out"
+fi
 
 echo "Swift package validation passed"

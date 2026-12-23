@@ -92,30 +92,46 @@ matrix lanes. The Xcode 27 lane instruments its macOS test run with coverage
 (`swift test --enable-code-coverage` inside
 `scripts/check-spm-package.sh`, requested with the `SWIFT_COVERAGE_LCOV_OUT`
 environment variable) and exports a raw LCOV file with
-`xcrun llvm-cov export` (#430). Only that lane instruments (#455): both lanes
-run the same tests on the same macOS host, so one instrumented run covers the
-Codecov upload and the local tables, and the Xcode 26 lane runs its tests
-uninstrumented.
+`xcrun llvm-cov export` (#430). Since #473 the same lane also runs the
+package's unit tests on a booted iOS simulator with coverage
+(`xcodebuild test -enableCodeCoverage YES`, requested with
+`SWIFT_IOS_TEST_LCOV_OUT`), and converts the result bundle's coverage archive
+(`xcrun xccov view --archive --json` through `scripts/xccov_to_lcov.py`) to a
+second LCOV file; that run is what measures the iOS-only adapter
+(`IOSAuthorizationAdapter.swift`), which the macOS run cannot compile. Only
+the Xcode 27 lane instruments (#455): both lanes run the same macOS tests on
+the same macOS host, so one instrumented run covers the Codecov upload and
+the local tables, and the Xcode 26 lane runs its tests uninstrumented and no
+simulator tests.
 
 The Xcode 27 lane produces:
 
 | Output | Where | What it is |
 | --- | --- | --- |
-| `swift-lcov-xcode-27-ios-latest` artifact | the run's artifacts | The raw LCOV file (`lcov.info`) of the lane's macOS test run |
-| Changed-line table | the job summary of the lane | `scripts/diff_coverage.py` over the lane's LCOV and the pull request diff — the same changed-line script path as the Rust report (#414) |
-| Codecov upload (`swift` flag) | Codecov | The same LCOV, uploaded for the `swift_adapter` component; see [Codecov components](#codecov-components) (#451) |
+| `swift-lcov-xcode-27-ios-latest` artifact | the run's artifacts | The raw LCOV files of the lane's test runs: `lcov.info` (macOS) and `lcov-ios.info` (iOS simulator unit tests, #473) |
+| Changed-line table | the job summary of the lane | `scripts/diff_coverage.py` over the lane's LCOV files and the pull request diff — the same changed-line script path as the Rust report (#414); since #473 it runs once per LCOV file |
+| Codecov upload (`swift` flag) | Codecov | Both LCOV files, uploaded for the `swift_adapter` component; see [Codecov components](#codecov-components) (#451, #473) |
 
 The artifact is kept for **14 days**, like the other CI artifacts. As with
 the Rust report, the changed-line table is the fallback for fork pull
 requests and Codecov outages.
 
-The report covers the hand-written Swift adapter code
+The reports cover the hand-written Swift adapter code
 (`Sources/NativeOIDC/*.swift`); the generated UniFFI bindings
-(`Sources/NativeOIDC/native_oidc.swift`) are excluded. The Rust core inside
-the adapter is not measured — the package links the prebuilt binary target —
-because Rust core coverage already comes from the Linux `Coverage` job.
+(`Sources/NativeOIDC/native_oidc.swift`) are excluded from both LCOV files.
+The Rust core inside the adapter is not measured — the package links the
+prebuilt binary target — because Rust core coverage already comes from the
+Linux `Coverage` job.
 
-The LCOV's `SF:` paths point into the temporary package directory of
+The iOS simulator run measures the `#if os(iOS)` adapter code that the macOS
+run excludes, but its LCOV also lists the platform-shared files
+(`URLSessionNativeHttpTransport.swift`, `FfiErrorStringForms.swift`) with
+only the hits its own tests produced. Codecov merges the two uploads of one
+flag by union of covered lines, so a line the macOS tests cover stays covered
+even when the iOS tests do not reach it; the macOS file remains the
+measurement of record for the shared code.
+
+The LCOV files' `SF:` paths point into the temporary package directory of
 `scripts/check-spm-package.sh` (`/private/var/folders/.../tmp.XXXX/...`);
 Codecov maps each one to the repository file whose path it ends with
 (`Sources/NativeOIDC/...`). The SwiftPM-generated test runner under `.build/`
