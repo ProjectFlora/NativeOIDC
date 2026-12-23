@@ -3,9 +3,9 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 
-from xccov_to_lcov import keep, lcov_records, main
+from xccov_to_lcov import keep, lcov_records, main, missing_required_executed
 
 # A fixture in the shape `xcrun xccov view --archive --json` produces: one
 # entry per line, executable lines carrying their execution count.
@@ -87,6 +87,84 @@ class LcovRecordTests(unittest.TestCase):
 
     def test_empty_report_produces_no_records(self):
         self.assertEqual(lcov_records({}, [], []), [])
+
+
+class MissingRequiredExecutedTests(unittest.TestCase):
+    def test_without_requirements_nothing_is_missing(self):
+        self.assertEqual(missing_required_executed(FIXTURE, [], [], []), [])
+
+    def test_executed_record_satisfies_the_suffix(self):
+        # The fixture's IOSAuthorizationAdapter.swift has DA:2,3: one
+        # executed line.
+        self.assertEqual(
+            missing_required_executed(FIXTURE, [], [], ["IOSAuthorizationAdapter.swift"]), [])
+
+    def test_absent_suffix_is_missing(self):
+        self.assertEqual(
+            missing_required_executed(FIXTURE, [], [], ["Other.swift"]), ["Other.swift"])
+
+    def test_report_without_executed_lines_is_missing(self):
+        report = {
+            "/tmp/pkg/Sources/NativeOIDC/Idle.swift": [
+                {"executionCount": 0, "isExecutable": True, "line": 1},
+            ],
+        }
+        self.assertEqual(
+            missing_required_executed(report, [], [], ["Idle.swift"]), ["Idle.swift"])
+
+    def test_non_executable_lines_do_not_satisfy_the_suffix(self):
+        report = {
+            "/tmp/pkg/Sources/NativeOIDC/Decl.swift": [
+                {"isExecutable": False, "line": 1},
+            ],
+        }
+        self.assertEqual(
+            missing_required_executed(report, [], [], ["Decl.swift"]), ["Decl.swift"])
+
+    def test_excluded_file_does_not_satisfy_the_suffix(self):
+        # native_oidc.swift has an executed line, but the exclude filter
+        # drops it from the generated LCOV.
+        self.assertEqual(
+            missing_required_executed(
+                FIXTURE, [], ["native_oidc.swift"], ["native_oidc.swift"]),
+            ["native_oidc.swift"])
+
+
+class RequireExecutedMainTests(unittest.TestCase):
+    def test_satisfied_requirement_still_writes_the_lcov(self):
+        path = write_fixture(FIXTURE)
+        try:
+            with redirect_stdout(io.StringIO()) as captured:
+                code = main([path, "--require-executed", "IOSAuthorizationAdapter.swift"])
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "SF:/tmp/pkg/Sources/NativeOIDC/IOSAuthorizationAdapter.swift",
+                captured.getvalue())
+        finally:
+            os.unlink(path)
+
+    def test_unsatisfied_requirement_fails_without_output(self):
+        path = write_fixture(FIXTURE)
+        try:
+            with redirect_stdout(io.StringIO()) as captured, \
+                    redirect_stderr(io.StringIO()) as errors:
+                code = main([path, "--require-executed", "Other.swift"])
+            self.assertEqual(code, 1)
+            self.assertEqual(captured.getvalue(), "")
+            self.assertIn("Other.swift", errors.getvalue())
+        finally:
+            os.unlink(path)
+
+    def test_empty_report_fails_when_a_suffix_is_required(self):
+        path = write_fixture({})
+        try:
+            with redirect_stdout(io.StringIO()) as captured, \
+                    redirect_stderr(io.StringIO()):
+                code = main([path, "--require-executed", "IOSAuthorizationAdapter.swift"])
+            self.assertEqual(code, 1)
+            self.assertEqual(captured.getvalue(), "")
+        finally:
+            os.unlink(path)
 
 
 class MainTests(unittest.TestCase):

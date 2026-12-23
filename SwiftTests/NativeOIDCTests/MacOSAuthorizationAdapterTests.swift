@@ -247,7 +247,8 @@
           XCTFail("\(requestLine): a malformed request delivered a callback")
         } catch MacOSAuthorizationAdapterError.malformedLoopbackRequest {
         } catch {
-          XCTFail("\(requestLine): the wait did not fail with a malformed loopback request: \(error)")
+          XCTFail(
+            "\(requestLine): the wait did not fail with a malformed loopback request: \(error)")
           throw error
         }
       }
@@ -666,42 +667,98 @@
     /// on the same adapter is rejected with
     /// `authorizationSessionAlreadyRunning`; once the first operation has
     /// finished, the adapter accepts a new one.
+    ///
+    /// Every attempt runs as an observable task and every wait is bounded, so
+    /// a regression fails this test instead of stalling the suite: an
+    /// `authorize` that fails before the opener, or a guard that lets a
+    /// second one through, leaves attempts suspended in the gate, and the
+    /// failure paths cancel them; the `defer` releases the gate so no opener
+    /// outlives the test.
     @MainActor
     func testSecondAuthorizeWhileRunningIsRejectedAndAdapterIsReusable() async throws {
       let gate = OpenerGate()
       let adapter = MacOSAuthorizationAdapter { _ in
         gate.noteEntered()
-        await gate.waitUntilReleased()
+        try await gate.waitUntilReleased()
         throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
       }
       let configuration = try Self.unreachableConfiguration()
-      let first = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: Self.options,
-          transport: URLSessionNativeHttpTransport())
+      // Every exit releases the gate, so an opener suspended in
+      // `waitUntilReleased` never outlives the test.
+      defer { gate.release() }
+
+      // The first attempt must reach the opener and stay suspended there. If
+      // `authorize` fails first - listener startup, for example - the bounded
+      // wait below fails the test and cancels the attempt instead of the
+      // suite hanging on the gate.
+      let first = SettledAuthorize(adapter, configuration)
+      first.start()
+      guard await gate.waitUntilEntered() else {
+        first.cancel()
+        XCTFail("the first authorize never reached the browser opener")
+        return
       }
-      await gate.waitUntilEntered()
-      do {
-        _ = try await adapter.authorize(
-          configuration: configuration, options: Self.options,
-          transport: URLSessionNativeHttpTransport())
+
+      // While the first operation is active, a second authorize must be
+      // rejected. A regressed guard lets the second opener run and suspend
+      // too; the bounded wait then fails the test instead of waiting for a
+      // second call that only returns after the release below.
+      let second = SettledAuthorize(adapter, configuration)
+      second.start()
+      guard let secondOutcome = await second.waitUntilSettled() else {
+        second.cancel()
+        first.cancel()
+        XCTFail("the second authorize did not finish while the first was active")
+        return
+      }
+      switch secondOutcome {
+      case .success:
         XCTFail("a second authorize ran while the first was still active")
-      } catch MacOSAuthorizationAdapterError.authorizationSessionAlreadyRunning {
+        return
+      case .failure(MacOSAuthorizationAdapterError.authorizationSessionAlreadyRunning):
+        break
+      case .failure(let error):
+        XCTFail("the second authorize failed with \(error)")
+        return
       }
+
+      // Releasing lets the first opener finish: it throws, and the first
+      // authorize fails with `browserCouldNotBeOpened`.
       gate.release()
-      do {
-        _ = try await first.value
-        XCTFail("the released first authorize succeeded")
-      } catch MacOSAuthorizationAdapterError.browserCouldNotBeOpened {
+      guard let firstOutcome = await first.waitUntilSettled() else {
+        first.cancel()
+        XCTFail("the first authorize did not finish after the gate was released")
+        return
       }
+      switch firstOutcome {
+      case .success:
+        XCTFail("the released first authorize succeeded")
+        return
+      case .failure(MacOSAuthorizationAdapterError.browserCouldNotBeOpened):
+        break
+      case .failure(let error):
+        XCTFail("the first authorize failed with \(error) after the release")
+        return
+      }
+
       // The adapter cleared its running state: a third authorize reaches the
       // (already released) opener again and fails the same way.
-      do {
-        _ = try await adapter.authorize(
-          configuration: configuration, options: Self.options,
-          transport: URLSessionNativeHttpTransport())
-        XCTFail("the reused adapter rejected the third authorize")
-      } catch MacOSAuthorizationAdapterError.browserCouldNotBeOpened {
+      let third = SettledAuthorize(adapter, configuration)
+      third.start()
+      guard let thirdOutcome = await third.waitUntilSettled() else {
+        third.cancel()
+        XCTFail("the reused adapter did not finish the third authorize")
+        return
+      }
+      switch thirdOutcome {
+      case .success:
+        XCTFail("the third authorize succeeded although the opener refuses")
+        return
+      case .failure(MacOSAuthorizationAdapterError.browserCouldNotBeOpened):
+        break
+      case .failure(let error):
+        XCTFail("the reused adapter failed the third authorize with \(error)")
+        return
       }
     }
 
@@ -1110,44 +1167,97 @@
     }
 
     /// A browser-opener gate for tests: `noteEntered()` records that the
-    /// opener ran, `waitUntilEntered()` waits for that, and the opener then
-    /// suspends in `waitUntilReleased()` until `release()`. Main-actor only,
-    /// like the closures that use it.
+    /// opener ran, `waitUntilEntered()` polls for that within a bounded time,
+    /// and the opener then suspends in `waitUntilReleased()` until
+    /// `release()`. The release wait also ends when its task is cancelled, so
+    /// a cancelled attempt unwinds instead of pinning the suite on a
+    /// continuation. Main-actor only, like the closures that use it.
     @MainActor
     private final class OpenerGate {
       private var entered = false
       private var released = false
-      private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
-      private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
       func noteEntered() {
         entered = true
-        let waiters = enteredWaiters
-        enteredWaiters = []
-        for waiter in waiters {
-          waiter.resume()
-        }
       }
 
-      func waitUntilEntered() async {
+      /// Polls until the opener has run, giving up after five seconds.
+      func waitUntilEntered() async -> Bool {
+        let deadline = Date().addingTimeInterval(5)
         while !entered {
-          await withCheckedContinuation { enteredWaiters.append($0) }
+          guard Date() < deadline else { return false }
+          try? await Task.sleep(nanoseconds: 10_000_000)
         }
+        return true
       }
 
-      func waitUntilReleased() async {
+      /// Suspends until `release()`, or until this task is cancelled: the
+      /// cancellation ends the wait so a cancelled attempt cannot pin the
+      /// suite. Throws `CancellationError` when cancelled.
+      func waitUntilReleased() async throws {
         while !released {
-          await withCheckedContinuation { releaseWaiters.append($0) }
+          try Task.checkCancellation()
+          try? await Task.sleep(nanoseconds: 10_000_000)
         }
       }
 
       func release() {
         released = true
-        let waiters = releaseWaiters
-        releaseWaiters = []
-        for waiter in waiters {
-          waiter.resume()
+      }
+    }
+
+    /// One `authorize` attempt running as an observable test task: the test
+    /// starts it, waits for its outcome within a bounded time, and can cancel
+    /// it, so a hung attempt fails the test instead of stalling the suite on
+    /// an operation that never returns. Main-actor only, like the tests that
+    /// use it.
+    @MainActor
+    private final class SettledAuthorize {
+      private let adapter: MacOSAuthorizationAdapter
+      private let configuration: FfiServiceConfiguration
+      private var task: Task<Void, Never>?
+      private var settled = false
+      private var outcome: Result<Void, any Error>?
+
+      init(_ adapter: MacOSAuthorizationAdapter, _ configuration: FfiServiceConfiguration) {
+        self.adapter = adapter
+        self.configuration = configuration
+      }
+
+      /// Starts the attempt as a task in the current isolation.
+      func start() {
+        task = Task {
+          do {
+            _ = try await adapter.authorize(
+              configuration: configuration, options: MacOSAuthorizationAdapterTests.options,
+              transport: URLSessionNativeHttpTransport())
+            complete(.success(()))
+          } catch {
+            complete(.failure(error))
+          }
         }
+      }
+
+      private func complete(_ result: Result<Void, any Error>) {
+        outcome = result
+        settled = true
+      }
+
+      /// Cancels the attempt; the gate's cancellation-aware release wait lets
+      /// a suspended opener unwind.
+      func cancel() {
+        task?.cancel()
+      }
+
+      /// Polls until the attempt finishes, giving up after five seconds:
+      /// returns its outcome, or `nil` on the timeout.
+      func waitUntilSettled() async -> Result<Void, any Error>? {
+        let deadline = Date().addingTimeInterval(5)
+        while !settled {
+          guard Date() < deadline else { return nil }
+          try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return outcome
       }
     }
 

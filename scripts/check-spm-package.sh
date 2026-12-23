@@ -28,11 +28,15 @@ set -euo pipefail
 #     `xcodebuild test -enableCodeCoverage YES`, exports the result bundle's
 #     coverage archive with `xcrun xccov view --archive --json`, and converts
 #     it to LCOV with `scripts/xccov_to_lcov.py`, excluding the generated
-#     UniFFI bindings as the macOS export does. The simulator selection uses
-#     `IOS_SIMULATOR_MAJOR_VERSION` like `scripts/check-ios-authorization-flow.sh`;
-#     a simulator this script boots is shut down on exit. When unset, the iOS
-#     tests do not run. Like the macOS output, this file is the only thing the
-#     script writes outside its temporary package directory.
+#     UniFFI bindings as the macOS export does. The conversion requires an
+#     executed-line record for `IOSAuthorizationAdapter.swift`
+#     (`--require-executed`), so the lane fails instead of reporting success
+#     on an LCOV that does not measure the file #473 requires. The simulator
+#     selection uses `IOS_SIMULATOR_MAJOR_VERSION` like
+#     `scripts/check-ios-authorization-flow.sh`; a simulator this script boots
+#     is shut down on exit. When unset, the iOS tests do not run. Like the
+#     macOS output, this file is the only thing the script writes outside its
+#     temporary package directory.
 
 if [[ $# -ne 1 ]]; then
     echo "Usage: $0 <NativeOIDC-Apple-<version>.zip>" >&2
@@ -198,10 +202,13 @@ if [[ -n "$ios_test_lcov_out" ]]; then
 
     # The archive's SF: paths point into the temporary package directory, as
     # the macOS export's do; Codecov maps them to the repository files by
-    # path suffix.
+    # path suffix. The conversion requires an executed-line record for the
+    # iOS adapter (#473): without it the lane fails here instead of
+    # reporting success on an LCOV that does not measure the file.
     xcrun xccov view --archive --json ios-tests.xcresult > ios-coverage-archive.json
     python3 "$repo_root/scripts/xccov_to_lcov.py" ios-coverage-archive.json \
         --exclude-suffix native_oidc.swift \
+        --require-executed IOSAuthorizationAdapter.swift \
         > "$ios_test_lcov_out"
     echo "iOS simulator test coverage LCOV written to $ios_test_lcov_out"
 fi
