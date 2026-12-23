@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- The package version scripts/check-nuget-consumer.ps1 restores
+         (#469); the "missing" default fails the restore with a clear NuGet
+         error when a run forgets to pass it, like the release consumer's
+         package-directory default. -->
+    <NativeOidcVersion Condition="'$(NativeOidcVersion)' == ''">missing</NativeOidcVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NativeOIDC" Version="$(NativeOidcVersion)" />
+  </ItemGroup>
+</Project>
