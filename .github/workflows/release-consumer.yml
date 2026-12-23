@@ -526,6 +526,90 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: scripts/check-windows-release-consumer.ps1 -Package "dist/native-oidc-windows-arm64-$env:RELEASE_VERSION.zip" -Architecture arm64
 
+  # The NuGet package (#469), validated the way a consumer resolves it:
+  # scripts/check-nuget-consumer.ps1 restores NativeOIDC at the input version
+  # from nuget.org — a restore failure is the check that the published feed
+  # carries the version — builds the consumer for the architecture, and runs
+  # it against the local mock provider. The fixtures and the check script come
+  # from the release tag, as in the windows job above. Whether a release is
+  # expected to publish the package is decided from the release tag's own
+  # release workflow, as the windows_arm64 job decides the ARM64 asset: a tag
+  # whose release.yml carries the publish_nuget job was built to publish the
+  # package, so a missing version fails the job, while a tag without the job
+  # predates #469 and skips it.
+  nuget:
+    name: Validate the published NuGet package (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Decide NuGet applicability from the release tag
+        id: published
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $workflow = gh api -H "Accept: application/vnd.github.raw" "repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/release.yml?ref=v$env:RELEASE_VERSION" | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "could not read .github/workflows/release.yml at v$env:RELEASE_VERSION"
+          }
+          $shipsNuGet = $workflow -cmatch '(?m)^\s*publish_nuget:'
+          if (-not $shipsNuGet) {
+            "v$env:RELEASE_VERSION predates the NuGet channel (#469): its release workflow has no publish_nuget job; nothing to validate." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+          else {
+            "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.published.outputs.present == 'true'
+        with:
+          ref: v${{ inputs.version }}
+      - name: Validate the published NuGet package (x64 consumer)
+        if: steps.published.outputs.present == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: scripts/check-nuget-consumer.ps1 -Version $env:RELEASE_VERSION -Source https://api.nuget.org/v3/index.json
+
+  # The ARM64 lane of the NuGet check above, on an ARM64 runner so the
+  # consumer builds and runs natively against the win-arm64 native asset, as
+  # the windows_arm64 job does for the ZIP package.
+  nuget_arm64:
+    name: Validate the published NuGet package (ARM64)
+    runs-on: windows-11-arm
+    steps:
+      - name: Decide NuGet applicability from the release tag
+        id: published
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $workflow = gh api -H "Accept: application/vnd.github.raw" "repos/$env:GITHUB_REPOSITORY/contents/.github/workflows/release.yml?ref=v$env:RELEASE_VERSION" | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            throw "could not read .github/workflows/release.yml at v$env:RELEASE_VERSION"
+          }
+          $shipsNuGet = $workflow -cmatch '(?m)^\s*publish_nuget:'
+          if (-not $shipsNuGet) {
+            "v$env:RELEASE_VERSION predates the NuGet channel (#469): its release workflow has no publish_nuget job; nothing to validate." |
+              Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            "present=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+          else {
+            "present=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.published.outputs.present == 'true'
+        with:
+          ref: v${{ inputs.version }}
+      - name: Validate the published NuGet package (ARM64 consumer)
+        if: steps.published.outputs.present == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: scripts/check-nuget-consumer.ps1 -Version $env:RELEASE_VERSION -Architecture arm64 -Source https://api.nuget.org/v3/index.json
+
   docs:
     name: Validate published documentation set
     runs-on: ubuntu-latest

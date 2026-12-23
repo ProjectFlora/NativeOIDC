@@ -12,12 +12,12 @@
 # this version.
 # -Source is the feed to restore from (a local directory or a URL such as
 # https://api.nuget.org/v3/index.json): the release-consumer workflow
-# validates the published package with it. Without -Source, the -Package nupkg
-# is copied into an isolated local feed directory; nuget.org then joins as a
-# second source, because a local-only feed cannot supply the self-contained
-# runtime packs.
+# validates the published package with it and needs no -Package, because the
+# restore resolves the version from the feed itself. Without -Source,
+# -Package (the .nupkg) is required and is copied into an isolated local feed
+# directory; nuget.org then joins as a second source, because a local-only
+# feed cannot supply the self-contained runtime packs.
 param(
-    [Parameter(Mandatory = $true)]
     [string]$Package,
     [ValidateSet("x64", "arm64")]
     [string]$Architecture = "x64",
@@ -77,8 +77,13 @@ function Invoke-NuGetConsumerWithMockProvider {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-if (-not (Test-Path $Package)) { throw "NuGet package not found: $Package" }
-$Package = (Resolve-Path $Package).Path
+if (-not $Source -and -not $Package) {
+    throw "-Package is required without -Source: the isolated feed copies the package into it."
+}
+if ($Package) {
+    if (-not (Test-Path $Package)) { throw "NuGet package not found: $Package" }
+    $Package = (Resolve-Path $Package).Path
+}
 $fixture = Join-Path $repoRoot "native/consumer-smoke/windows/nuget"
 $mockFixture = Join-Path $repoRoot "native/consumer-smoke/windows/mock-provider"
 $workDir = Join-Path ([System.IO.Path]::GetTempPath()) ("native-oidc-nuget-consumer-" + [guid]::NewGuid())
@@ -121,14 +126,20 @@ try {
 
     # One build does the restore and the build, so the RID and the
     # self-contained setting reach the runtime pack resolution. The build
-    # fails when the feed lacks NativeOIDC at -Version.
+    # fails when the feed lacks NativeOIDC at -Version. The packages folder
+    # is isolated per run: the global cache would serve an already-extracted
+    # NativeOIDC of the same ID and version without consulting any feed, and
+    # this check must verify the package the feed carries.
+    $env:NUGET_PACKAGES = Join-Path $workDir "packages"
     $buildDir = Join-Path $workDir "build"
     dotnet build (Join-Path $consumerDir "NativeOidcNuGetConsumer.csproj") `
         --configuration Release `
         --runtime $runtimeIdentifier --self-contained true `
         "-p:NativeOidcVersion=$Version" `
         "--output=$buildDir"
-    if ($LASTEXITCODE -ne 0) { throw "NuGet consumer build failed: $LASTEXITCODE" }
+    $buildExit = $LASTEXITCODE
+    Remove-Item Env:NUGET_PACKAGES -ErrorAction SilentlyContinue
+    if ($buildExit -ne 0) { throw "NuGet consumer build failed: $buildExit" }
 
     # The output must carry the package's managed runtime asset and the RID's
     # native asset, both at the RID's PE machine.
