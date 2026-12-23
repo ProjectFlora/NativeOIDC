@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,8 +76,11 @@ class AndroidExplicitCancelTest {
             assertTrue("the first authorization ended early", !first.result.isCompleted)
             cancelAndExpectCancelled(first)
 
-            // With the first operation gone, the next authorization starts.
-            val third = startAuthorization(scenario, expectedLaunch = 2)
+            // With the first operation gone, the next authorization starts on
+            // the same adapter: the cancelled operation cleared its active
+            // slot. A new adapter would start even if the slot were left set.
+            val third = startAuthorization(scenario, expectedLaunch = 2, adapter = adapter)
+            assertSame("the third authorization ran on another adapter", adapter, third.adapter)
             cancelAndExpectCancelled(third)
         } finally {
             scenario.close()
@@ -96,6 +100,7 @@ class AndroidExplicitCancelTest {
     private fun startAuthorization(
         scenario: ActivityScenario<AndroidFakeBrowserFlowTestActivity>,
         expectedLaunch: Int = 1,
+        adapter: AndroidAuthorizationAdapter? = null,
     ): AuthorizationAttempt {
         val attempt = AuthorizationAttempt(CompletableDeferred())
         scenario.onActivity { activity ->
@@ -105,6 +110,7 @@ class AndroidExplicitCancelTest {
                 redirects = redirects,
                 transport = UrlConnectionNativeHttpTransport(),
                 onAdapter = { attempt.adapter = it },
+                adapter = adapter ?: AndroidAuthorizationAdapter(activity),
             ) { result ->
                 attempt.failure = result.exceptionOrNull()
                 attempt.result.complete(result)

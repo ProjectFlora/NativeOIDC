@@ -121,6 +121,7 @@ class AndroidRedirectSelectorTest {
                 val first = "com.example.app:/callback?code=first&state=one"
                 AndroidAuthorizationCallbackRegistry.deliver(first)
                 AndroidAuthorizationCallbackRegistry.deliver("com.example.app:/callback?code=second&state=two")
+                assertTrue("Expected the first callback to complete the redirect", redirect.isCompleted)
                 assertEquals(first, redirect.await())
             } finally {
                 AndroidAuthorizationCallbackRegistry.unregister(redirect)
@@ -139,6 +140,7 @@ class AndroidRedirectSelectorTest {
                 assertFalse(current.isCompleted)
                 val callback = "com.example.app:/current?code=current"
                 AndroidAuthorizationCallbackRegistry.deliver(callback)
+                assertTrue("Expected the current callback to complete the redirect", current.isCompleted)
                 assertEquals(callback, current.await())
             } finally {
                 AndroidAuthorizationCallbackRegistry.unregister(old)
@@ -203,6 +205,7 @@ class AndroidRedirectSelectorTest {
                     it.join(5_000)
                     assertFalse(it.isAlive)
                 }
+                assertTrue("Expected one delivery to complete the redirect", redirect.isCompleted)
                 assertTrue(callbacks.contains(redirect.await()))
             } finally {
                 AndroidAuthorizationCallbackRegistry.unregister(redirect)
@@ -410,6 +413,7 @@ class AndroidRedirectSelectorTest {
 
                 val callback = "com.example.app:/callback?code=auth-code"
                 AndroidAuthorizationCallbackRegistry.deliver(callback)
+                assertTrue("Expected the matching callback to complete the redirect", redirect.isCompleted)
                 assertEquals(callback, redirect.await())
             } finally {
                 AndroidAuthorizationCallbackRegistry.unregister(redirect)
