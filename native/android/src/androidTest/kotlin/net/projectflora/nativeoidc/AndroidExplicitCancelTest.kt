@@ -49,6 +49,35 @@ class AndroidExplicitCancelTest {
         }
     }
 
+    @Test
+    fun secondAuthorizationOnTheSameAdapterFailsWhileTheFirstRuns() = runBlocking {
+        val scenario = ActivityScenario.launch(AndroidFakeBrowserFlowTestActivity::class.java)
+        try {
+            val first = startAuthorization(scenario)
+            val adapter = first.adapter ?: throw AssertionError("the adapter was not created")
+
+            // The adapter rejects the second operation before it selects a
+            // redirect or touches the callback registry.
+            val second = runCatching { adapter.authorize(configuration, options, redirects, UrlConnectionNativeHttpTransport()) }
+            val error = second.exceptionOrNull()
+            assertTrue(
+                "Expected AuthorizationAlreadyRunning, got $second",
+                error is AndroidAuthorizationAdapterException.AuthorizationAlreadyRunning,
+            )
+
+            // The rejected call left the first operation running: it still
+            // waits for its callback and cancels normally.
+            assertTrue("the first authorization ended early", !first.result.isCompleted)
+            cancelAndExpectCancelled(first)
+
+            // With the first operation gone, the next authorization starts.
+            val third = startAuthorization(scenario, expectedLaunch = 2)
+            cancelAndExpectCancelled(third)
+        } finally {
+            scenario.close()
+        }
+    }
+
     private class AuthorizationAttempt(
         val result: CompletableDeferred<Result<FfiAuthenticationState>>,
     ) {
@@ -66,20 +95,9 @@ class AndroidExplicitCancelTest {
         val attempt = AuthorizationAttempt(CompletableDeferred())
         scenario.onActivity { activity ->
             activity.authorize(
-                configuration =
-                    FfiServiceConfiguration(
-                        authorizationEndpoint = "https://issuer.example/authorize",
-                        tokenEndpoint = "https://issuer.example/token",
-                    ),
-                options =
-                    FfiAuthorizationOptions(
-                        clientId = "client",
-                        redirectUri = redirectUri,
-                        scopes = emptyList(),
-                        additionalParameters = emptyList(),
-                        additionalTokenParameters = emptyList(),
-                    ),
-                redirects = AndroidRedirectConfiguration(null, redirectUri),
+                configuration = configuration,
+                options = options,
+                redirects = redirects,
                 transport = UrlConnectionNativeHttpTransport(),
                 onAdapter = { attempt.adapter = it },
             ) { result ->
@@ -146,5 +164,22 @@ class AndroidExplicitCancelTest {
         // Registered for the callback activity in the androidTest manifest,
         // the same route the other adapter tests use.
         const val redirectUri = "com.example.app:/oauth/callback"
+
+        val configuration =
+            FfiServiceConfiguration(
+                authorizationEndpoint = "https://issuer.example/authorize",
+                tokenEndpoint = "https://issuer.example/token",
+            )
+
+        val options =
+            FfiAuthorizationOptions(
+                clientId = "client",
+                redirectUri = redirectUri,
+                scopes = emptyList(),
+                additionalParameters = emptyList(),
+                additionalTokenParameters = emptyList(),
+            )
+
+        val redirects = AndroidRedirectConfiguration(null, redirectUri)
     }
 }

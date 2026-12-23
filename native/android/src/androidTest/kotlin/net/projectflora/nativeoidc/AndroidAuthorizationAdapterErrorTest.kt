@@ -73,6 +73,52 @@ class AndroidAuthorizationAdapterErrorTest {
     }
 
     @Test
+    fun destroyedHostActivityFailsWithBrowserUnavailableAndReleasesCallback() {
+        val redirectUri = "com.example.app:/oauth/callback"
+        val scenario = ActivityScenario.launch(AndroidAuthorizationFlowTestActivity::class.java)
+        var adapter: AndroidAuthorizationAdapter? = null
+        scenario.onActivity { activity -> adapter = AndroidAuthorizationAdapter(activity) }
+        // Closing the scenario finishes and destroys the host activity; the
+        // adapter outlives it, as one held by a longer-lived object would.
+        scenario.close()
+
+        val result =
+            runBlocking {
+                withTimeout(5_000) {
+                    runCatching {
+                        adapter!!.authorize(
+                            configuration =
+                                FfiServiceConfiguration(
+                                    "https://issuer.example/authorize",
+                                    "https://issuer.example/token",
+                                ),
+                            options =
+                                FfiAuthorizationOptions(
+                                    "client",
+                                    redirectUri,
+                                    emptyList(),
+                                    emptyList(),
+                                    emptyList(),
+                                ),
+                            redirectConfiguration = AndroidRedirectConfiguration(null, redirectUri),
+                            transport = UrlConnectionNativeHttpTransport(),
+                        )
+                    }
+                }
+            }
+        val error = result.exceptionOrNull()
+
+        assertTrue(
+            "Expected BrowserUnavailable, got $result",
+            error is AndroidAuthorizationAdapterException.BrowserUnavailable,
+        )
+        // The failed operation must not keep the callback route registered.
+        AndroidAuthorizationCallbackRegistry.unregister(
+            AndroidAuthorizationCallbackRegistry.register(redirectUri),
+        )
+    }
+
+    @Test
     fun unverifiedAppLinkFallsBackToRegisteredCustomScheme() {
         // The emulator never verifies login.example.test, and API 28 to 30
         // have no DomainVerificationManager, so the custom scheme is selected.
