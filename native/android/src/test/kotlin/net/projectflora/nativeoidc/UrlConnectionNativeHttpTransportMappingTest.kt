@@ -1,6 +1,7 @@
 package net.projectflora.nativeoidc
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
@@ -212,7 +213,7 @@ class UrlConnectionNativeHttpTransportMappingTest {
     @Test
     fun ioExceptionAfterCancellationFailsWithCancelled() =
         runBlocking {
-            val cancellation = MappingCancellationHandle()
+            val cancellation = WorkerOnlyCancellationHandle()
             val url =
                 FakeConnections.register(
                     "io-fails-cancelled",
@@ -239,21 +240,20 @@ class UrlConnectionNativeHttpTransportMappingTest {
                         200
                     }),
                 )
-            val cancellation = MappingCancellationHandle()
+            val cancellation = WorkerOnlyCancellationHandle()
             cancellation.cancel()
 
             val error = executeFailure(get(url), cancellation)
 
             assertTrue("Expected Cancelled, got ${error.javaClass.name}", error is FfiException.Cancelled)
-            // Give a worker that wrongly went on time to reach the request.
-            Thread.sleep(200)
+            // The result comes from the worker, so it has finished by now.
             assertFalse("the request was sent after cancellation", connected.get())
         }
 
     @Test
     fun cancellationAfterTheStatusLineSkipsTheResponseBody() =
         runBlocking {
-            val cancellation = MappingCancellationHandle()
+            val cancellation = WorkerOnlyCancellationHandle()
             val bodyRead = AtomicBoolean(false)
             val url =
                 FakeConnections.register(
@@ -378,6 +378,28 @@ private class MappingCancellationHandle : FfiCancellationHandle(NoHandle) {
     override suspend fun cancelled() {
         signal.await()
     }
+}
+
+/**
+ * A cancellation handle that only the transport's I/O worker can observe:
+ * [isCancelled] reflects [cancel], but [cancelled] never returns, so the
+ * cancellation watcher never completes the request. The worker's own
+ * cancellation checks and its `IOException` mapping then decide the result,
+ * and a test that receives it knows the worker has finished. With
+ * [MappingCancellationHandle], the watcher could return `Cancelled` while the
+ * worker was still running and hide a missing check in the worker.
+ */
+private class WorkerOnlyCancellationHandle : FfiCancellationHandle(NoHandle) {
+    private val cancelled = AtomicBoolean(false)
+
+    override fun cancel() {
+        cancelled.set(true)
+    }
+
+    override fun isCancelled(): Boolean = cancelled.get()
+
+    // Suspends until the watcher itself is cancelled (when the worker finishes).
+    override suspend fun cancelled(): Unit = awaitCancellation()
 }
 
 /** How a fake connection behaves; each hook runs on the transport's I/O worker. */
