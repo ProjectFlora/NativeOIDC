@@ -224,22 +224,34 @@ and [48617793664](https://github.com/ProjectFlora/NativeOIDC/actions/runs/486177
 
 ### Automatic retry in CI
 
-`.github/workflows/ci-runner-retry.yml` runs after every completed `CI`
-run and calls `scripts/ci_runner_retry.py`. It re-runs the run's failed
-jobs (**Re-run failed jobs**: the same run and commit, so the required
-checks update in place) only when all of these hold:
+`.github/workflows/ci-runner-retry.yml` runs after every completed `CI` or
+`CodeQL` run and calls `scripts/ci_runner_retry.py`. It re-runs the run's
+failed jobs (**Re-run failed jobs**: the same run and commit, so the
+required checks update in place) only when all of these hold:
 
 - the run is a `push` or `pull_request` run, concluded `failure`, and is
-  on its first attempt. The re-run's completion arrives as attempt 2 and
-  is left alone, so a run is retried at most once
-- it is still the newest `CI` run for its event, head repository and
-  branch. A superseded run is not retried, and neither is a run whose
+  on its first or second attempt. The re-runs' completions arrive as
+  attempts 2 and 3, and attempt 3 is left alone, so a run is retried at
+  most twice. One retry proved often not enough (Dec 11-24, 2026: of the
+  48 `CI` runs that lost a job on attempt 1, the 36 that reached attempt 2
+  lost a job again 13 times); the limit of two retries is reviewed at the
+  end of February 2027, once GitHub's macOS arm64 capacity is expected to
+  have recovered
+- it is still the newest run of its workflow for its event, head repository
+  and branch. A superseded run is not retried, and neither is a run whose
   newer runs cannot be established (the run list is read page by page
   until the run itself appears, skipping forks with the same branch name)
 - at least one job carries the "not acquired" annotation above, and every
-  other job passed or was skipped, apart from `CI result` and
-  `Apple validation`. A run with any other failure or cancellation is
+  other job passed or was skipped, apart from `CI`'s aggregate checks
+  `CI result` and `Apple validation` (the `CodeQL` workflow has no
+  aggregate job). A run with any other failure or cancellation is
   left as it is, so real failures stay visible
+
+`CodeQL` is covered because its `Analyze (swift)` job runs on `macos-26`
+and suffers the same capacity shortage (27 of its 146 `Analyze (swift)`
+jobs of Dec 11-24, 2026 never got a runner). Scheduled `CodeQL` runs
+(`schedule` event) are not retried, like every other non-`push` /
+non-`pull_request` run.
 
 The jobs are read for the inspected attempt. Right before the re-run
 request, the newest run is looked up again and then the run itself is

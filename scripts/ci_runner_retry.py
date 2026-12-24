@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Re-run a CI run once when it failed only because no runner was acquired.
+"""Re-run a failed CI or CodeQL run, twice at most, when it failed only
+because no runner was acquired.
 
 GitHub cancels a job that no hosted runner picks up within about 15
 minutes, with the annotation NOT_ACQUIRED below. The aggregate checks then
 fail although nothing was tested. This script decides whether a completed
-`CI` run failed only that way and, if so, re-runs its failed jobs in the
-same run (same commit, same required checks). The rule, the measurements
-behind it, and the other cancellation classes are in
+`CI` or `CodeQL` run failed only that way and, if so, re-runs its failed
+jobs in the same run (same commit, same required checks). A run is retried
+on its first and second attempt, so a run gets at most two re-runs and the
+third attempt's outcome is left alone. The rule, the measurements behind
+it, and the other cancellation classes are in
 docs/ci-simulator-performance.md ("Runner allocation").
 
   ci_runner_retry.py --repo OWNER/REPO --run-id ID [--dry-run]
@@ -53,8 +56,8 @@ def decide(run, jobs, annotations, newest_run_id):
         return False, f"event {run.get('event')!r} is not push or pull_request"
     if run.get("conclusion") != "failure":
         return False, f"run concluded {run.get('conclusion')!r}, not 'failure'"
-    if run.get("run_attempt") != 1:
-        return False, f"attempt {run.get('run_attempt')} is not the first; only one automatic retry per run"
+    if run.get("run_attempt") not in (1, 2):
+        return False, f"attempt {run.get('run_attempt')} is beyond the two automatic retries per run"
     if newest_run_id is None:
         return False, "could not establish whether a newer run supersedes this one"
     if newest_run_id != run["id"]:
