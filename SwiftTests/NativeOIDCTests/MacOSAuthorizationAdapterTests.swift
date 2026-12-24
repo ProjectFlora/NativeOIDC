@@ -140,24 +140,29 @@
         let response = try Self.readResponse(from: socket)
         XCTAssertTrue(
           response.hasPrefix("HTTP/1.1 400"), "response was: \(response.prefix(80))")
+
+        // The wait still accepts a matching callback afterwards. The follow-up
+        // request and the callback assertions sit inside this do/catch, so any
+        // throw cancels the listener and releases the pending wait instead of
+        // leaving it bound for the rest of the suite.
+        let callback =
+          "GET /oauth/callback?code=after-nonascii&state=s HTTP/1.1\r\n"
+          + "Host: 127.0.0.1:\(port)\r\n\r\n"
+        let callbackSocket = try Self.openSocket(port: port, request: callback)
+        defer { Darwin.close(callbackSocket) }
+        let callbackResponse = try Self.readResponse(from: callbackSocket)
+        XCTAssertTrue(
+          callbackResponse.hasPrefix("HTTP/1.1 200"),
+          "response was: \(callbackResponse.prefix(80))")
+
+        let receivedComponents = URLComponents(string: try await callbackTask.value)
+        XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
+        XCTAssertEqual(
+          receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-nonascii")
       } catch {
         await listener.cancel()
         throw error
       }
-
-      // The wait still accepts a matching callback afterwards.
-      let callback =
-        "GET /oauth/callback?code=after-nonascii&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
-      let socket = try Self.openSocket(port: port, request: callback)
-      defer { Darwin.close(socket) }
-      let response = try Self.readResponse(from: socket)
-      XCTAssertTrue(
-        response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
-
-      let receivedComponents = URLComponents(string: try await callbackTask.value)
-      XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
-      XCTAssertEqual(
-        receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-nonascii")
     }
 
     /// A request line with fewer than two fields is not an HTTP request:
@@ -183,24 +188,29 @@
         let response = try Self.readResponse(from: socket)
         XCTAssertTrue(
           response.hasPrefix("HTTP/1.1 400"), "response was: \(response.prefix(80))")
+
+        // The wait still accepts a matching callback afterwards. The follow-up
+        // request and the callback assertions sit inside this do/catch, so any
+        // throw cancels the listener and releases the pending wait instead of
+        // leaving it bound for the rest of the suite.
+        let callback =
+          "GET /oauth/callback?code=after-short-line&state=s HTTP/1.1\r\n"
+          + "Host: 127.0.0.1:\(port)\r\n\r\n"
+        let callbackSocket = try Self.openSocket(port: port, request: callback)
+        defer { Darwin.close(callbackSocket) }
+        let callbackResponse = try Self.readResponse(from: callbackSocket)
+        XCTAssertTrue(
+          callbackResponse.hasPrefix("HTTP/1.1 200"),
+          "response was: \(callbackResponse.prefix(80))")
+
+        let receivedComponents = URLComponents(string: try await callbackTask.value)
+        XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
+        XCTAssertEqual(
+          receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-short-line")
       } catch {
         await listener.cancel()
         throw error
       }
-
-      // The wait still accepts a matching callback afterwards.
-      let callback =
-        "GET /oauth/callback?code=after-short-line&state=s HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n\r\n"
-      let socket = try Self.openSocket(port: port, request: callback)
-      defer { Darwin.close(socket) }
-      let response = try Self.readResponse(from: socket)
-      XCTAssertTrue(
-        response.hasPrefix("HTTP/1.1 200"), "response was: \(response.prefix(80))")
-
-      let receivedComponents = URLComponents(string: try await callbackTask.value)
-      XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
-      XCTAssertEqual(
-        receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-short-line")
     }
 
     /// A request whose path matches but whose method or version is not a
