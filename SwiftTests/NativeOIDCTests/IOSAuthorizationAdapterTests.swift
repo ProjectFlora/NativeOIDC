@@ -31,10 +31,16 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+      // The completion's resume gets a bounded wait: if the browser
+      // completion handler stops resuming the continuation, the test fails
+      // instead of stalling the suite. The deferred cleanup cancels the
+      // attempt and finishes any pending session on every exit.
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      defer {
+        running.cancel()
+        recorder.completeAllPendingSessions()
       }
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
         return XCTFail("the browser session factory never created a session")
       }
@@ -57,7 +63,18 @@
           string: "nativeoidc-unit-test://oauth/callback?code=test-code&state=\(state)")!,
         error: nil)
 
-      let authenticationState = try await running.value
+      guard let outcome = await running.waitUntilSettled() else {
+        XCTFail("the authorize did not finish after the browser completed")
+        return
+      }
+      let authenticationState: FfiAuthenticationState
+      switch outcome {
+      case .success(let settledState):
+        authenticationState = settledState
+      case .failure(let error):
+        XCTFail("the authorize failed after the browser completed: \(error)")
+        return
+      }
       let tokenResponse = await authenticationState.tokenResponse()
       XCTAssertEqual(tokenResponse.accessToken, "ios-test-access-token")
       XCTAssertEqual(tokenResponse.scope, "profile")
@@ -87,10 +104,15 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options(redirectURI: "https://cb.example/oauth/callback")
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+      // The completion's resume gets a bounded wait, as in the custom-scheme
+      // success test; the deferred cleanup cancels the attempt and finishes
+      // any pending session on every exit.
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      defer {
+        running.cancel()
+        recorder.completeAllPendingSessions()
       }
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
         return XCTFail("the browser session factory never created a session")
       }
@@ -106,7 +128,18 @@
       recorder.sessions[0].complete(
         url: URL(string: "https://cb.example/oauth/callback?code=test-code&state=\(state)")!,
         error: nil)
-      let authenticationState = try await running.value
+      guard let outcome = await running.waitUntilSettled() else {
+        XCTFail("the authorize did not finish after the browser completed")
+        return
+      }
+      let authenticationState: FfiAuthenticationState
+      switch outcome {
+      case .success(let settledState):
+        authenticationState = settledState
+      case .failure(let error):
+        XCTFail("the authorize failed after the browser completed: \(error)")
+        return
+      }
       let tokenResponse = await authenticationState.tokenResponse()
       XCTAssertEqual(tokenResponse.accessToken, "ios-test-access-token")
     }
@@ -330,19 +363,32 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+      // The completion's resume gets a bounded wait: if the completion stops
+      // resuming the continuation, the test fails instead of stalling the
+      // suite. The deferred cleanup cancels the attempt and finishes any
+      // pending session on every exit.
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      defer {
+        running.cancel()
+        recorder.completeAllPendingSessions()
       }
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
         return XCTFail("the browser session factory never created a session")
       }
       recorder.sessions[0].complete(
         url: nil, error: ASWebAuthenticationSessionError(.canceledLogin))
-      do {
-        _ = try await running.value
+      guard let outcome = await running.waitUntilSettled() else {
+        XCTFail("the authorize did not finish after the canceled login")
+        return
+      }
+      switch outcome {
+      case .success:
         XCTFail("a canceled login completed")
-      } catch FfiError.Cancelled {
+      case .failure(FfiError.Cancelled):
+        break
+      case .failure(let error):
+        XCTFail("the canceled login failed with \(error)")
       }
     }
 
@@ -361,21 +407,31 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+      // The completion's resume gets a bounded wait, as in the canceled-login
+      // test; the deferred cleanup cancels the attempt and finishes any
+      // pending session on every exit.
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      defer {
+        running.cancel()
+        recorder.completeAllPendingSessions()
       }
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
         return XCTFail("the browser session factory never created a session")
       }
       recorder.sessions[0].complete(
         url: nil, error: NSError(domain: "nativeoidc.unit-test", code: 42, userInfo: nil))
-      do {
-        _ = try await running.value
+      guard let outcome = await running.waitUntilSettled() else {
+        XCTFail("the authorize did not finish after the session error")
+        return
+      }
+      switch outcome {
+      case .success:
         XCTFail("a session error completed")
-      } catch let error as NSError {
-        XCTAssertEqual(error.domain, "nativeoidc.unit-test")
-        XCTAssertEqual(error.code, 42)
+      case .failure(let error):
+        let surfaced = error as NSError
+        XCTAssertEqual(surfaced.domain, "nativeoidc.unit-test")
+        XCTAssertEqual(surfaced.code, 42)
       }
     }
 
@@ -394,18 +450,30 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
+      // The completion's resume gets a bounded wait, as in the canceled-login
+      // test; the deferred cleanup cancels the attempt and finishes any
+      // pending session on every exit.
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      defer {
+        running.cancel()
+        recorder.completeAllPendingSessions()
       }
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
         return XCTFail("the browser session factory never created a session")
       }
       recorder.sessions[0].complete(url: nil, error: nil)
-      do {
-        _ = try await running.value
+      guard let outcome = await running.waitUntilSettled() else {
+        XCTFail("the authorize did not finish after the empty completion")
+        return
+      }
+      switch outcome {
+      case .success:
         XCTFail("a missing callback URL completed")
-      } catch IOSAuthorizationAdapterError.missingCallbackURL {
+      case .failure(IOSAuthorizationAdapterError.missingCallbackURL):
+        break
+      case .failure(let error):
+        XCTFail("the missing callback URL failed with \(error)")
       }
     }
 
@@ -554,7 +622,8 @@
   /// One `authorize` attempt running as an observable test task: the test
   /// starts it, waits for its outcome within a bounded time, and can cancel
   /// it, so a hung attempt fails the test instead of stalling the suite on
-  /// an operation that never returns. Main-actor only, like the tests that
+  /// an operation that never returns. The success outcome carries the
+  /// returned authentication state. Main-actor only, like the tests that
   /// use it.
   @MainActor
   private final class SettledAuthorize {
@@ -564,7 +633,7 @@
     private let transport: NativeHttpTransport
     private var task: Task<Void, Never>?
     private var settled = false
-    private var outcome: Result<Void, any Error>?
+    private var outcome: Result<FfiAuthenticationState, any Error>?
 
     init(
       _ adapter: IOSAuthorizationAdapter, _ configuration: FfiServiceConfiguration,
@@ -580,16 +649,16 @@
     func start() {
       task = Task {
         do {
-          _ = try await adapter.authorize(
+          let state = try await adapter.authorize(
             configuration: configuration, options: options, transport: transport)
-          complete(.success(()))
+          complete(.success(state))
         } catch {
           complete(.failure(error))
         }
       }
     }
 
-    private func complete(_ result: Result<Void, any Error>) {
+    private func complete(_ result: Result<FfiAuthenticationState, any Error>) {
       outcome = result
       settled = true
     }
@@ -603,7 +672,7 @@
 
     /// Polls until the attempt finishes, giving up after five seconds:
     /// returns its outcome, or `nil` on the timeout.
-    func waitUntilSettled() async -> Result<Void, any Error>? {
+    func waitUntilSettled() async -> Result<FfiAuthenticationState, any Error>? {
       let deadline = Date().addingTimeInterval(5)
       while !settled {
         guard Date() < deadline else { return nil }
