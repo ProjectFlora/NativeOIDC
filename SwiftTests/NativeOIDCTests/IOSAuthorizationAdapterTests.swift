@@ -214,18 +214,25 @@
       }
     }
 
-    /// Redirect URIs the callback rules reject fail with
-    /// `invalidCallbackURL` before any browser session is created.
+    /// Redirect URIs the callback rules reject fail before any browser
+    /// session is created. The core validates the redirect URI first, inside
+    /// `beginAuthorization`: URIs without a scheme, with credentials, or with
+    /// a fragment fail with `FfiError.InvalidInput`. URIs that pass the core
+    /// but violate the iOS callback rules — plain http, an https port other
+    /// than 443 — fail with `invalidCallbackURL`.
     @MainActor
     func testInvalidCallbackUrisAreRejectedBeforeBrowserOpens() async throws {
-      let redirectURIs = [
-        "http://127.0.0.1/cb",
-        "https://cb.example:8443/cb",
-        "https://user@cb.example/cb",
-        "https://cb.example/cb#fragment",
-        "not a uri",
+      // The core's redirect-URI validation rejects the credential, fragment,
+      // and unparseable entries; the adapter's callback rules reject the
+      // plain-http and non-443-port ones.
+      let cases: [(redirectURI: String, coreRejection: Bool)] = [
+        ("http://127.0.0.1/cb", false),
+        ("https://cb.example:8443/cb", false),
+        ("https://user@cb.example/cb", true),
+        ("https://cb.example/cb#fragment", true),
+        ("not a uri", true),
       ]
-      for redirectURI in redirectURIs {
+      for (redirectURI, coreRejection) in cases {
         let recorder = SessionRecorder()
         let adapter = IOSAuthorizationAdapter(
           presentationContextProvider: StubPresentationContext(),
@@ -241,7 +248,10 @@
             options: Self.options(redirectURI: redirectURI),
             transport: StubTokenTransport())
           XCTFail("\(redirectURI): an invalid callback URI was accepted")
-        } catch IOSAuthorizationAdapterError.invalidCallbackURL {
+        } catch IOSAuthorizationAdapterError.invalidCallbackURL where !coreRejection {
+        } catch FfiError.InvalidInput where coreRejection {
+        } catch {
+          XCTFail("\(redirectURI): unexpected error: \(error)")
         }
         XCTAssertTrue(recorder.sessions.isEmpty, "\(redirectURI): a session was created")
       }
