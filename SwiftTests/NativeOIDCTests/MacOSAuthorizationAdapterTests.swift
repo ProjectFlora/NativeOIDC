@@ -114,6 +114,156 @@
       }
     }
 
+    /// A callback whose headers carry a non-ASCII byte cannot be decoded as
+    /// ASCII: the listener answers `400 Invalid request` and keeps waiting;
+    /// a later matching callback still completes the wait.
+    func testNonAsciiHeaderIsRejectedWith400AndTheWaitContinues() async throws {
+      let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      // Bounds the callback wait so that a regression fails the test instead
+      // of hanging the suite.
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      do {
+        // U+00E4 ("ä") encodes as two non-ASCII UTF-8 bytes in the header.
+        let nonAscii = "GET /oauth/callback?code=c&state=s HTTP/1.1\r\nX-Note: \u{E4}\r\n\r\n"
+        let socket = try Self.openSocket(port: port, request: nonAscii)
+        defer { Darwin.close(socket) }
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(
+          response.hasPrefix("HTTP/1.1 400"), "response was: \(response.prefix(80))")
+
+        // The wait still accepts a matching callback afterwards. The follow-up
+        // request and the callback assertions sit inside this do/catch, so any
+        // throw cancels the listener and releases the pending wait instead of
+        // leaving it bound for the rest of the suite.
+        let callback =
+          "GET /oauth/callback?code=after-nonascii&state=s HTTP/1.1\r\n"
+          + "Host: 127.0.0.1:\(port)\r\n\r\n"
+        let callbackSocket = try Self.openSocket(port: port, request: callback)
+        defer { Darwin.close(callbackSocket) }
+        let callbackResponse = try Self.readResponse(from: callbackSocket)
+        XCTAssertTrue(
+          callbackResponse.hasPrefix("HTTP/1.1 200"),
+          "response was: \(callbackResponse.prefix(80))")
+
+        let receivedComponents = URLComponents(string: try await callbackTask.value)
+        XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
+        XCTAssertEqual(
+          receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-nonascii")
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+    }
+
+    /// A request line with fewer than two fields is not an HTTP request:
+    /// the listener answers `400 Invalid request` and keeps waiting.
+    func testShortRequestLineIsRejectedWith400AndTheWaitContinues() async throws {
+      let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
+      let port = try await listener.start()
+      let callbackTask = Task {
+        try await listener.waitForCallback()
+      }
+      // Bounds the callback wait so that a regression fails the test instead
+      // of hanging the suite.
+      let watchdog = Task {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard !Task.isCancelled else { return }
+        await listener.cancel()
+      }
+      defer { watchdog.cancel() }
+
+      do {
+        let socket = try Self.openSocket(port: port, request: "GET\r\n\r\n")
+        defer { Darwin.close(socket) }
+        let response = try Self.readResponse(from: socket)
+        XCTAssertTrue(
+          response.hasPrefix("HTTP/1.1 400"), "response was: \(response.prefix(80))")
+
+        // The wait still accepts a matching callback afterwards. The follow-up
+        // request and the callback assertions sit inside this do/catch, so any
+        // throw cancels the listener and releases the pending wait instead of
+        // leaving it bound for the rest of the suite.
+        let callback =
+          "GET /oauth/callback?code=after-short-line&state=s HTTP/1.1\r\n"
+          + "Host: 127.0.0.1:\(port)\r\n\r\n"
+        let callbackSocket = try Self.openSocket(port: port, request: callback)
+        defer { Darwin.close(callbackSocket) }
+        let callbackResponse = try Self.readResponse(from: callbackSocket)
+        XCTAssertTrue(
+          callbackResponse.hasPrefix("HTTP/1.1 200"),
+          "response was: \(callbackResponse.prefix(80))")
+
+        let receivedComponents = URLComponents(string: try await callbackTask.value)
+        XCTAssertEqual(receivedComponents?.path, "/oauth/callback")
+        XCTAssertEqual(
+          receivedComponents?.queryItems?.first { $0.name == "code" }?.value, "after-short-line")
+      } catch {
+        await listener.cancel()
+        throw error
+      }
+    }
+
+    /// A request whose path matches but whose method or version is not a
+    /// well-formed callback request (`GET` over HTTP/1.0 or HTTP/1.1) is
+    /// terminal: it answers `400` and fails the wait with
+    /// `malformedLoopbackRequest`.
+    func testMalformedRequestMethodOrVersionFailsTheWait() async throws {
+      let requestLines = [
+        "POST /oauth/callback?code=c&state=s HTTP/1.1",
+        "GET /oauth/callback?code=c&state=s HTTP/2",
+      ]
+      for requestLine in requestLines {
+        let listener = try LoopbackHTTPListener(callbackPath: "/oauth/callback")
+        let port = try await listener.start()
+        let callbackTask = Task {
+          try await listener.waitForCallback()
+        }
+        // Bounds the callback wait so that a regression fails the test
+        // instead of hanging the suite.
+        let watchdog = Task {
+          try? await Task.sleep(nanoseconds: 15_000_000_000)
+          guard !Task.isCancelled else { return }
+          await listener.cancel()
+        }
+        defer { watchdog.cancel() }
+
+        do {
+          // Mirrors the Windows malformed-request checks: the path matches
+          // the template, but the method or the version does not.
+          let socket = try Self.openSocket(
+            port: port,
+            request: "\(requestLine)\r\nHost: 127.0.0.1:\(port)\r\n\r\n")
+          defer { Darwin.close(socket) }
+          let response = try Self.readResponse(from: socket)
+          XCTAssertTrue(
+            response.hasPrefix("HTTP/1.1 400"),
+            "\(requestLine): response was: \(response.prefix(80))")
+        } catch {
+          await listener.cancel()
+          throw error
+        }
+        do {
+          _ = try await callbackTask.value
+          XCTFail("\(requestLine): a malformed request delivered a callback")
+        } catch MacOSAuthorizationAdapterError.malformedLoopbackRequest {
+        } catch {
+          XCTFail(
+            "\(requestLine): the wait did not fail with a malformed loopback request: \(error)")
+          throw error
+        }
+      }
+    }
+
     /// RFC 8252 §7.3: an IPv6 listener binds `::1` and delivers a matching
     /// callback whose `Host` header is `[::1]:<port>`; the returned callback
     /// URL uses the bracketed form for core validation.
@@ -500,6 +650,209 @@
       }
     }
 
+    /// The complete unit-level flow: the opener plays the browser's role and
+    /// navigates to the authorization URL, the mock provider answers with the
+    /// callback redirect that URLSession follows into the adapter's listener,
+    /// and `authorize` exchanges the code with the provider. The smoke app
+    /// runs the same flow with a real browser; this is its unit-test record.
+    @MainActor
+    func testAuthorizeCompletesTokenExchangeWithMockProvider() async throws {
+      try await withProvider { provider, base in
+        let adapter = MacOSAuthorizationAdapter { url in
+          let (_, response) = try await URLSession.shared.data(from: url)
+          // The final response is the listener's, after the provider's 302.
+          XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        }
+        // The authorization outcome gets a bounded wait: the loopback
+        // handler sends its 200 before it settles the callback wait, so a
+        // regression there leaves the opener successful while authorize stays
+        // suspended - the header timeout has already stopped and the
+        // transport's deadline only applies once the token request begins.
+        // The bounded wait fails the test and cancels the attempt on timeout,
+        // whose cancellation handler stops the listener, instead of stalling
+        // the suite until the job times out.
+        let running = SettledAuthorize(adapter, try Self.configuration(base: base))
+        defer { running.cancel() }
+        running.start()
+        guard let outcome = await running.waitUntilSettled() else {
+          XCTFail("the authorize did not finish within the bounded wait")
+          return
+        }
+        let authenticationState: FfiAuthenticationState
+        switch outcome {
+        case .success(let settledState):
+          authenticationState = settledState
+        case .failure(let error):
+          XCTFail("the authorize failed: \(error)")
+          return
+        }
+        let tokenResponse = await authenticationState.tokenResponse()
+        XCTAssertEqual(tokenResponse.accessToken, "mock-access-token")
+        XCTAssertEqual(tokenResponse.scope, "profile")
+        try await provider.verifyCompletedFlow()
+      }
+    }
+
+    /// While an `authorize` is suspended in the browser opener, a second call
+    /// on the same adapter is rejected with
+    /// `authorizationSessionAlreadyRunning`; once the first operation has
+    /// finished, the adapter accepts a new one.
+    ///
+    /// Every attempt runs as an observable task and every wait is bounded, so
+    /// a regression fails this test instead of stalling the suite: an
+    /// `authorize` that fails before the opener, or a guard that lets a
+    /// second one through, leaves attempts suspended in the gate, and the
+    /// failure paths cancel them; the `defer` releases the gate so no opener
+    /// outlives the test.
+    @MainActor
+    func testSecondAuthorizeWhileRunningIsRejectedAndAdapterIsReusable() async throws {
+      let gate = OpenerGate()
+      let adapter = MacOSAuthorizationAdapter { _ in
+        gate.noteEntered()
+        try await gate.waitUntilReleased()
+        throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
+      }
+      let configuration = try Self.unreachableConfiguration()
+      // Every exit releases the gate, so an opener suspended in
+      // `waitUntilReleased` never outlives the test.
+      defer { gate.release() }
+
+      // The first attempt must reach the opener and stay suspended there. If
+      // `authorize` fails first - listener startup, for example - the bounded
+      // wait below fails the test and cancels the attempt instead of the
+      // suite hanging on the gate.
+      let first = SettledAuthorize(adapter, configuration)
+      first.start()
+      guard await gate.waitUntilEntered() else {
+        first.cancel()
+        XCTFail("the first authorize never reached the browser opener")
+        return
+      }
+
+      // While the first operation is active, a second authorize must be
+      // rejected. A regressed guard lets the second opener run and suspend
+      // too; the bounded wait then fails the test instead of waiting for a
+      // second call that only returns after the release below.
+      let second = SettledAuthorize(adapter, configuration)
+      second.start()
+      guard let secondOutcome = await second.waitUntilSettled() else {
+        second.cancel()
+        first.cancel()
+        XCTFail("the second authorize did not finish while the first was active")
+        return
+      }
+      switch secondOutcome {
+      case .success:
+        XCTFail("a second authorize ran while the first was still active")
+        return
+      case .failure(MacOSAuthorizationAdapterError.authorizationSessionAlreadyRunning):
+        break
+      case .failure(let error):
+        XCTFail("the second authorize failed with \(error)")
+        return
+      }
+
+      // Releasing lets the first opener finish: it throws, and the first
+      // authorize fails with `browserCouldNotBeOpened`.
+      gate.release()
+      guard let firstOutcome = await first.waitUntilSettled() else {
+        first.cancel()
+        XCTFail("the first authorize did not finish after the gate was released")
+        return
+      }
+      switch firstOutcome {
+      case .success:
+        XCTFail("the released first authorize succeeded")
+        return
+      case .failure(MacOSAuthorizationAdapterError.browserCouldNotBeOpened):
+        break
+      case .failure(let error):
+        XCTFail("the first authorize failed with \(error) after the release")
+        return
+      }
+
+      // The adapter cleared its running state: a third authorize reaches the
+      // (already released) opener again and fails the same way.
+      let third = SettledAuthorize(adapter, configuration)
+      third.start()
+      guard let thirdOutcome = await third.waitUntilSettled() else {
+        third.cancel()
+        XCTFail("the reused adapter did not finish the third authorize")
+        return
+      }
+      switch thirdOutcome {
+      case .success:
+        XCTFail("the third authorize succeeded although the opener refuses")
+        return
+      case .failure(MacOSAuthorizationAdapterError.browserCouldNotBeOpened):
+        break
+      case .failure(let error):
+        XCTFail("the reused adapter failed the third authorize with \(error)")
+        return
+      }
+    }
+
+    /// `cancel()` while `authorize` waits for the callback cancels the wait
+    /// with `FfiError.Cancelled`, releases the listener's port, and leaves
+    /// the adapter reusable.
+    @MainActor
+    func testCancelWhileWaitingForCallbackReturnsCancelledAndReleasesAdapter() async throws {
+      let opened = OpenedRedirects()
+      let adapter = MacOSAuthorizationAdapter { url in
+        opened.uris.append(try Self.redirectURI(in: url))
+        if opened.uris.count > 1 {
+          // The reuse check below: the second opener call fails at once.
+          throw MacOSAuthorizationAdapterError.browserCouldNotBeOpened
+        }
+      }
+      let configuration = try Self.unreachableConfiguration()
+      let running = SettledAuthorize(adapter, configuration)
+      running.start()
+      // Wait until the opener has run: the listener is up and the callback
+      // wait is pending.
+      let deadline = Date().addingTimeInterval(5)
+      while opened.uris.isEmpty {
+        guard Date() < deadline else {
+          running.cancel()
+          adapter.cancel()
+          XCTFail("the browser opener never ran")
+          return
+        }
+        try await Task.sleep(nanoseconds: 10_000_000)
+      }
+      adapter.cancel()
+      // The cancellation outcome gets a bounded wait: if `cancel()` stops
+      // cancelling the loopback listener, the test fails and cancels the
+      // attempt - whose cancellation handler stops the listener - instead
+      // of stalling the suite on a callback nobody sends.
+      guard let outcome = await running.waitUntilSettled() else {
+        running.cancel()
+        XCTFail("the cancelled authorize did not finish after cancel()")
+        return
+      }
+      switch outcome {
+      case .success:
+        XCTFail("a cancelled authorize completed")
+        return
+      case .failure(FfiError.Cancelled):
+        break
+      case .failure(let error):
+        XCTFail("the cancelled authorize failed with \(error)")
+        return
+      }
+      let port = try XCTUnwrap(URLComponents(string: opened.uris.first ?? "")?.port)
+      try await Self.assertPortReleased(UInt16(port))
+      // The adapter cleared its state: a new authorize reaches the opener
+      // again (and fails it, as set up above).
+      do {
+        _ = try await adapter.authorize(
+          configuration: configuration, options: Self.options,
+          transport: URLSessionNativeHttpTransport())
+        XCTFail("the reused adapter rejected the new authorize")
+      } catch MacOSAuthorizationAdapterError.browserCouldNotBeOpened {
+      }
+    }
+
     @MainActor
     func testBrowserOpenFailureReturnsErrorAndReleasesListener() async throws {
       let opened = OpenedRedirects()
@@ -853,6 +1206,102 @@
     @MainActor
     private final class OpenedRedirects {
       var uris: [String] = []
+    }
+
+    /// A browser-opener gate for tests: `noteEntered()` records that the
+    /// opener ran, `waitUntilEntered()` polls for that within a bounded time,
+    /// and the opener then suspends in `waitUntilReleased()` until
+    /// `release()`. The release wait also ends when its task is cancelled, so
+    /// a cancelled attempt unwinds instead of pinning the suite on a
+    /// continuation. Main-actor only, like the closures that use it.
+    @MainActor
+    private final class OpenerGate {
+      private var entered = false
+      private var released = false
+
+      func noteEntered() {
+        entered = true
+      }
+
+      /// Polls until the opener has run, giving up after five seconds.
+      func waitUntilEntered() async -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while !entered {
+          guard Date() < deadline else { return false }
+          try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return true
+      }
+
+      /// Suspends until `release()`, or until this task is cancelled: the
+      /// cancellation ends the wait so a cancelled attempt cannot pin the
+      /// suite. Throws `CancellationError` when cancelled.
+      func waitUntilReleased() async throws {
+        while !released {
+          try Task.checkCancellation()
+          try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+      }
+
+      func release() {
+        released = true
+      }
+    }
+
+    /// One `authorize` attempt running as an observable test task: the test
+    /// starts it, waits for its outcome within a bounded time, and can cancel
+    /// it, so a hung attempt fails the test instead of stalling the suite on
+    /// an operation that never returns. The success outcome carries the
+    /// returned authentication state. Main-actor only, like the tests that
+    /// use it.
+    @MainActor
+    private final class SettledAuthorize {
+      private let adapter: MacOSAuthorizationAdapter
+      private let configuration: FfiServiceConfiguration
+      private var task: Task<Void, Never>?
+      private var settled = false
+      private var outcome: Result<FfiAuthenticationState, any Error>?
+
+      init(_ adapter: MacOSAuthorizationAdapter, _ configuration: FfiServiceConfiguration) {
+        self.adapter = adapter
+        self.configuration = configuration
+      }
+
+      /// Starts the attempt as a task in the current isolation.
+      func start() {
+        task = Task {
+          do {
+            let state = try await adapter.authorize(
+              configuration: configuration, options: MacOSAuthorizationAdapterTests.options,
+              transport: URLSessionNativeHttpTransport())
+            complete(.success(state))
+          } catch {
+            complete(.failure(error))
+          }
+        }
+      }
+
+      private func complete(_ result: Result<FfiAuthenticationState, any Error>) {
+        outcome = result
+        settled = true
+      }
+
+      /// Cancels the attempt; the gate's cancellation-aware release wait lets
+      /// a suspended opener unwind.
+      func cancel() {
+        task?.cancel()
+      }
+
+      /// Polls until the attempt finishes, giving up after five seconds:
+      /// returns its outcome, or `nil` on the timeout.
+      func waitUntilSettled() async -> Result<FfiAuthenticationState, any Error>? {
+        let deadline = Date().addingTimeInterval(5)
+        while !settled {
+          guard Date() < deadline else { return nil }
+          try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return outcome
+      }
     }
 
     private static let options = authorizationOptions(

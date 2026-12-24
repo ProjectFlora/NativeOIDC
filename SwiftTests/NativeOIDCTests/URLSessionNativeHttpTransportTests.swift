@@ -12,7 +12,7 @@
   /// keeps receiving data past the deadline can only be ended by the
   /// overall deadline.
   final class URLSessionNativeHttpTransportTests: XCTestCase {
-    private let shortDeadline: TimeInterval = 2
+    private static let shortDeadline: TimeInterval = 2
 
     private func request(port: UInt16) -> FfiHttpRequest {
       FfiHttpRequest(
@@ -51,7 +51,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let cancellation = FfiCancellationHandle()
       let httpRequest = request(port: port)
@@ -115,7 +115,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let httpRequest = request(port: port)
       let execute = Task {
@@ -204,7 +204,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let httpRequest = request(port: port)
       let execute = Task {
@@ -229,6 +229,201 @@
       } catch {
         XCTFail("a successful request failed with an unexpected error: \(error)")
       }
+    }
+
+    // MARK: - Stubbed responses (URLProtocol)
+
+    /// A transport whose session routes every request through
+    /// `StubURLProtocol`: the internal initializer's configuration copy keeps
+    /// `protocolClasses`, so no request reaches the network.
+    private func stubbedTransport(
+      requestDeadline: TimeInterval = URLSessionNativeHttpTransportTests.shortDeadline
+    ) -> URLSessionNativeHttpTransport {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.protocolClasses = [StubURLProtocol.self]
+      configuration.timeoutIntervalForRequest = 5
+      return URLSessionNativeHttpTransport(
+        configuration: configuration, requestDeadline: requestDeadline)
+    }
+
+    private func stubRequest(url: String) -> FfiHttpRequest {
+      FfiHttpRequest(method: "GET", url: url, headers: [], body: Data())
+    }
+
+    func testInvalidRequestUrlIsRejected() async throws {
+      // The stub must never see a request: the URL fails to parse first. The
+      // `.hang` script only bounds the test if that assumption regresses.
+      StubURLProtocol.harness.reset(.hang)
+      let transport = stubbedTransport()
+      do {
+        _ = try await transport.execute(
+          request: stubRequest(url: "https://exa mple.invalid/"),
+          cancellation: FfiCancellationHandle())
+        XCTFail("an unparseable request URL was accepted")
+      } catch let error as FfiError {
+        guard case FfiError.InvalidInput(let message) = error else {
+          XCTFail("expected an invalid input, got \(error)")
+          return
+        }
+        XCTAssertEqual(message, "HTTP request URL is invalid")
+      }
+    }
+
+    func testNonUtf8HeaderValueIsRejected() async throws {
+      // 0xC3 0x28 is not valid UTF-8 (0xC3 expects a continuation byte).
+      StubURLProtocol.harness.reset(.hang)
+      let transport = stubbedTransport()
+      do {
+        _ = try await transport.execute(
+          request: FfiHttpRequest(
+            method: "GET", url: "https://example.invalid/",
+            headers: [FfiHttpHeader(name: "X-Bad", value: Data([0xC3, 0x28]))],
+            body: Data()),
+          cancellation: FfiCancellationHandle())
+        XCTFail("a non-UTF-8 header value was accepted")
+      } catch let error as FfiError {
+        guard case FfiError.InvalidInput(let message) = error else {
+          XCTFail("expected an invalid input, got \(error)")
+          return
+        }
+        XCTAssertEqual(message, "HTTP header value is not valid UTF-8")
+      }
+    }
+
+    func testRequestIsSentWithHeadersAndBodyAndResponseIsMapped() async throws {
+      let response = HTTPURLResponse(
+        url: URL(string: "https://example.invalid/token")!,
+        statusCode: 201, httpVersion: "HTTP/1.1",
+        headerFields: ["Content-Type": "application/json", "X-Reply": "yes"])!
+      StubURLProtocol.harness.reset(.response(response, Data("{\"ok\":true}".utf8)))
+      let transport = stubbedTransport()
+      let result = try await transport.execute(
+        request: FfiHttpRequest(
+          method: "POST", url: "https://example.invalid/token",
+          headers: [
+            FfiHttpHeader(
+              name: "Content-Type", value: Data("application/x-www-form-urlencoded".utf8)),
+            FfiHttpHeader(name: "X-Trace", value: Data("abc".utf8)),
+          ],
+          body: Data("grant_type=authorization_code".utf8)),
+        cancellation: FfiCancellationHandle())
+
+      // The stub received the method, URL, headers, and body. URLSession may
+      // hand the body to a URLProtocol as a stream instead of `httpBody`.
+      let sent = StubURLProtocol.harness.capturedRequest
+      XCTAssertEqual(sent?.httpMethod, "POST")
+      XCTAssertEqual(sent?.url?.absoluteString, "https://example.invalid/token")
+      XCTAssertEqual(
+        sent?.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
+      XCTAssertEqual(sent?.value(forHTTPHeaderField: "X-Trace"), "abc")
+      XCTAssertEqual(Self.body(of: sent), Data("grant_type=authorization_code".utf8))
+
+      // The response status, body, and headers map onto FfiHttpResponse.
+      XCTAssertEqual(result.status, 201)
+      XCTAssertEqual(result.body, Data("{\"ok\":true}".utf8))
+      let reply = result.headers.first { $0.name == "X-Reply" }
+      XCTAssertEqual(reply.map { String(data: $0.value, encoding: .utf8) }, "yes")
+      let contentType = result.headers.first { $0.name == "Content-Type" }
+      XCTAssertEqual(
+        contentType.map { String(data: $0.value, encoding: .utf8) }, "application/json")
+    }
+
+    /// The body of a request as delivered to a `URLProtocol`: `httpBody` when
+    /// present, otherwise the contents of `httpBodyStream`.
+    private static func body(of request: URLRequest?) -> Data {
+      guard let request else { return Data() }
+      if let httpBody = request.httpBody {
+        return httpBody
+      }
+      guard let stream = request.httpBodyStream else { return Data() }
+      stream.open()
+      defer { stream.close() }
+      var data = Data()
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while stream.hasBytesAvailable {
+        let read = stream.read(&buffer, maxLength: buffer.count)
+        guard read > 0 else { break }
+        data.append(contentsOf: buffer[0..<read])
+      }
+      return data
+    }
+
+    func testNonHttpResponseIsTransportFailure() async throws {
+      StubURLProtocol.harness.reset(.nonHTTPResponse(Data("plain".utf8)))
+      let transport = stubbedTransport()
+      do {
+        _ = try await transport.execute(
+          request: stubRequest(url: "https://example.invalid/"),
+          cancellation: FfiCancellationHandle())
+        XCTFail("a non-HTTP response completed")
+      } catch let error as FfiError {
+        // The transport's non-HTTP throw sits inside its own `do`/`catch`,
+        // so the message arrives double-wrapped through
+        // `error.localizedDescription`; the case is what this test pins.
+        guard case FfiError.TransportFailure = error else {
+          XCTFail("expected a transport failure, got \(error)")
+          return
+        }
+      }
+    }
+
+    func testCancelledUrLErrorWithoutHostCancellationMapsToTimeout() async throws {
+      // URLSession reports the resource deadline as a `.cancelled` URLError
+      // even though the host never cancelled; the stub fails the load the
+      // same way, so the mapping runs without waiting for a deadline.
+      StubURLProtocol.harness.reset(.fail(URLError(.cancelled)))
+      let transport = stubbedTransport()
+      let cancellation = FfiCancellationHandle()
+      do {
+        _ = try await transport.execute(
+          request: stubRequest(url: "https://example.invalid/"),
+          cancellation: cancellation)
+        XCTFail("a cancelled load completed")
+      } catch let error as FfiError {
+        guard case FfiError.TransportFailure(let message) = error else {
+          XCTFail("expected a transport failure, got \(error)")
+          return
+        }
+        XCTAssertEqual(message, "HTTP request timed out")
+      }
+      XCTAssertFalse(
+        cancellation.isCancelled(), "the timeout marked the host cancellation handle")
+    }
+
+    func testCancellingInFlightRequestReturnsCancelled() async throws {
+      StubURLProtocol.harness.reset(.hang)
+      // A deadline far beyond the test's horizon, as in
+      // `testHostCancellationBeforeTheDeadlineReturnsCancelled`: only the host
+      // cancellation can end the request, so the resource deadline cannot race
+      // with it and end the hanging load as a timeout first.
+      let transport = stubbedTransport(requestDeadline: 60)
+      let cancellation = FfiCancellationHandle()
+      let httpRequest = stubRequest(url: "https://example.invalid/")
+      let execute = Task {
+        try await transport.execute(request: httpRequest, cancellation: cancellation)
+      }
+      // Wait until the stub has started the request.
+      let started = await waitUntil(5_000_000_000) { StubURLProtocol.harness.isStarted }
+      guard started else {
+        cancellation.cancel()
+        XCTFail("the stub never started the request")
+        return
+      }
+      cancellation.cancel()
+      do {
+        _ = try await execute.value
+        XCTFail("a cancelled in-flight request completed")
+      } catch FfiError.Cancelled {
+      }
+      // The transport does not synchronize with `URLProtocol.stopLoading()`:
+      // the load fails and `execute` throws as soon as the task is cancelled,
+      // while the stub's callback lands on the session's delegate queue
+      // afterwards. Wait for that per-request signal with a bounded timeout
+      // instead of reading the flag immediately.
+      let stubObservedCancellation =
+        await waitUntil(5_000_000_000) { StubURLProtocol.harness.wasCancelled }
+      XCTAssertTrue(
+        stubObservedCancellation, "the stub did not observe the cancellation")
     }
   }
 
@@ -412,5 +607,106 @@
 
   private enum ScriptedLoopbackServerError: Error {
     case portUnavailable
+  }
+
+  /// The scripted behavior and recorded state of `StubURLProtocol`, behind a
+  /// lock like the other shared test boxes. The tests of
+  /// `URLSessionNativeHttpTransportTests` run serially, so one harness is
+  /// enough.
+  private final class StubHarness: @unchecked Sendable {
+    enum Script {
+      case response(HTTPURLResponse, Data)
+      case nonHTTPResponse(Data)
+      case fail(any Error)
+      case hang
+    }
+
+    private let lock = NSLock()
+    private var script: Script = .fail(URLError(.unknown))
+    private var recordedRequest: URLRequest?
+    private var startedFlag = false
+    private var cancelledFlag = false
+
+    func reset(_ newScript: Script) {
+      lock.lock()
+      defer { lock.unlock() }
+      script = newScript
+      recordedRequest = nil
+      startedFlag = false
+      cancelledFlag = false
+    }
+
+    func takeScript() -> Script {
+      lock.lock()
+      defer { lock.unlock() }
+      return script
+    }
+
+    func begin(_ request: URLRequest) {
+      lock.lock()
+      defer { lock.unlock() }
+      recordedRequest = request
+      startedFlag = true
+    }
+
+    func noteCancelled() {
+      lock.lock()
+      defer { lock.unlock() }
+      cancelledFlag = true
+    }
+
+    var capturedRequest: URLRequest? {
+      lock.lock()
+      defer { lock.unlock() }
+      return recordedRequest
+    }
+
+    var isStarted: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return startedFlag
+    }
+
+    var wasCancelled: Bool {
+      lock.lock()
+      defer { lock.unlock() }
+      return cancelledFlag
+    }
+  }
+
+  /// A `URLProtocol` stub that applies `StubHarness`'s script to every
+  /// request: delivers a response, delivers a non-HTTP response, fails the
+  /// load, or hangs until the task is cancelled.
+  private final class StubURLProtocol: URLProtocol {
+    static let harness = StubHarness()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+      Self.harness.begin(request)
+      switch Self.harness.takeScript() {
+      case .response(let response, let body):
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+      case .nonHTTPResponse(let body):
+        let response = URLResponse(
+          url: request.url ?? URL(string: "https://example.invalid/")!,
+          mimeType: nil, expectedContentLength: -1, textEncodingName: nil)
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+      case .fail(let error):
+        client?.urlProtocol(self, didFailWithError: error)
+      case .hang:
+        break
+      }
+    }
+
+    override func stopLoading() {
+      Self.harness.noteCancelled()
+    }
   }
 #endif

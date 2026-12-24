@@ -240,32 +240,46 @@ jobs:
           # artifact. The Xcode 26 lane runs the same tests uninstrumented
           # (the script treats the empty value as unset).
           SWIFT_COVERAGE_LCOV_OUT: ${{ matrix.xcode == '27' && format('{0}/target/swift-coverage/lcov.info', github.workspace) || '' }}
+          # iOS simulator unit-test coverage (Issue #473, lane-scoped like
+          # #455): the script additionally runs the package's tests on a
+          # booted iOS simulator with coverage and writes the converted LCOV
+          # here. Only the Xcode 27 lane runs them, for the same reason as
+          # the macOS instrumentation above.
+          SWIFT_IOS_TEST_LCOV_OUT: ${{ matrix.xcode == '27' && format('{0}/target/swift-coverage/lcov-ios.info', github.workspace) || '' }}
         run: scripts/check-spm-package.sh target/apple/release-package/NativeOIDC-Apple-0.0.0-ci.zip
       # After the validation step, and before the changed-line step below: a
       # failed step stops the job, so a run that could not produce the LCOV
       # never advertises it (as the coverage job's artifacts). Only the
-      # Xcode 27 lane instruments (#455), so only it produces the artifact.
+      # Xcode 27 lane instruments (#455), so only it produces the artifacts:
+      # the macOS test run's LCOV and, since #473, the iOS simulator unit
+      # tests' LCOV.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.xcode == '27'
         with:
           name: swift-lcov-xcode-${{ matrix.xcode }}-ios-${{ matrix.ios_simulator }}
-          path: target/swift-coverage/lcov.info
+          path: |
+            target/swift-coverage/lcov.info
+            target/swift-coverage/lcov-ios.info
           if-no-files-found: error
           retention-days: 14
       # Codecov upload of the same Swift LCOV (#451), from one lane only:
       # since #455 the Xcode 27 lane is the only lane that instruments Swift
-      # coverage, so it is the only upload. The `swift` flag is carried forward
-      # (codecov.yml) on commits that skip this job. The SF paths point into
-      # the temporary package directory; Codecov maps them to the repository
-      # files by path suffix (docs/coverage-report.md). The action's own setup
-      # steps (its system dependency check) can exit 1 before the upload reads
-      # fail_ci_if_error, so the step itself never fails the lane either.
+      # coverage, so it is the only upload. Since #473 the upload carries the
+      # macOS test run's LCOV and the iOS simulator unit tests' LCOV; both
+      # belong to the `swift` flag and the `swift_adapter` component, and
+      # Codecov merges the two reports by union of covered lines. The `swift`
+      # flag is carried forward (codecov.yml) on commits that skip this job.
+      # The SF paths point into the temporary package directory; Codecov maps
+      # them to the repository files by path suffix (docs/coverage-report.md).
+      # The action's own setup steps (its system dependency check) can exit 1
+      # before the upload reads fail_ci_if_error, so the step itself never
+      # fails the lane either.
       - name: Upload Swift LCOV to Codecov
         if: matrix.xcode == '27'
         continue-on-error: true
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          files: target/swift-coverage/lcov.info
+          files: target/swift-coverage/lcov.info,target/swift-coverage/lcov-ios.info
           # Only the exported LCOV, as for the Rust upload.
           disable_search: true
           flags: swift
@@ -274,11 +288,13 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
       # Swift changed-line coverage (Issue #430, lane-scoped by #455): the
-      # #414 script path over the Swift LCOV above, with the same shape as
-      # the Rust step in the coverage job. Only the Xcode 27 lane instruments
-      # (#455), so only it produces the LCOV this step reads. As in the
-      # coverage job, Codecov is the standard PR view (#455) and the table
-      # stays in the job summary only, as the fallback for fork PRs and
+      # #414 script path over the lane's LCOV above, with the same shape as
+      # the Rust step in the coverage job. Since #473 it runs once per LCOV
+      # (the macOS test run's and the iOS simulator unit tests'), and the two
+      # tables are appended to the same summary. Only the Xcode 27 lane
+      # instruments (#455), so only it produces the LCOV this step reads. As
+      # in the coverage job, Codecov is the standard PR view (#455) and the
+      # table stays in the job summary only, as the fallback for fork PRs and
       # Codecov outages.
       - name: Swift changed-line coverage
         if: github.event_name == 'pull_request' && matrix.xcode == '27'
@@ -289,6 +305,10 @@ jobs:
             --lcov target/swift-coverage/lcov.info \
             --base "origin/${BASE_REF}" \
             --head "${GITHUB_SHA}" > swift-diff-coverage-table.md
+          python3 scripts/diff_coverage.py \
+            --lcov target/swift-coverage/lcov-ios.info \
+            --base "origin/${BASE_REF}" \
+            --head "${GITHUB_SHA}" >> swift-diff-coverage-table.md
           cat swift-diff-coverage-table.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

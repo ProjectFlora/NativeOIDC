@@ -103,7 +103,7 @@ package.
 | `scripts/check-spm-manifest.sh`, `scripts/update-package-swift.py` | `test`, `spm_manifest` | |
 | `scripts/test_normalize_zip.py` | `test`, `apple` | Its real-`ditto` tests run only on macOS. |
 | Scripts the CodeQL Swift job runs (`package-apple-xcframework.sh`, `apple-phase-timing.sh`, `normalize_xcframework_plist.py`, `normalize_zip.py`, `rewrite_spm_binary_target.py`, `check-apple-static-link-smoke.sh`) | `test`, `apple`, `swift_codeql` | The packaging and the traced steps of `analyze_swift` (#422). The flow checks the packaging runs do not produce anything the traced build compiles, so they stay on the plain Apple rule. |
-| Apple CI scripts (`check-apple-adapters.sh`, `check-apple-release-consumer.sh`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `select_ios_simulator.py`) | `test`, `apple` | |
+| Apple CI scripts (`check-apple-adapters.sh`, `check-apple-release-consumer.sh`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `select_ios_simulator.py`, `check_lcov_executed.py`) | `test`, `apple` | |
 | Android CI scripts (`check-android-targets.sh`, `check-android-release-consumer.sh`, `check-android-maven-bundle.sh`) | `test`, `android` | |
 | Windows CI scripts (`package-windows.ps1`, `check-windows-release-consumer.ps1`, `check-authenticode-signature.ps1`) | `test`, `windows` | |
 | Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`, `package-nuget.ps1`, `check-nuget-consumer.ps1`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The NuGet pair (#469) runs only in the release workflows' NuGet jobs and has no unit tests of its own: a release candidate run is its validation gate before merge ([releasing.md](releasing.md#publishing-to-nuget)). The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
@@ -226,7 +226,7 @@ always describe what they run.
 | `ci.yml` `msrv` | `MSRV` | Kept | `cargo test` on the minimum supported Rust version |
 | `ci.yml` `test` | `Rust, Python, docs, and bindings` (was `Tests`) | Renamed | Rust tests, rustdoc, `scripts/test_*.py`, the release documentation set build and check, binding generation, and the Swift package bindings match |
 | `ci.yml` `licenses` | `Dependency licenses` | Kept | `cargo deny check licenses` and the license notices generation |
-| `ci.yml` `apple_adapters` | `Apple package and adapters validation (Xcode …, iOS …)` (was `Apple adapters validation (…)`) | Renamed | Adapter type-checks, the zip normalizer tests, XCFramework packaging with the macOS and iOS authorization flows, the package-consumer check, and the Swift package build, tests, and iOS simulator build |
+| `ci.yml` `apple_adapters` | `Apple package and adapters validation (Xcode …, iOS …)` (was `Apple adapters validation (…)`) | Renamed | Adapter type-checks, the zip normalizer tests, XCFramework packaging with the macOS and iOS authorization flows, the package-consumer check, the Swift package build, tests, and iOS simulator build, and — on the Xcode 27 lane — the iOS simulator unit tests with coverage (#473) |
 | `ci.yml` `apple_validation` | `Apple validation` (was `Apple adapters validation`) | Renamed | Only checks that every `apple_adapters` configuration passed or was skipped as intended; the old name was the same as the matrix jobs' |
 | `ci.yml` `spm_manifest` | `Swift package manifest is consistent` | Kept | `scripts/check-spm-manifest.sh` |
 | `ci.yml` `windows_core` | `Windows package validation` (was `Windows core target validation`) | Renamed | Windows-only Rust tests, the Windows package build, the .NET wrapper tests with coverage, the C++ and .NET consumers, and the Authenticode check self-test. Its package directory and artifact are `windows-package` (was `windows-audit-package`; no audit is involved) |
@@ -283,7 +283,7 @@ out part of what it runs; every other step was kept.
 | `ci.yml` `apple_adapters` | `Remove cached XCFramework package output` | Kept | `rm -rf target/apple/release-package` |
 | `ci.yml` `apple_adapters` | `Package Apple XCFramework and run its macOS and iOS flow checks` (was `Package Apple XCFramework`) | Renamed | `package-apple-xcframework.sh`, which also runs the macOS static-link authorization-flow smoke and the iOS simulator authorization flow |
 | `ci.yml` `apple_adapters` | `Validate current Apple package consumer` | Kept | `check-apple-release-consumer.sh` on the built archive |
-| `ci.yml` `apple_adapters` | `Validate Swift package (host build, tests, iOS simulator)` | Kept | `check-spm-package.sh` on the built archive |
+| `ci.yml` `apple_adapters` | `Validate Swift package (host build, tests, iOS simulator)` | Kept | `check-spm-package.sh` on the built archive; on the Xcode 27 lane it additionally runs the iOS simulator unit tests with coverage (#473) |
 | `ci.yml` `apple_validation` | `Require all matrix configurations to pass, or an intended skip` | Kept | `select_ci_jobs.py verify` over the matrix results |
 | `ci.yml` `windows_core` | `Build current Windows package and validate external consumers` | Kept | `package-windows.ps1`, then `check-windows-release-consumer.ps1` |
 | `ci.yml` `windows_core` | `Self-test the Authenticode signature check` | Kept | Requires `check-authenticode-signature.ps1` and the consumer check's `-RequireAuthenticodeSignature` to reject the unsigned DLL, and to accept a signed system file |
@@ -404,6 +404,7 @@ other script was kept.
 | `select_ios_simulator.py` | Selects an iPhone simulator for an iOS version |
 | `update-package-swift.py` | Points `Package.swift` at a release archive |
 | `verify-android-maven-consumer.sh` | Verifies the published Maven Central library the way a consumer would |
+| `check_lcov_executed.py` | Checks that an LCOV report has an executed-line record for each required file, and copies the report through when satisfied (#473) |
 
 The `test` job's `Test Python scripts` step runs every `scripts/test_*.py`
 module with `unittest discover`. The Apple matrix job's `Test the zip
