@@ -1,11 +1,12 @@
 name: CI runner retry
 
-# Re-runs the failed jobs of a CI run once when the run failed only because
-# GitHub never acquired a hosted runner for a job (macOS arm64 capacity, the
-# "not acquired by Runner" annotation, about 15 minutes after the job was
-# queued). The decision rule and the measurements behind it are in
-# docs/ci-simulator-performance.md ("Runner allocation"). Release workflows
-# are never re-run automatically (docs/releasing.md).
+# Re-runs the failed jobs of a CI or CodeQL run, twice at most, when the
+# run failed only because GitHub never acquired a hosted runner for a job
+# (macOS arm64 capacity, the "not acquired by Runner" annotation, about
+# 15 minutes after the job was queued). The decision rule and the
+# measurements behind it are in docs/ci-simulator-performance.md
+# ("Runner allocation"). Release workflows are never re-run automatically
+# (docs/releasing.md).
 #
 # workflow_run always runs this file from the default branch with a token of
 # the base repository. It must never check out or run code of the run it
@@ -13,7 +14,7 @@ name: CI runner retry
 # reach the script only through environment variables.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, CodeQL]
     types: [completed]
 
 permissions:
@@ -22,9 +23,9 @@ permissions:
 jobs:
   retry:
     name: Retry jobs that never got a runner
-    # One automatic retry per run: the re-run's own completion arrives with
-    # run_attempt 2 and is skipped here.
-    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 }}
+    # Two automatic retries per run: the completions of attempts 1 and 2
+    # are retried; attempt 3 is the second retry's outcome and is skipped.
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 2 }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
