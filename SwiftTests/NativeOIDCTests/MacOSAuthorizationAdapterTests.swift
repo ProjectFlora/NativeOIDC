@@ -653,9 +653,29 @@
           // The final response is the listener's, after the provider's 302.
           XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         }
-        let authenticationState = try await adapter.authorize(
-          configuration: try Self.configuration(base: base), options: Self.options,
-          transport: URLSessionNativeHttpTransport())
+        // The authorization outcome gets a bounded wait: the loopback
+        // handler sends its 200 before it settles the callback wait, so a
+        // regression there leaves the opener successful while authorize stays
+        // suspended - the header timeout has already stopped and the
+        // transport's deadline only applies once the token request begins.
+        // The bounded wait fails the test and cancels the attempt on timeout,
+        // whose cancellation handler stops the listener, instead of stalling
+        // the suite until the job times out.
+        let running = SettledAuthorize(adapter, try Self.configuration(base: base))
+        defer { running.cancel() }
+        running.start()
+        guard let outcome = await running.waitUntilSettled() else {
+          XCTFail("the authorize did not finish within the bounded wait")
+          return
+        }
+        let authenticationState: FfiAuthenticationState
+        switch outcome {
+        case .success(let settledState):
+          authenticationState = settledState
+        case .failure(let error):
+          XCTFail("the authorize failed: \(error)")
+          return
+        }
         let tokenResponse = await authenticationState.tokenResponse()
         XCTAssertEqual(tokenResponse.accessToken, "mock-access-token")
         XCTAssertEqual(tokenResponse.scope, "profile")
@@ -1221,7 +1241,8 @@
     /// One `authorize` attempt running as an observable test task: the test
     /// starts it, waits for its outcome within a bounded time, and can cancel
     /// it, so a hung attempt fails the test instead of stalling the suite on
-    /// an operation that never returns. Main-actor only, like the tests that
+    /// an operation that never returns. The success outcome carries the
+    /// returned authentication state. Main-actor only, like the tests that
     /// use it.
     @MainActor
     private final class SettledAuthorize {
@@ -1229,7 +1250,7 @@
       private let configuration: FfiServiceConfiguration
       private var task: Task<Void, Never>?
       private var settled = false
-      private var outcome: Result<Void, any Error>?
+      private var outcome: Result<FfiAuthenticationState, any Error>?
 
       init(_ adapter: MacOSAuthorizationAdapter, _ configuration: FfiServiceConfiguration) {
         self.adapter = adapter
@@ -1240,17 +1261,17 @@
       func start() {
         task = Task {
           do {
-            _ = try await adapter.authorize(
+            let state = try await adapter.authorize(
               configuration: configuration, options: MacOSAuthorizationAdapterTests.options,
               transport: URLSessionNativeHttpTransport())
-            complete(.success(()))
+            complete(.success(state))
           } catch {
             complete(.failure(error))
           }
         }
       }
 
-      private func complete(_ result: Result<Void, any Error>) {
+      private func complete(_ result: Result<FfiAuthenticationState, any Error>) {
         outcome = result
         settled = true
       }
@@ -1263,7 +1284,7 @@
 
       /// Polls until the attempt finishes, giving up after five seconds:
       /// returns its outcome, or `nil` on the timeout.
-      func waitUntilSettled() async -> Result<Void, any Error>? {
+      func waitUntilSettled() async -> Result<FfiAuthenticationState, any Error>? {
         let deadline = Date().addingTimeInterval(5)
         while !settled {
           guard Date() < deadline else { return nil }
