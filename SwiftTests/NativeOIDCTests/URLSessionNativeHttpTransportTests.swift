@@ -12,7 +12,7 @@
   /// keeps receiving data past the deadline can only be ended by the
   /// overall deadline.
   final class URLSessionNativeHttpTransportTests: XCTestCase {
-    private let shortDeadline: TimeInterval = 2
+    private static let shortDeadline: TimeInterval = 2
 
     private func request(port: UInt16) -> FfiHttpRequest {
       FfiHttpRequest(
@@ -51,7 +51,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let cancellation = FfiCancellationHandle()
       let httpRequest = request(port: port)
@@ -115,7 +115,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let httpRequest = request(port: port)
       let execute = Task {
@@ -204,7 +204,7 @@
 
       let transport = URLSessionNativeHttpTransport(
         configuration: .ephemeral,
-        requestDeadline: shortDeadline
+        requestDeadline: Self.shortDeadline
       )
       let httpRequest = request(port: port)
       let execute = Task {
@@ -236,12 +236,14 @@
     /// A transport whose session routes every request through
     /// `StubURLProtocol`: the internal initializer's configuration copy keeps
     /// `protocolClasses`, so no request reaches the network.
-    private func stubbedTransport() -> URLSessionNativeHttpTransport {
+    private func stubbedTransport(
+      requestDeadline: TimeInterval = URLSessionNativeHttpTransportTests.shortDeadline
+    ) -> URLSessionNativeHttpTransport {
       let configuration = URLSessionConfiguration.ephemeral
       configuration.protocolClasses = [StubURLProtocol.self]
       configuration.timeoutIntervalForRequest = 5
       return URLSessionNativeHttpTransport(
-        configuration: configuration, requestDeadline: shortDeadline)
+        configuration: configuration, requestDeadline: requestDeadline)
     }
 
     private func stubRequest(url: String) -> FfiHttpRequest {
@@ -390,21 +392,22 @@
 
     func testCancellingInFlightRequestReturnsCancelled() async throws {
       StubURLProtocol.harness.reset(.hang)
-      let transport = stubbedTransport()
+      // A deadline far beyond the test's horizon, as in
+      // `testHostCancellationBeforeTheDeadlineReturnsCancelled`: only the host
+      // cancellation can end the request, so the resource deadline cannot race
+      // with it and end the hanging load as a timeout first.
+      let transport = stubbedTransport(requestDeadline: 60)
       let cancellation = FfiCancellationHandle()
       let httpRequest = stubRequest(url: "https://example.invalid/")
       let execute = Task {
         try await transport.execute(request: httpRequest, cancellation: cancellation)
       }
       // Wait until the stub has started the request.
-      let deadline = Date().addingTimeInterval(5)
-      while !StubURLProtocol.harness.isStarted {
-        guard Date() < deadline else {
-          cancellation.cancel()
-          XCTFail("the stub never started the request")
-          return
-        }
-        try await Task.sleep(nanoseconds: 10_000_000)
+      let started = await waitUntil(5_000_000_000) { StubURLProtocol.harness.isStarted }
+      guard started else {
+        cancellation.cancel()
+        XCTFail("the stub never started the request")
+        return
       }
       cancellation.cancel()
       do {
@@ -412,8 +415,15 @@
         XCTFail("a cancelled in-flight request completed")
       } catch FfiError.Cancelled {
       }
+      // The transport does not synchronize with `URLProtocol.stopLoading()`:
+      // the load fails and `execute` throws as soon as the task is cancelled,
+      // while the stub's callback lands on the session's delegate queue
+      // afterwards. Wait for that per-request signal with a bounded timeout
+      // instead of reading the flag immediately.
+      let stubObservedCancellation =
+        await waitUntil(5_000_000_000) { StubURLProtocol.harness.wasCancelled }
       XCTAssertTrue(
-        StubURLProtocol.harness.wasCancelled, "the stub did not observe the cancellation")
+        stubObservedCancellation, "the stub did not observe the cancellation")
     }
   }
 
