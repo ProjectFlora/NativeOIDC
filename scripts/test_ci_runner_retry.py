@@ -38,6 +38,22 @@ def stuck_apple_run():
     return jobs, {3: NOT_ACQUIRED}
 
 
+def stuck_codeql_run():
+    # The CodeQL workflow has no aggregate job, and only `Analyze (swift)`
+    # runs on a macOS runner (the labels of .github/workflows/codeql.yml).
+    jobs = [
+        job(1, "Select CodeQL jobs", "success"),
+        job(2, "Analyze (actions)", "success"),
+        job(3, "Analyze (c-cpp)", "success"),
+        job(4, "Analyze (csharp)", "success"),
+        job(5, "Analyze (python)", "success"),
+        job(6, "Analyze (rust)", "success"),
+        job(7, "Analyze (java-kotlin)", "success"),
+        job(8, "Analyze (swift)", "cancelled", runner=""),
+    ]
+    return jobs, {8: NOT_ACQUIRED}
+
+
 class DecideTests(unittest.TestCase):
     def test_retries_when_only_a_runner_was_not_acquired(self):
         jobs, annotations = stuck_apple_run()
@@ -83,11 +99,30 @@ class DecideTests(unittest.TestCase):
         jobs[2] = job(3, "Apple package and adapters validation (Xcode 26, iOS 18)", "cancelled", runner="GitHub Actions 9")
         self.assertFalse(decide(run(), jobs, annotations, 100)[0])
 
-    def test_retries_only_the_first_attempt(self):
+    def test_retries_the_second_attempt(self):
         jobs, annotations = stuck_apple_run()
         retry, reason = decide(run(run_attempt=2), jobs, annotations, 100)
+        self.assertTrue(retry)
+        self.assertIn("Xcode 26, iOS 18", reason)
+
+    def test_never_retries_the_third_attempt(self):
+        jobs, annotations = stuck_apple_run()
+        retry, reason = decide(run(run_attempt=3), jobs, annotations, 100)
         self.assertFalse(retry)
-        self.assertIn("only one automatic retry", reason)
+        self.assertIn("beyond the two automatic retries", reason)
+
+    def test_retries_a_codeql_run_whose_swift_job_never_got_a_runner(self):
+        jobs, annotations = stuck_codeql_run()
+        retry, reason = decide(run(event="pull_request"), jobs, annotations, 100)
+        self.assertTrue(retry)
+        self.assertIn("Analyze (swift)", reason)
+
+    def test_keeps_a_real_codeql_failure_visible(self):
+        jobs, annotations = stuck_codeql_run()
+        jobs[1] = job(2, "Analyze (actions)", "failure")
+        retry, reason = decide(run(event="pull_request"), jobs, annotations, 100)
+        self.assertFalse(retry)
+        self.assertIn("Analyze (actions) (failure)", reason)
 
     def test_skips_runs_that_did_not_fail(self):
         jobs, annotations = stuck_apple_run()
