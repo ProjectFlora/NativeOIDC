@@ -146,7 +146,7 @@ RULES = (
       "scripts/check-apple-release-consumer.sh",
       "scripts/check-ios-authorization-flow.sh", "scripts/check-spm-package.sh",
       "scripts/install-ios-simulator-runtime.sh", "scripts/ios-mock-oauth-provider.py",
-      "scripts/select_ios_simulator.py", "scripts/xccov_to_lcov.py",
+      "scripts/select_ios_simulator.py", "scripts/check_lcov_executed.py",
       "scripts/test_ios_mock_oauth_provider.py"),
      {"test", "apple"}, "Apple CI script"),
     (("scripts/check-android-targets.sh", "scripts/check-android-release-consumer.sh",

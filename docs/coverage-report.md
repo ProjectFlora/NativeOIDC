@@ -95,13 +95,15 @@ environment variable) and exports a raw LCOV file with
 `xcrun llvm-cov export` (#430). Since #473 the same lane also runs the
 package's unit tests on a booted iOS simulator with coverage
 (`xcodebuild test -enableCodeCoverage YES`, requested with
-`SWIFT_IOS_TEST_LCOV_OUT`), and converts the result bundle's coverage archive
-(`xcrun xccov view --archive --json` through `scripts/xccov_to_lcov.py`) to a
-second LCOV file; that run is what measures the iOS-only adapter
-(`IOSAuthorizationAdapter.swift`), which the macOS run cannot compile. The
-conversion requires an executed-line record for that file
-(`--require-executed IOSAuthorizationAdapter.swift`), so the lane fails
-instead of reporting success on an LCOV that does not measure it. Only
+`SWIFT_IOS_TEST_LCOV_OUT`), and exports the run's `Build/ProfileData`
+coverage profile against the simulator test bundle with
+`xcrun llvm-cov export` to a second LCOV file — the xcresult's own coverage
+report drops the package's library files when the package is tested
+directly. That run is what measures the iOS-only adapter
+(`IOSAuthorizationAdapter.swift`), which the macOS run cannot compile.
+`scripts/check_lcov_executed.py --require-executed` requires an executed-line
+record for that file, so the lane fails instead of reporting success on an
+LCOV that does not measure it. Only
 the Xcode 27 lane instruments (#455): both lanes run the same macOS tests on
 the same macOS host, so one instrumented run covers the Codecov upload and
 the local tables, and the Xcode 26 lane runs its tests uninstrumented and no

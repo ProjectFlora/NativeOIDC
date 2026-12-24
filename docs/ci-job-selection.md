@@ -103,7 +103,7 @@ package.
 | `scripts/check-spm-manifest.sh`, `scripts/update-package-swift.py` | `test`, `spm_manifest` | |
 | `scripts/test_normalize_zip.py` | `test`, `apple` | Its real-`ditto` tests run only on macOS. |
 | Scripts the CodeQL Swift job runs (`package-apple-xcframework.sh`, `apple-phase-timing.sh`, `normalize_xcframework_plist.py`, `normalize_zip.py`, `rewrite_spm_binary_target.py`, `check-apple-static-link-smoke.sh`) | `test`, `apple`, `swift_codeql` | The packaging and the traced steps of `analyze_swift` (#422). The flow checks the packaging runs do not produce anything the traced build compiles, so they stay on the plain Apple rule. |
-| Apple CI scripts (`check-apple-adapters.sh`, `check-apple-release-consumer.sh`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `select_ios_simulator.py`, `xccov_to_lcov.py`) | `test`, `apple` | |
+| Apple CI scripts (`check-apple-adapters.sh`, `check-apple-release-consumer.sh`, `check-ios-*`, `check-spm-package.sh`, `install-ios-simulator-runtime.sh`, `ios-mock-oauth-provider.py`, `select_ios_simulator.py`, `check_lcov_executed.py`) | `test`, `apple` | |
 | Android CI scripts (`check-android-targets.sh`, `check-android-release-consumer.sh`, `check-android-maven-bundle.sh`) | `test`, `android` | |
 | Windows CI scripts (`package-windows.ps1`, `check-windows-release-consumer.ps1`, `check-authenticode-signature.ps1`) | `test`, `windows` | |
 | Release-only scripts (`check-android-maven-consumer.sh`, `check-android-maven-publication-status.sh`, `verify-android-maven-consumer.sh`, `check-gpg-keyserver.sh`, `package-nuget.ps1`, `check-nuget-consumer.ps1`), manual real-browser scripts (`check-macos-real-browser.sh`, `check-windows-real-browser.ps1`) and other `scripts/test_*.py` | `test` | The release workflows or a maintainer run them; the `test` job runs their unit tests. The NuGet pair (#469) runs only in the release workflows' NuGet jobs and has no unit tests of its own: a release candidate run is its validation gate before merge ([releasing.md](releasing.md#publishing-to-nuget)). The real-browser check sources (`native/apple/MacOSRealBrowserCheck.swift`, `native/consumer-smoke/windows/real-browser/**`) follow their platform's rule: the Apple job type-checks the Swift file, and the Windows project is kept under the Windows consumer rule. |
@@ -404,7 +404,7 @@ other script was kept.
 | `select_ios_simulator.py` | Selects an iPhone simulator for an iOS version |
 | `update-package-swift.py` | Points `Package.swift` at a release archive |
 | `verify-android-maven-consumer.sh` | Verifies the published Maven Central library the way a consumer would |
-| `xccov_to_lcov.py` | Converts an xccov archive JSON report to LCOV for the iOS simulator test coverage upload (#473) |
+| `check_lcov_executed.py` | Checks that an LCOV report has an executed-line record for each required file, and copies the report through when satisfied (#473) |
 
 The `test` job's `Test Python scripts` step runs every `scripts/test_*.py`
 module with `unittest discover`. The Apple matrix job's `Test the zip

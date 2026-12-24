@@ -25,14 +25,17 @@ set -euo pipefail
 #   SWIFT_IOS_TEST_LCOV_OUT  Optional output path for the iOS simulator unit
 #     test coverage LCOV (Issue #473). When set, the script additionally runs
 #     the package's tests on a booted iOS simulator with
-#     `xcodebuild test -enableCodeCoverage YES`, exports the result bundle's
-#     coverage archive with `xcrun xccov view --archive --json`, and converts
-#     it to LCOV with `scripts/xccov_to_lcov.py`, excluding the generated
-#     UniFFI bindings as the macOS export does. The conversion requires an
-#     executed-line record for `IOSAuthorizationAdapter.swift`
-#     (`--require-executed`), so the lane fails instead of reporting success
-#     on an LCOV that does not measure the file #473 requires. The simulator
-#     selection uses `IOS_SIMULATOR_MAJOR_VERSION` like
+#     `xcodebuild test -enableCodeCoverage YES`, then exports the run's
+#     `Build/ProfileData` coverage profile against the simulator test bundle
+#     with `xcrun llvm-cov export` - the same export the macOS coverage run
+#     uses - because the xcresult's own coverage report drops the package's
+#     library files when the package is tested directly. The export excludes
+#     the generated UniFFI bindings as the macOS export does, and
+#     `scripts/check_lcov_executed.py --require-executed` requires an
+#     executed-line record for `IOSAuthorizationAdapter.swift`, so the lane
+#     fails instead of reporting success on an LCOV that does not measure the
+#     file #473 requires. The simulator selection uses
+#     `IOS_SIMULATOR_MAJOR_VERSION` like
 #     `scripts/check-ios-authorization-flow.sh`; a simulator this script boots
 #     is shut down on exit. When unset, the iOS tests do not run. Like the
 #     macOS output, this file is the only thing the script writes outside its
@@ -200,15 +203,47 @@ if [[ -n "$ios_test_lcov_out" ]]; then
         -resultBundlePath ios-tests.xcresult \
         test
 
-    # The archive's SF: paths point into the temporary package directory, as
-    # the macOS export's do; Codecov maps them to the repository files by
-    # path suffix. The conversion requires an executed-line record for the
-    # iOS adapter (#473): without it the lane fails here instead of
-    # reporting success on an LCOV that does not measure the file.
-    xcrun xccov view --archive --json ios-tests.xcresult > ios-coverage-archive.json
-    python3 "$repo_root/scripts/xccov_to_lcov.py" ios-coverage-archive.json \
-        --exclude-suffix native_oidc.swift \
+    # The xcresult's own coverage report drops the package's library files
+    # when the package is tested directly (Xcode 27: the generated scheme
+    # gathers coverage for the test target only), but the test run leaves the
+    # merged profile in Build/ProfileData, and the simulator test bundle
+    # statically links the library. Export that profile against the test
+    # bundle with llvm-cov - the same export the macOS coverage run above
+    # uses - so the LCOV measures the library files, including
+    # IOSAuthorizationAdapter.swift (#473). The SF: paths point into the
+    # temporary package directory, as the macOS export's do; Codecov maps
+    # them to the repository files by path suffix. The guard requires an
+    # executed-line record for the iOS adapter (#473): without it the lane
+    # fails here instead of reporting success on an LCOV that does not
+    # measure the file.
+    ios_profdata=$(find .derived-ios-test/Build -type f -name 'Coverage.profdata' -print -quit)
+    if [[ -z "$ios_profdata" ]]; then
+        echo "iOS test coverage profile not found under .derived-ios-test/Build/" >&2
+        exit 1
+    fi
+    ios_test_bundle=$(find .derived-ios-test/Build/Products -type d -name 'NativeOIDCTests.xctest' -print -quit)
+    ios_test_binary=""
+    if [[ -n "$ios_test_bundle" ]]; then
+        # A simulator test bundle is flat: the executable sits beside
+        # Info.plist, not under Contents/MacOS as on macOS.
+        candidate="$ios_test_bundle/NativeOIDCTests"
+        if [[ -f "$candidate" && -x "$candidate" ]]; then
+            ios_test_binary="$candidate"
+        fi
+    fi
+    if [[ -z "$ios_test_binary" ]]; then
+        echo "iOS test executable not found under .derived-ios-test/Build/Products/" >&2
+        exit 1
+    fi
+    xcrun llvm-cov export \
+        -format=lcov \
+        "$ios_test_binary" \
+        -instr-profile "$ios_profdata" \
+        -ignore-filename-regex '/native_oidc\.swift$' \
+        > ios-lcov-export.info
+    python3 "$repo_root/scripts/check_lcov_executed.py" \
         --require-executed IOSAuthorizationAdapter.swift \
+        ios-lcov-export.info \
         > "$ios_test_lcov_out"
     echo "iOS simulator test coverage LCOV written to $ios_test_lcov_out"
 fi
