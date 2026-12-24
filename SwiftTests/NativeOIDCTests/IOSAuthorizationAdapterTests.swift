@@ -242,15 +242,31 @@
             recorder.record(url, callback, session)
             return session
           })
-        do {
-          _ = try await adapter.authorize(
-            configuration: try Self.configuration(),
-            options: Self.options(redirectURI: redirectURI),
-            transport: StubTokenTransport())
+        // A regression that lets an invalid URI through reaches the browser
+        // wait on a fake session the test never completes; the bounded wait
+        // fails the test instead of stalling the suite, and the deferred
+        // cleanup finishes any session the factory created.
+        let running = SettledAuthorize(
+          adapter, try Self.configuration(),
+          Self.options(redirectURI: redirectURI), StubTokenTransport())
+        defer {
+          running.cancel()
+          recorder.completeAllPendingSessions()
+        }
+        running.start()
+        guard let outcome = await running.waitUntilSettled() else {
+          XCTFail(
+            "\(redirectURI): the authorize never finished before a browser could open")
+          continue
+        }
+        switch outcome {
+        case .success:
           XCTFail("\(redirectURI): an invalid callback URI was accepted")
-        } catch IOSAuthorizationAdapterError.invalidCallbackURL where !coreRejection {
-        } catch FfiError.InvalidInput where coreRejection {
-        } catch {
+        case .failure(FfiError.InvalidInput) where coreRejection:
+          break
+        case .failure(IOSAuthorizationAdapterError.invalidCallbackURL) where !coreRejection:
+          break
+        case .failure(let error):
           XCTFail("\(redirectURI): unexpected error: \(error)")
         }
         XCTAssertTrue(recorder.sessions.isEmpty, "\(redirectURI): a session was created")
@@ -271,13 +287,29 @@
           recorder.record(url, callback, session)
           return session
         })
+      // A regression that leaves the failed start's continuation unfinished
+      // suspends the attempt; the bounded wait fails the test instead of
+      // stalling the suite, and the deferred cleanup finishes any pending
+      // session.
+      defer { recorder.completeAllPendingSessions() }
       for attempt in 1...2 {
-        do {
-          _ = try await adapter.authorize(
-            configuration: try Self.configuration(), options: Self.options(),
-            transport: StubTokenTransport())
+        let running = SettledAuthorize(
+          adapter, try Self.configuration(), Self.options(), StubTokenTransport())
+        defer { running.cancel() }
+        running.start()
+        guard let outcome = await running.waitUntilSettled() else {
+          XCTFail("attempt \(attempt): the authorize did not finish after the failed start")
+          return
+        }
+        switch outcome {
+        case .success:
           XCTFail("attempt \(attempt): a failed start completed")
-        } catch IOSAuthorizationAdapterError.authorizationSessionCouldNotStart {
+          return
+        case .failure(IOSAuthorizationAdapterError.authorizationSessionCouldNotStart):
+          break
+        case .failure(let error):
+          XCTFail("attempt \(attempt): failed with \(error)")
+          return
         }
       }
       XCTAssertEqual(recorder.sessions.count, 2, "the adapter did not stay reusable")
@@ -393,18 +425,32 @@
         })
       let configuration = try Self.configuration()
       let options = Self.options()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: options, transport: transport)
-      }
+      defer { recorder.completeAllPendingSessions() }
+      let running = SettledAuthorize(adapter, configuration, options, transport)
+      running.start()
       guard await recorder.waitUntilSessionCount(1) else {
+        running.cancel()
         return XCTFail("the browser session factory never created a session")
       }
       adapter.cancel()
-      do {
-        _ = try await running.value
+      // The cancellation outcome gets a bounded wait: if `cancel()` stops
+      // resuming the session wait, the test fails and cancels the attempt -
+      // whose cancellation handler cancels the session - instead of
+      // stalling the suite on the attempt.
+      guard let outcome = await running.waitUntilSettled() else {
+        running.cancel()
+        XCTFail("the cancelled authorize did not finish after cancel()")
+        return
+      }
+      switch outcome {
+      case .success:
         XCTFail("a cancelled authorize completed")
-      } catch FfiError.Cancelled {
+        return
+      case .failure(FfiError.Cancelled):
+        break
+      case .failure(let error):
+        XCTFail("the cancelled authorize failed with \(error)")
+        return
       }
       XCTAssertEqual(recorder.sessions[0].cancelCount, 1)
     }

@@ -776,16 +776,14 @@
         }
       }
       let configuration = try Self.unreachableConfiguration()
-      let running = Task {
-        try await adapter.authorize(
-          configuration: configuration, options: Self.options,
-          transport: URLSessionNativeHttpTransport())
-      }
+      let running = SettledAuthorize(adapter, configuration)
+      running.start()
       // Wait until the opener has run: the listener is up and the callback
       // wait is pending.
       let deadline = Date().addingTimeInterval(5)
       while opened.uris.isEmpty {
         guard Date() < deadline else {
+          running.cancel()
           adapter.cancel()
           XCTFail("the browser opener never ran")
           return
@@ -793,10 +791,24 @@
         try await Task.sleep(nanoseconds: 10_000_000)
       }
       adapter.cancel()
-      do {
-        _ = try await running.value
+      // The cancellation outcome gets a bounded wait: if `cancel()` stops
+      // cancelling the loopback listener, the test fails and cancels the
+      // attempt - whose cancellation handler stops the listener - instead
+      // of stalling the suite on a callback nobody sends.
+      guard let outcome = await running.waitUntilSettled() else {
+        running.cancel()
+        XCTFail("the cancelled authorize did not finish after cancel()")
+        return
+      }
+      switch outcome {
+      case .success:
         XCTFail("a cancelled authorize completed")
-      } catch FfiError.Cancelled {
+        return
+      case .failure(FfiError.Cancelled):
+        break
+      case .failure(let error):
+        XCTFail("the cancelled authorize failed with \(error)")
+        return
       }
       let port = try XCTUnwrap(URLComponents(string: opened.uris.first ?? "")?.port)
       try await Self.assertPortReleased(UInt16(port))
