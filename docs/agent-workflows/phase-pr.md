@@ -29,7 +29,7 @@ Handle CI results and review feedback on an agent PR until it is ready to merge,
 ## 7. Final report (do not merge)
 When all of the following are true, report without merging and end the work. Each condition must be confirmed with results you actually retrieved (see "Verification Rules" in [common-rules.md](common-rules.md)). If any condition could not be confirmed, it is not met.
 - All CI checks pass on the current PR head
-- At least one review from Copilot or Orca Bot was submitted on the current head commit (the review's commit ID equals the PR's head SHA)
+- At least one current-head approval qualifies under "Qualifying approval" below
 - Every feedback comment is handled (its ID is listed on a `Handled:` line), including comments in resolved threads
 - No unresolved inline threads remain, except Copilot threads whose latest comment is your "not fixed" reasoning
   - An unresolved Orca Bot thread always blocks the final report, even if you replied. Wait for Orca Bot to resolve it or reply
@@ -42,9 +42,9 @@ Report contents:
   - List unresolved Copilot threads separately with their links, as "Needs your decision before merging"
 - Points you were unsure about, and remaining issues
 - Evidence, copied from the actual command output and retrieved right before reporting:
-  - PR head SHA
+  - PR head SHA and mergeability against the base
   - Every check run name and its conclusion for that SHA
-  - The ID and commit SHA of the review on the current head
+  - The qualifying source (review or top-level PR comment), ID, author login, review state if applicable, and full matching SHA from the source. For Orca Bot include the opening marker and exact verdict. For a comment quote the explicit head association too
   - Number of unresolved threads and of unhandled feedback comments (must be 0, except the listed Copilot threads)
 
 A report without this evidence, or with evidence for an older SHA, is not a valid final report.
@@ -53,10 +53,19 @@ Where to report:
 - Manual mode: in this session
 - Scheduled mode, in this order:
   1. Post the report as a PR comment starting with the final-report marker (see "Markers you write" in [common-rules.md](common-rules.md))
-  2. Retrieve the feedback once more. Feedback posted after your evidence was read but before the report is older than the report, so the precheck (`scripts/agent-precheck.sh`) does not wake a later run for it. If any feedback is now unhandled, the report no longer holds: post a PR comment (with an agent marker) saying so, keep the label `agent-in-progress`, and continue with step 6 in the same run
+  2. Immediately before marking work done, retrieve the head and all step 7 conditions again. If the head changed, the cited approval no longer qualifies, or any condition fails, post an agent-marker correction, keep `agent-in-progress`, and return to step 6. Apply the verification rules if a read fails
   3. Run `scripts/agent-claim.sh handoff {issue} {claim id} --label agent-done --after {claim id}` ("Claiming an issue", item 5, in [issue-to-pr.md](issue-to-pr.md))
 
-  A run that stops before step 3 leaves the label `agent-in-progress`, so a later run checks everything again. Feedback posted after step 2 is at least as new as the report, and the precheck wakes a later run for it
+  A run interrupted before step 3 leaves the issue in progress. Recheck all conditions before reporting again.
+
+### Qualifying approval
+
+Read all pages of reviews and PR comments directly from GitHub. Match the author by REST `user.login` and the full 40-character SHA against the freshly retrieved PR head. Either of these decisions suffices for the approval condition alone.
+
+- **Orca Bot** — A submitted `COMMENTED` or `APPROVED` review or a top-level PR comment by `saitomarch` starting with `<!-- orca-bot -->` must give its own explicit, unconditional `Review OK` verdict. Accept a standalone `Review OK` below the `🤖 **Orca Bot review**` heading, even when verification notes follow. Ignore quotes, examples, negations, inline replies and references to another review’s verdict. For a review require matching `commit_id`. The body need not repeat that SHA. A PR comment has no review commit metadata, so its body must explicitly identify the full SHA it approves. Timing, a short hash or an incidental SHA mention cannot establish that link.
+- **Copilot** — Require a submitted review by `copilot-pull-request-reviewer[bot]` with state `APPROVED` and matching `commit_id`. A comment, quota notice or `COMMENTED` review cannot qualify.
+
+Re-evaluate each reviewer independently after every push and before reporting. Reject deleted, dismissed, edited-away or withdrawn approvals. A later withdrawal or superseding negative decision from the same reviewer for that head (including `CHANGES_REQUESTED`) invalidates its earlier approval until it approves again. If the association, order or continued validity is unclear, do not count it. Handling feedback or resolving threads never supplies approval.
 
 ---
 
@@ -64,27 +73,24 @@ Where to report:
 
 There are two reviewers, and they arrive at different times.
 - **Copilot**: reviews automatically when the PR is created (usually within a few minutes)
-- **Orca Bot**: starts reviewing at minute 0 of every hour
+- **Orca Bot**: currently reviews each repository once every three hours on a rotating schedule
   - It posts from the same account as the agent and me (`saitomarch`). Identify its posts by the `<!-- orca-bot -->` marker (see "Post Markers" in [common-rules.md](common-rules.md))
 
 How the two reviewers interact:
-- If Copilot has already reviewed the latest SHA, Orca Bot usually skips its full review of that SHA
-- Orca Bot checks new replies on its own unresolved threads every hour, even when the code has not changed
-- Proceed as soon as either reviewer has reviewed the latest SHA. If both leave feedback, handle both
+- Orca Bot may skip a SHA Copilot reviewed, even if Copilot did not approve
+- Orca Bot checks new replies on its own unresolved threads on each visit, even when the code has not changed
+- Process feedback from both reviewers as it arrives, even while waiting for approval. Only step 7 permits a final report or `agent-done`
 
 ### Waiting in manual mode
-1. After creating the PR or pushing, wait up to 15 minutes for Copilot's review of the latest SHA
-2. If Copilot reviews, handle its feedback (step 6)
-3. If no review arrives within 15 minutes, or Copilot leaves a comment saying it could not review, assume Copilot hit its usage limit and wait for Orca Bot
-   - Wait until 30 minutes past the next top of the hour for Orca Bot's review
-   - If it still does not arrive, report to me and end
-4. After replying with "not fixed" reasoning on an Orca Bot thread, wait until 30 minutes past the next top of the hour for Orca Bot to resolve the thread or reply
-   - If neither happens, report to me and end
+1. After opening the PR or pushing, check both reviewers for up to 15 minutes. Continue step 6 throughout, check the other step 7 conditions as soon as either approval qualifies, and restart for any new head.
+2. If Copilot submits `COMMENTED` (including a quota notice) without approval and no qualifying verdict exists, request a targeted manual Orca Bot review immediately. Give the reviewer the PR URL and full head SHA and ask for an explicit verdict on that commit. A scheduled run may skip it.
+3. Otherwise, if approval is still missing, check the actual next scheduled run for this repository after the push or PR creation. For an unresolved Orca Bot thread awaiting a response to your reasoning, use the next visit after your reply. If the schedule is unknown or the visit skips the review, request the targeted manual review instead.
+4. Keep processing feedback while waiting. For a scheduled review, allow 30 minutes after the applicable scheduled start. For a targeted review, use its agreed response deadline. If the request cannot be arranged, or approval or a thread response is still missing at that point, report the blocker without a final report or `agent-done`. A request or timeout never counts as approval.
 
 ### Re-review (after pushing)
 - Copilot: if no re-review of the latest SHA arrives automatically, re-request it
-- Orca Bot: wait for the next top-of-the-hour run (no re-request needed)
+- Orca Bot: use the repository schedule or targeted review above for the new head
 
 ### Waiting in scheduled mode
-- Do not wait. Handle the CI results and feedback available at that moment, then end the run
+- Do not wait. Handle the CI results and feedback available at that moment. If a Copilot comment may prevent review, flag the need for a targeted manual Orca Bot review of the current head. If approval is missing, leave the issue in progress and hand off under item 5 of "Claiming an issue"
 - The next run picks up where you left off (see "Choosing a target" in [issue-to-pr.md](issue-to-pr.md))

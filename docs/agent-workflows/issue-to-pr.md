@@ -135,7 +135,7 @@ Check the following lines in the target order (see "Target order" above; by defa
      - The pause is **settled**: a `labeled` entry for any `agent-` label other than `agent-in-progress` follows the pause comment (`agent-needs-input` when the pause completed, or another label when I moved the issue on), and the issue is `agent-in-progress` again because I resumed it. Resume, with or without a comment from me (a label change alone means "continue as is")
      - The pause is not settled (no such entry after the pause comment): the pause was interrupted before its label write. Finish it instead and do not resume, even if I commented in the meantime (the comment is read when I resume). This case takes precedence over every other condition of this line: none of them may resume an interrupted pause
    - The issue or the PR has a comment from me posted after your last agent-marker post on either of them, ignoring claim lifecycle comments (for example, more work requested after the final report)
-   - Has unhandled feedback (including new replies on threads you already replied to)
+   - Has unhandled feedback, even while waiting for approval (including new replies on threads you already replied to)
    - Has failing CI
    - Has conflicts with the base branch
    - Meets the final-report criteria (step 7)
@@ -176,11 +176,12 @@ A final report can stop being true before I merge: a review arrives late, CI sta
 
 - Retrieve the PR state according to "Verification Rules" in [common-rules.md](common-rules.md), and compare it with the final-report criteria (step 7 in [phase-pr.md](phase-pr.md))
 - The PR has **regressed** if any of the following is true:
+  - No qualifying approval remains for the current head (see "Qualifying approval" in [phase-pr.md](phase-pr.md)), even if no new post appeared
   - A check on the current head failed
   - There is unhandled feedback, or an unresolved Orca Bot thread
   - It conflicts with the base branch
   - The head SHA differs from the `head` of the latest final report (see "Markers you write" in [common-rules.md](common-rules.md)), or no final-report comment can be found (the PR changed after the report)
-- Checks still pending are not a regression. Leave the PR for a later run
+- Pending checks alone are not a regression. Still act on any other regression
 - If the PR regressed:
   1. Post a PR comment (with an agent marker) listing what no longer holds, with the retrieved evidence
   2. Change the issue label from `agent-done` to `agent-in-progress`
