@@ -701,7 +701,8 @@ the adapter.
 - Android authorization through a Custom Tab, callback activity, and code
   exchange is exercised against a local mock provider on API 28 and API 35
   emulators.
-  Live identity-provider interoperability is not yet tested end-to-end.
+  Android has not been tested against a live identity provider; see
+  [live identity-provider coverage](docs/live-idp-interoperability.md).
 
 ## Windows adapter
 
