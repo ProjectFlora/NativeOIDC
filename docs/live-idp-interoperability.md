@@ -166,7 +166,7 @@ over publicly trusted HTTPS.
 
 | Provider | Tenant or realm label | Client labels | Discovery over trusted HTTPS | Loopback dynamic port | Refresh token for public client | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Keycloak | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
+| Keycloak | `keycloak-live` | `native-oidc-desktop` | 2026-12-26 | accepted | issued with `offline_access` | run on demand; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
 | Microsoft Entra ID | `entra-live` | `entra-native` | 2026-12-26 | accepted | issued with `offline_access` | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
 | Auth0 | `auth0-live` | `auth0-native` | 2026-12-26 | rejected ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)) | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
 
@@ -190,9 +190,21 @@ Record values as follows:
 ### Provisioning notes
 
 Observed on 2026-12-26 while provisioning and in the first authorization
-requests from Windows. These notes describe the environments. Case results
+requests from desktop. These notes describe the environments. Case results
 are in [Recorded results](#recorded-results).
 
+- **Keycloak, deployment:** Keycloak 26.0.7 ran in production mode from its
+  ZIP distribution on OpenJDK 21, on a maintainer machine, with the
+  repository's realm file and `--cache=local`. It was served as described in
+  [Private-network alternative](#private-network-alternative). The Compose
+  files, including the public overlay, were not used and remain untested at
+  runtime.
+- **Keycloak, client:** "Consent required" was turned on for
+  `native-oidc-desktop` to test consent denial. The realm file leaves it off.
+- **Keycloak, loopback port:** sign-in completed on a dynamically assigned
+  port with the realm file's `http://127.0.0.1/*` redirect.
+- **Keycloak, refresh tokens:** a refresh token was issued to the public
+  client with the `offline_access` scope, and a refresh returned a new one.
 - **Microsoft Entra ID, redirects:** the portal accepted
   `http://127.0.0.1/oauth/callback` and `nativeoidc-smoke://oauth/callback`.
   It rejected `net.projectflora.nativeoidc.sample:/oauth/callback`, because
@@ -310,6 +322,23 @@ Then:
 Run the service and the proxy or tunnel only during a validation campaign,
 and stop the service with the same `-f` options and `down` afterwards.
 
+#### Private-network alternative
+
+The library needs a publicly trusted certificate, not a publicly reachable
+server. If every validation device is on the maintainer's private network,
+such as a VPN that issues publicly trusted certificates for its hostnames,
+Keycloak can stay unreachable from the internet:
+
+- Bind Keycloak to `127.0.0.1` and let the private network's HTTPS proxy
+  forward to it. Set `KC_HOSTNAME` to the proxy's `https://` origin.
+- Only the maintainer's own devices may reach the proxy. The path
+  restrictions above are then not needed, because the administrator console
+  is not exposed to anyone else. The administrator password and multi-factor
+  authentication rules still apply.
+- Certificates from a public certificate authority appear in public
+  Certificate Transparency logs. Check that the hostname identifies no one
+  before requesting one, and never record the hostname here.
+
 ### Microsoft Entra ID
 
 1. Create a separate Microsoft Entra tenant for this effort.
@@ -392,8 +421,8 @@ row as passed or as a supported integration.
 | --- | --- | --- | --- | --- | --- |
 | Keycloak | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
 | Keycloak | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
-| Keycloak | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
-| Keycloak | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Keycloak | macOS | Loopback | LIP-01–06 | **passed** | 2026-12-26, v1.1.0, RS256; see [Keycloak, desktop](#keycloak-desktop) |
+| Keycloak | Windows | Loopback | LIP-01–06 | **passed** | 2026-12-26, v1.1.0, RS256; see [Keycloak, desktop](#keycloak-desktop) |
 | Microsoft Entra ID | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
 | Microsoft Entra ID | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
 | Microsoft Entra ID | macOS | Loopback | LIP-01–06 | **passed** | 2026-12-26, v1.1.0, RS256; see [Microsoft Entra ID, desktop](#microsoft-entra-id-desktop) |
@@ -414,6 +443,20 @@ and reported only the values below.
 | --- | --- | --- | --- | --- |
 | Windows | 2026-12-26 | Windows 11, 10.0.26300 | Chrome 159.0.8154.113 | Windows x64 ZIP, through its .NET wrapper |
 | macOS | 2026-12-26 | macOS 27.3.1 (26C91) | Chrome 159.0.8154.113 | Swift package |
+
+### Keycloak, desktop
+
+Environment `keycloak-live` (Keycloak 26.0.7), client `native-oidc-desktop`.
+Windows and macOS gave the same results.
+
+| Case | Result |
+| --- | --- |
+| LIP-01 | Passed. |
+| LIP-02 | Passed. Sign-in completed on a dynamically assigned loopback port. |
+| LIP-03 | Passed. The ID Token was signed with RS256, and its issuer and audience matched. |
+| LIP-04 | Passed. With `offline_access`, a refresh token was issued. The refresh returned a new access token, a new validated ID Token, and a new refresh token. |
+| LIP-05 | Passed. Declining consent was reported as the authorization-server error `access_denied`. Cancelling the wait in the host was reported as a cancellation. Neither returned any token state. |
+| LIP-06 | Passed. A request to a different path got `404` and the wait continued. A callback with a wrong `state` was rejected with "state mismatch" and ended the operation without signing in. |
 
 ### Microsoft Entra ID, desktop
 
