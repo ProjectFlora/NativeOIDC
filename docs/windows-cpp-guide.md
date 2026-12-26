@@ -443,6 +443,10 @@ describes. `localhost`, other addresses, a fixed port, HTTPS, and custom
 schemes are rejected. The listener's behavior is specified in
 [loopback callback](loopback-callback.md).
 
+The provider must accept any port in a loopback redirect. Auth0 did not when
+checked, so desktop sign-in with it cannot complete; see
+[provider requirement](loopback-callback.md#provider-requirement-any-port).
+
 ## 3. Authorization, tokens, and expiry
 
 ### Results, handles, and ownership
