@@ -368,6 +368,9 @@ external browser. The adapters manage this for authorization. Use verified
 HTTPS callbacks on mobile where configured, with registered custom schemes
 as fallback; desktop adapters use a dynamically allocated loopback port
 (IPv4 `127.0.0.1` or IPv6 `::1`).
+The provider must therefore accept any port in a loopback redirect. Auth0 did
+not when checked, so desktop sign-in with it cannot complete; see
+[provider requirement](loopback-callback.md#provider-requirement-any-port).
 The core validates the complete callback and state before code exchange.
 
 Rust callers use `AuthorizationSession::authentication_state` after exchange

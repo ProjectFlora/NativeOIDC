@@ -51,6 +51,25 @@ states the common behavior, and the difference is listed under
 - Each operation has its own listener. Two concurrent operations never share
   a port, a callback, or a cancellation.
 
+### Provider requirement: any port
+
+Because the port changes with each operation, the provider must accept any
+port in a loopback redirect URI. [RFC 8252 section 7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3)
+requires this of authorization servers, but not every provider does it. The
+adapters have no fixed-port option, so desktop authorization cannot complete
+with a provider that compares the port with the registered URI.
+
+Such a provider usually shows a redirect URI error in the browser and does not
+return to the app. The app receives no error, and its wait continues until the
+host cancels it.
+
+Known result: Auth0 rejected every port that was not registered, with
+"Callback URL mismatch", when it was checked on 2026-12-26
+([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)). Keycloak and
+Microsoft Entra ID accepted a dynamic port. See the
+[recorded results](live-idp-interoperability.md#recorded-results). iOS/iPadOS
+and Android do not use loopback redirects, so this does not affect them.
+
 ### Routing a request
 
 - The listener reads until the received bytes contain `\r\n\r\n`, and only

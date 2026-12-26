@@ -483,6 +483,10 @@ authorization request ended on Auth0's "Callback URL mismatch" page.
 | LIP-02 | Failed. Auth0 accepts a loopback redirect only on the exact registered port, and the adapters use a dynamic one ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)). |
 | LIP-03–06 | Not run, because no sign-in can complete. No ID Token was issued, so there is no signing algorithm to record. |
 
+Run the Auth0 sign-in again in each later validation campaign. If Auth0
+accepts a dynamic port, update these rows and the
+[provider requirement](loopback-callback.md#provider-requirement-any-port).
+
 ## Release status
 
 Live identity-provider interoperability is not a 1.0.0 release gate. Rows

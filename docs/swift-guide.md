@@ -285,7 +285,10 @@ the optional endpoints above — is documented in
   authorization URL in the external browser. Use a loopback redirect template
   such as `http://127.0.0.1/oauth/callback` or `http://[::1]/oauth/callback`
   in both the provider registration
-  and `redirectUri`. See [loopback callback](loopback-callback.md).
+  and `redirectUri`. See [loopback callback](loopback-callback.md). The
+  provider must accept any port in a loopback redirect. Auth0 did not when
+  checked, so macOS sign-in with it cannot complete; see
+  [provider requirement](loopback-callback.md#provider-requirement-any-port).
 
 ## Authorization
 
