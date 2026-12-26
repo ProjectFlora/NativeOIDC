@@ -167,8 +167,8 @@ over publicly trusted HTTPS.
 | Provider | Tenant or realm label | Client labels | Discovery over trusted HTTPS | Loopback dynamic port | Refresh token for public client | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | Keycloak | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
-| Microsoft Entra ID | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
-| Auth0 | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
+| Microsoft Entra ID | `entra-live` | `entra-native` | 2026-12-26 | not recorded | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
+| Auth0 | `auth0-live` | `auth0-native` | 2026-12-26 | not recorded | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
 
 Record values as follows:
 
@@ -186,6 +186,29 @@ Record values as follows:
 - **Refresh token for public client:** whether a refresh token was issued to
   the public client, and which scope or setting it needed. This decides
   whether LIP-04 can pass or is recorded as limited.
+
+### Provisioning notes
+
+Observed while provisioning on 2026-12-26. No authorization request has been
+made yet, so these notes are not validation results.
+
+- **Microsoft Entra ID, redirects:** the portal accepted
+  `http://127.0.0.1/oauth/callback` and `nativeoidc-smoke://oauth/callback`.
+  It rejected `net.projectflora.nativeoidc.sample:/oauth/callback`, because
+  it requires a custom scheme to be followed by `://`. The client registers
+  `net.projectflora.nativeoidc.sample://oauth/callback` instead. Enter that
+  exact value as the Android sample's redirect URI when testing against
+  Entra ID.
+- **Microsoft Entra ID, discovery:** the document lists `RS256` for ID Tokens
+  and the `offline_access` scope. It has no
+  `code_challenge_methods_supported`, does not list `none` as a token
+  endpoint authentication method, and its JWKS keys have no `alg`.
+- **Auth0, redirects:** the loopback redirect and both custom-scheme
+  redirects, including the `:/` form, were saved without an error.
+- **Auth0, discovery:** the document lists `S256` for PKCE, `none` as a token
+  endpoint authentication method, `RS256` among the ID Token algorithms, and
+  the `offline_access` scope.
+- **Auth0, refresh tokens:** refresh token rotation is off.
 
 ### Common checklist
 
@@ -282,7 +305,9 @@ and stop the service with the same `-f` options and `down` afterwards.
    applications" platform and the loopback redirect. Leave client secrets and
    certificates empty.
 3. Register the mobile redirects (custom scheme now, the HTTPS callback after
-   #436) on the same application or on a separate one. Record whether the
+   #436) on the same application or on a separate one. Use the `scheme://`
+   form for custom schemes (see
+   [Provisioning notes](#provisioning-notes)). Record whether the
    HTTPS callback can be redeemed by a public client without a secret; if it
    cannot, record the constraint instead of adding a secret.
 4. Use the tenant-specific v2.0 issuer
