@@ -167,8 +167,8 @@ over publicly trusted HTTPS.
 | Provider | Tenant or realm label | Client labels | Discovery over trusted HTTPS | Loopback dynamic port | Refresh token for public client | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | Keycloak | not recorded | not recorded | not confirmed | not recorded | not recorded | not provisioned |
-| Microsoft Entra ID | `entra-live` | `entra-native` | 2026-12-26 | not recorded | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
-| Auth0 | `auth0-live` | `auth0-native` | 2026-12-26 | not recorded | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
+| Microsoft Entra ID | `entra-live` | `entra-native` | 2026-12-26 | accepted | issued with `offline_access` | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
+| Auth0 | `auth0-live` | `auth0-native` | 2026-12-26 | rejected ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)) | not recorded | provisioned; HTTPS callback pending [#436](https://github.com/ProjectFlora/NativeOIDC/issues/436) |
 
 Record values as follows:
 
@@ -189,8 +189,9 @@ Record values as follows:
 
 ### Provisioning notes
 
-Observed while provisioning on 2026-12-26. No authorization request has been
-made yet, so these notes are not validation results.
+Observed on 2026-12-26 while provisioning and in the first authorization
+requests from Windows. These notes describe the environments. Case results
+belong in the [matrix](#unverified-interoperability-matrix).
 
 - **Microsoft Entra ID, redirects:** the portal accepted
   `http://127.0.0.1/oauth/callback` and `nativeoidc-smoke://oauth/callback`.
@@ -203,12 +204,23 @@ made yet, so these notes are not validation results.
   and the `offline_access` scope. It has no
   `code_challenge_methods_supported`, does not list `none` as a token
   endpoint authentication method, and its JWKS keys have no `alg`.
+- **Microsoft Entra ID, loopback port:** sign-in completed on a port that was
+  not registered; the registration has no port.
+- **Microsoft Entra ID, refresh tokens:** a refresh token was issued to the
+  public client with the `offline_access` scope, and a refresh returned a new
+  one.
 - **Auth0, redirects:** the loopback redirect and both custom-scheme
   redirects, including the `:/` form, were saved without an error.
 - **Auth0, discovery:** the document lists `S256` for PKCE, `none` as a token
   endpoint authentication method, `RS256` among the ID Token algorithms, and
   the `offline_access` scope.
-- **Auth0, refresh tokens:** refresh token rotation is off.
+- **Auth0, loopback port:** a loopback redirect on an unregistered port was
+  rejected with "Callback URL mismatch". Only the exact registered URI, with
+  no port, reached the login page, so the desktop adapters cannot complete
+  sign-in ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)).
+  Both custom-scheme redirects reached the login page.
+- **Auth0, refresh tokens:** refresh token rotation is off. Whether a refresh
+  token is issued is not recorded, because no sign-in has completed.
 
 ### Common checklist
 
