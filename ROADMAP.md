@@ -395,7 +395,8 @@ authorization, and cancellation; unit tests exercise the flow with a simulated
 browser callback, and CI builds/tests the Windows target and builds the .NET
 wrapper. CI also packages an Apple XCFramework and verifies Rust libraries are
 packaged in the Android release AAR. Live identity-provider interoperability
-remains explicitly unverified.
+is verified only for the combinations recorded as passed in
+[docs/live-idp-interoperability.md](docs/live-idp-interoperability.md#interoperability-matrix).
 
 Security edge-case audit results and scope boundaries are recorded in
 [the audit ledger](docs/security-edge-case-audit.md) ([#62](https://github.com/ProjectFlora/NativeOIDC/issues/62), accepted 2026-11-12).

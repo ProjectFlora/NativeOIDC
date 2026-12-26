@@ -1,16 +1,16 @@
 # Live identity-provider interoperability status
 
-This document records live identity-provider interoperability that is
-explicitly unverified for the 1.0.0 release, and defines the live validation
-effort planned after 1.0.0. It complements the local mock-provider checks in
+This document records which live identity-provider combinations have been
+validated, and defines the live validation effort carried out after 1.0.0.
+None were validated for the 1.0.0 release. It complements the local mock-provider checks in
 CI; it does not introduce provider-specific behavior into the library.
 
 ## Scope and recording policy
 
 The project does not operate dedicated IdP tenants, Keycloak hosting, or
 mobile callback-domain infrastructure for the 1.0.0 release. Consequently, no
-live provider or real-device result is required for 1.0.0, and the matrix
-below remains **not verified** until the
+live provider or real-device result is required for 1.0.0, and each row of the
+[matrix](#interoperability-matrix) remains **not verified** until the
 [post-1.0.0 validation effort](#post-100-validation-effort) records evidence.
 
 The post-1.0.0 effort validates these providers:
@@ -27,7 +27,7 @@ library completes its documented validation. Record the provider tenant or
 realm only by a non-sensitive label; never record a token, credential, client
 secret, or test user's identifying information.
 
-Any future result must include the date, NativeOIDC revision or release
+Each result must include the date, NativeOIDC revision or release
 candidate, OS and browser version, redirect type, ID Token signing algorithm,
 and a status of **passed**, **limited**, **failed**, or **not verified**. A
 limited or failed result must link to an issue that explains the constraint or
@@ -191,7 +191,7 @@ Record values as follows:
 
 Observed on 2026-12-26 while provisioning and in the first authorization
 requests from Windows. These notes describe the environments. Case results
-belong in the [matrix](#unverified-interoperability-matrix).
+are in [Recorded results](#recorded-results).
 
 - **Microsoft Entra ID, redirects:** the portal accepted
   `http://127.0.0.1/oauth/callback` and `nativeoidc-smoke://oauth/callback`.
@@ -382,11 +382,11 @@ establish real-device verified-link or App Link interoperability.
 Simulator and emulator checks remain useful regression tests but do not
 replace the real-device verified-link results above.
 
-## Unverified interoperability matrix
+## Interoperability matrix
 
-The project does not claim live-provider interoperability for these rows.
-They must not be represented as passed or as a supported integration without
-recorded validation evidence.
+The project claims live-provider interoperability only for rows marked
+**passed**, and only for the recorded versions. Do not represent any other
+row as passed or as a supported integration.
 
 | Provider | Platform | Redirect | Cases | Status | Evidence / limitation |
 | --- | --- | --- | --- | --- | --- |
@@ -396,16 +396,54 @@ recorded validation evidence.
 | Keycloak | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
 | Microsoft Entra ID | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
 | Microsoft Entra ID | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
-| Microsoft Entra ID | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
-| Microsoft Entra ID | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Microsoft Entra ID | macOS | Loopback | LIP-01–06 | **passed** | 2026-12-26, v1.1.0, RS256; see [Microsoft Entra ID, desktop](#microsoft-entra-id-desktop) |
+| Microsoft Entra ID | Windows | Loopback | LIP-01–06 | **passed** | 2026-12-26, v1.1.0, RS256; see [Microsoft Entra ID, desktop](#microsoft-entra-id-desktop) |
 | Auth0 | iOS / iPadOS | HTTPS verified link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
 | Auth0 | Android | App Link | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#439](https://github.com/ProjectFlora/NativeOIDC/issues/439)) |
-| Auth0 | macOS | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
-| Auth0 | Windows | Loopback | LIP-01–06 | not verified | Pending post-1.0.0 validation ([#438](https://github.com/ProjectFlora/NativeOIDC/issues/438)) |
+| Auth0 | macOS | Loopback | LIP-01–06 | **failed** | 2026-12-26, v1.1.0; Auth0 rejects dynamic loopback ports ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)); see [Auth0, desktop](#auth0-desktop) |
+| Auth0 | Windows | Loopback | LIP-01–06 | **failed** | 2026-12-26, v1.1.0; Auth0 rejects dynamic loopback ports ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)); see [Auth0, desktop](#auth0-desktop) |
+
+## Recorded results
+
+All runs used the published NativeOIDC v1.1.0 packages, the default system
+browser, and the portless redirect template `http://127.0.0.1/oauth/callback`,
+for which the adapter chose the port. A small test program called the library
+and reported only the values below.
+
+| Platform | Date | OS | Browser | Package |
+| --- | --- | --- | --- | --- |
+| Windows | 2026-12-26 | Windows 11, 10.0.26300 | Chrome 159.0.8154.113 | Windows x64 ZIP, through its .NET wrapper |
+| macOS | 2026-12-26 | macOS 27.3.1 (26C91) | Chrome 159.0.8154.113 | Swift package |
+
+### Microsoft Entra ID, desktop
+
+Environment `entra-live`, client `entra-native`. Windows and macOS gave the
+same results.
+
+| Case | Result |
+| --- | --- |
+| LIP-01 | Passed. Discovery with the tenant-specific v2.0 issuer. |
+| LIP-02 | Passed. Sign-in completed on a dynamically assigned loopback port that was not registered. |
+| LIP-03 | Passed. The ID Token was signed with RS256, and its issuer and audience matched. |
+| LIP-04 | Passed. With `offline_access`, a refresh token was issued. The refresh returned a new access token, a new validated ID Token, and a new refresh token. |
+| LIP-05 | Passed. Declining consent was reported as the authorization-server error `consent_required`. Cancelling the wait in the host was reported as a cancellation. Neither returned any token state. |
+| LIP-06 | Passed. A request to a different path got `404` and the wait continued. A callback with a wrong `state` was rejected with "state mismatch" and ended the operation without signing in. |
+
+### Auth0, desktop
+
+Environment `auth0-live`, client `auth0-native`. On Windows and macOS, the
+authorization request ended on Auth0's "Callback URL mismatch" page.
+
+| Case | Result |
+| --- | --- |
+| LIP-01 | Discovery succeeded and the browser opened the authorization endpoint. |
+| LIP-02 | Failed. Auth0 accepts a loopback redirect only on the exact registered port, and the adapters use a dynamic one ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)). |
+| LIP-03–06 | Not run, because no sign-in can complete. No ID Token was issued, so there is no signing algorithm to record. |
 
 ## Release status
 
-Live identity-provider interoperability is not a 1.0.0 release gate. The
-unverified matrix is a documented limitation, not evidence of compatibility.
+Live identity-provider interoperability is not a 1.0.0 release gate. Rows
+marked **not verified** are a documented limitation, not evidence of
+compatibility.
 Record the post-1.0.0 effort's evidence and limitations in this document
 before representing a provider or platform integration as validated.
