@@ -73,7 +73,7 @@ Re-evaluate each reviewer independently after every push and before reporting. R
 
 There are two reviewers, and they arrive at different times.
 - **Copilot**: reviews automatically when the PR is created (usually within a few minutes)
-- **Orca Bot**: currently reviews each repository once every three hours on a rotating schedule
+- **Orca Bot**: visits this repository according to its configured review schedule
   - It posts from the same account as the agent and me (`saitomarch`). Identify its posts by the `<!-- orca-bot -->` marker (see "Post Markers" in [common-rules.md](common-rules.md))
 
 How the two reviewers interact:
