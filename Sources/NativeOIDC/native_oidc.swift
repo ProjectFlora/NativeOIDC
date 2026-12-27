@@ -4592,8 +4592,9 @@ public func FfiConverterTypeFfiStoreError_lift(_ buf: RustBuffer) throws -> FfiS
 /**
  * Errors of `FfiStoredSession` operations.
  *
- * The exported `Debug` and `Display` forms leave out the provider
- * description, as those of `FfiError` do.
+ * The exported `Debug` and `Display` forms leave out the provider's error
+ * description and the transport's diagnostic message, because either can
+ * contain a token. Read them from the `error` of `Auth`.
  */
 public 
 enum FfiStoredSessionError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
@@ -5201,6 +5202,11 @@ public func revoke(configuration: FfiServiceConfiguration, clientId: String, tok
  * to two keys that start with `key_prefix`, and delete both entries at the
  * end, also after a failed check. Use a prefix that no real entry uses.
  *
+ * The check for an abandoned save reads once, directly after the delete, so
+ * it cannot detect a write that lands later. Test that order separately,
+ * with a test of your backend that controls when the pending write
+ * completes.
+ *
  * The checks cannot show that a store persists its entries, protects them,
  * or keeps values out of logs. Test persistence by loading an entry from a
  * new store instance, and review the rest.
@@ -5281,7 +5287,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_func_revoke() != 21293) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_native_oidc_checksum_func_check_state_store_conformance() != 33622) {
+    if (uniffi_native_oidc_checksum_func_check_state_store_conformance() != 63366) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_func_new_in_memory_state_store() != 60603) {
