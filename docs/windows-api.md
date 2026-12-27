@@ -252,6 +252,12 @@ store that needs diagnostics must record them on its own, without the value.
 The methods run on a worker thread that waits for the returned task, so a
 store must not wait for an operation of the session that called it.
 
+Text crosses the C ABI as a NUL-terminated UTF-8 string. A key, key prefix,
+state, or session request that contains a NUL character or an unpaired
+surrogate throws `ArgumentException`, because it would arrive changed: two keys
+could become the same one. A loaded value with such text counts as a store
+failure (`Other`), and the entry stays.
+
 A failed session operation throws `StoredSessionException`, which derives from
 `InvalidOperationException`. Its `Failure` is `Auth`, `Store`,
 `RefreshedButNotSaved`, `InvalidStoredState`, or `SignedOut`, and `StoreError`

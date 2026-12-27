@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
@@ -239,10 +240,7 @@ public static class NativeOidcWindows
         {
             throw new ArgumentNullException(nameof(store));
         }
-        if (keyPrefix is null)
-        {
-            throw new ArgumentNullException(nameof(keyPrefix));
-        }
+        NativeMethods.RequireText(keyPrefix, nameof(keyPrefix));
 
         return Task.Run(() =>
         {
@@ -334,6 +332,34 @@ public static class NativeOidcWindows
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true,
             EntryPoint = "native_oidc_windows_result_free")]
         private static extern void FreeResult(IntPtr result);
+
+        private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        /// <summary>
+        /// Rejects text that would change on its way to the C ABI: marshalling
+        /// ends it at an embedded NUL and replaces unpaired surrogates, so
+        /// that two store keys could become the same one. The messages leave
+        /// out the text, because it can contain a token.
+        /// </summary>
+        internal static void RequireText(string value, string name)
+        {
+            if (value is null)
+            {
+                throw new ArgumentNullException(name);
+            }
+            if (value.IndexOf('\0') >= 0)
+            {
+                throw new ArgumentException("The text contains a NUL character.", name);
+            }
+            try
+            {
+                StrictUtf8.GetByteCount(value);
+            }
+            catch (EncoderFallbackException)
+            {
+                throw new ArgumentException("The text contains an unpaired surrogate.", name);
+            }
+        }
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true,
             EntryPoint = "native_oidc_windows_result_store_status")]
@@ -454,8 +480,11 @@ public static class NativeOidcWindows
 /// store and remains responsible for its security: the value contains tokens,
 /// so an implementation must use protected storage, and must never log a value
 /// or fall back to unprotected storage silently.</para>
-/// <para>The key is an opaque string chosen by the host. The value is the state
-/// JSON; a store must return it unchanged and must not interpret it. The calls
+/// <para>The key is an opaque string chosen by the host. It must not contain a
+/// NUL character or an unpaired surrogate. The value is the state JSON; a store
+/// must return it unchanged and must not interpret it. A loaded value with a
+/// NUL character or an unpaired surrogate counts as
+/// <see cref="StateStoreError.Other"/>. The calls
 /// of one <see cref="StoredSession"/> never overlap: the next one starts after
 /// the returned task has completed.</para>
 /// <para>Report a failure with <see cref="StateStoreException"/>. Any other
@@ -622,10 +651,7 @@ public sealed class StoredSession : IDisposable
         string stateJson)
     {
         RequireStoreAndKey(store, key);
-        if (stateJson is null)
-        {
-            throw new ArgumentNullException(nameof(stateJson));
-        }
+        NativeOidcWindows.NativeMethods.RequireText(stateJson, nameof(stateJson));
 
         return Open(store, (in StateStoreCallbacks callbacks, out IntPtr session) =>
             NativeOidcWindows.NativeMethods.CreateStoredSession(
@@ -694,10 +720,7 @@ public sealed class StoredSession : IDisposable
     /// </param>
     public Task RefreshAsync(string requestJson, CancellationToken cancellationToken = default)
     {
-        if (requestJson is null)
-        {
-            throw new ArgumentNullException(nameof(requestJson));
-        }
+        NativeOidcWindows.NativeMethods.RequireText(requestJson, nameof(requestJson));
 
         return Task.Run(() =>
         {
@@ -771,10 +794,7 @@ public sealed class StoredSession : IDisposable
         {
             throw new ArgumentNullException(nameof(store));
         }
-        if (key is null)
-        {
-            throw new ArgumentNullException(nameof(key));
-        }
+        NativeOidcWindows.NativeMethods.RequireText(key, nameof(key));
     }
 
     private static void ThrowOnFailure(
@@ -838,6 +858,8 @@ internal struct StateStoreCallbacks
             var value = store.LoadAsync(name).GetAwaiter().GetResult();
             if (value != null)
             {
+                // Run() reports the exception as a store failure.
+                NativeOidcWindows.NativeMethods.RequireText(value, nameof(value));
                 NativeOidcWindows.NativeMethods.SetLoadedValue(loaded, value);
             }
         });

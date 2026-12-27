@@ -350,6 +350,58 @@ public class StoredSessionTests
             "requestJson", () => Refresh(session, null!));
     }
 
+    /// <summary>
+    /// A C string ends at a NUL, and marshalling replaces unpaired surrogates,
+    /// so such text would reach the store as another key.
+    /// </summary>
+    [Theory]
+    [InlineData(0x0000)]
+    [InlineData(0xD800)]
+    public async Task TextThatACStringCannotCarryIsRejected(int code)
+    {
+        // A number, because an attribute cannot hold an unpaired surrogate.
+        var invalid = ((char)code).ToString();
+        var store = new TestStore();
+        foreach (var key in new[] { Key + invalid, Key + invalid + "other", invalid })
+        {
+            Assert.Throws<ArgumentException>(
+                "key", () => StoredSession.Create(store, key, InitialState));
+            await Assert.ThrowsAsync<ArgumentException>(
+                "key", () => StoredSession.RestoreAsync(store, key));
+            await Assert.ThrowsAsync<ArgumentException>(
+                "keyPrefix", () => NativeOidcWindows.CheckStateStoreConformanceAsync(store, key));
+        }
+        var state = Assert.Throws<ArgumentException>(
+            "stateJson",
+            () => StoredSession.Create(store, Key, InitialState + invalid + "secret-token"));
+        Assert.DoesNotContain("secret-token", state.ToString());
+        Assert.Empty(store.Calls);
+
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
+        using var session = StoredSession.Create(store, Key, InitialState);
+        await Assert.ThrowsAsync<ArgumentException>(
+            "requestJson", () => Refresh(session, "{}" + invalid));
+    }
+
+    /// <summary>
+    /// The part before the invalid text is valid state, which must not be
+    /// restored.
+    /// </summary>
+    [Theory]
+    [InlineData(0x0000)]
+    [InlineData(0xD800)]
+    public async Task LoadedValueThatACStringCannotCarryIsAStoreError(int code)
+    {
+        var invalid = ((char)code).ToString();
+        NativeLibraryProbe.SkipUnlessAvailable(SkipReason);
+        var store = new TestStore();
+        var stored = InitialState + invalid + "secret-token";
+        store.Entries[Key] = stored;
+        AssertStoreFailure(
+            StateStoreError.Other, await Fails(StoredSession.RestoreAsync(store, Key)));
+        Assert.Equal(stored, store.Entries[Key]);
+    }
+
     private static async Task AssertSignedOut(StoredSession session, string request)
     {
         Assert.Equal(StoredSessionFailure.SignedOut, (await Fails(session.SaveAsync())).Failure);
