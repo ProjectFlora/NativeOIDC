@@ -339,8 +339,8 @@ upload steps.
 
 | Component (`component_id`) | Paths | Data today |
 | --- | --- | --- |
-| Rust core (`rust_core`) | `src/**`, except `src/ffi.rs` and `src/windows/**` | Yes |
-| Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
+| Rust core (`rust_core`) | `src/**`, except `src/ffi.rs`, `src/ffi/**`, and `src/windows/**` | Yes |
+| Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `src/ffi/**`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
 | Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
 | Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | Yes, from the `swift` flag ([#451](https://github.com/ProjectFlora/NativeOIDC/issues/451)) |
 | Android adapter (`android_adapter`) | `native/android/**` | Yes, from the `kotlin` flag ([Kotlin adapter coverage](#kotlin-adapter-coverage), #433) |

@@ -8,6 +8,19 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Added
 
+- An optional store interface for the authentication state in the Rust core
+  and the Swift and Kotlin bindings. A host implements
+  `AuthenticationStateStore` (`NativeAuthenticationStateStore` in Swift and
+  Kotlin), and `StoredSession` (`FfiStoredSession`) restores the state, saves
+  it after every refresh, and deletes it on local sign-out, so that a late
+  refresh cannot bring back deleted state. When a refresh succeeds but saving
+  fails, the error is `RefreshedButNotSaved`: the session keeps the new
+  tokens, and `save` retries without another refresh. The library still ships
+  no persistent storage; the in-memory store is for tests, and
+  `check_state_store_conformance` lets store authors test an implementation.
+  Hosts that use no store are not affected, and existing state JSON loads
+  without migration
+  ([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489)).
 - The Windows .NET wrapper is published to NuGet as
   [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
   release from the release's own Windows binaries: the package carries the

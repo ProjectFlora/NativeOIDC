@@ -51,11 +51,13 @@ component_management:
       paths:
         - "src/**"
         - "!src/ffi.rs"
+        - "!src/ffi/**"
         - "!src/windows/**"
     - component_id: rust_ffi
       name: Rust FFI (UniFFI)
       paths:
         - "src/ffi.rs"
+        - "src/ffi/**"
         # The UniFFI binding generator binary.
         - "uniffi-bindgen.rs"
     - component_id: rust_windows
