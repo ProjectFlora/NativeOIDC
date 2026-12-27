@@ -60,7 +60,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
-import java.util.Base64
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
@@ -285,6 +285,40 @@ class GuideExamplesTest {
             directory.deleteRecursively()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry("nativeoidc-guide-store-keys")
+        }
+    }
+
+    // Guide section 4 (store contract): a key long enough that an encoding of
+    // it would exceed the file-name component limit still round-trips: the
+    // store maps every key to a bounded file name.
+    @Test
+    fun keystoreStateStoreMapsLongKeysToBoundedFileNames() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-longkey-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-longkey")
+        try {
+            // 200 ASCII bytes: URL-safe Base64 would need 267 characters plus
+            // the `.state` suffix, over the 255-byte component limit.
+            val longKey = "k".repeat(200)
+            store.save(longKey, "state-for-long-key")
+            assertEquals("state-for-long-key", store.load(longKey))
+
+            // The key has its own file inside the directory, and the name
+            // stays within the component limit.
+            val names = directory.list()!!
+            assertEquals(1, names.size)
+            assertTrue(
+                "file name exceeds the component limit: ${names.single()}",
+                names.single().length < 255,
+            )
+
+            store.delete(longKey)
+            assertNull(store.load(longKey))
+            assertTrue(directory.list()!!.isEmpty())
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-longkey")
         }
     }
 
@@ -691,8 +725,10 @@ class EncryptedStateStore(
  * share or clobber each other's temporary data, a pending save cannot publish
  * after a delete that started after it, and the first saves for different keys
  * cannot race the creation of the shared Keystore key. The opaque key becomes
- * the file name through an encoding, so a key with path separators stays
- * inside the store directory and distinct keys never resolve to the same file.
+ * the file name through a SHA-256 digest, so a key with path separators stays
+ * inside the store directory, the file name stays within the component limit
+ * for keys of any length, and distinct keys never resolve to the same file
+ * except for a cryptographically impractical digest collision.
  */
 class KeystoreStateStore(
     private val directory: File,
@@ -701,14 +737,18 @@ class KeystoreStateStore(
     private val lock = Mutex()
 
     /**
-     * Maps a key to a safe, distinct file name: the URL-safe Base64 encoding
-     * of the key's UTF-8 bytes, with a `.state` suffix. The encoding is
-     * injective, so distinct keys stay distinct, and separators or traversal
-     * segments in the key cannot reach the file name.
+     * Maps a key to a safe, distinct, bounded file name: the SHA-256 hex digest
+     * of the key's UTF-8 bytes, with a `.state` suffix. The name is a fixed 70
+     * bytes, so it stays within the 255-byte file-name component limit for keys
+     * of any length — a 200-byte key would encode to 267 Base64 characters plus
+     * the suffix, over the limit. Separators or traversal segments in the key
+     * cannot reach the file name. Distinct keys map to distinct files except
+     * for a SHA-256 collision, which is cryptographically impractical.
      */
     private fun fileFor(key: String): File {
-        val encoded =
-            Base64.getUrlEncoder().withoutPadding().encodeToString(key.toByteArray(StandardCharsets.UTF_8))
+        val digest =
+            MessageDigest.getInstance("SHA-256").digest(key.toByteArray(StandardCharsets.UTF_8))
+        val encoded = digest.joinToString("") { "%02x".format(it) }
         return File(directory, "$encoded.state")
     }
 

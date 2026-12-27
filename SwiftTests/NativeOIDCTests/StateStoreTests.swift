@@ -294,7 +294,14 @@ final class StateStoreTests: XCTestCase {
         let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
 
         let saveTask = Task { try await session.save() }
-        await store.waitForSaveToEnter()
+        // The release runs on every exit path, including a failed wait below,
+        // so a save that never enters the store cannot strand the test.
+        defer { store.releaseSave() }
+        guard await store.waitForSaveToEnter(.seconds(10)) else {
+            saveTask.cancel()
+            XCTFail("the save never entered the store")
+            return
+        }
 
         let signOutTask = Task { try await session.signOut() }
         // Let the sign-out reach the point where it waits for the save.
@@ -348,13 +355,20 @@ final class StateStoreTests: XCTestCase {
         let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
 
         let task = Task { try await session.save() }
-        await store.waitForSaveToEnter()
+        // The release runs on every exit path, including a failed wait below,
+        // so a save that never enters the store fails the test within the
+        // deadline instead of waiting forever, and the suspended callback is
+        // released either way.
+        defer { store.releaseSave() }
+        guard await store.waitForSaveToEnter(.seconds(10)) else {
+            task.cancel()
+            XCTFail("the save never entered the store")
+            return
+        }
 
         // Cancel the calling task while the store callback is suspended, then
-        // let the callback finish. The release also runs in the cleanup below,
-        // so a failed assertion cannot strand the suspended callback.
+        // let the callback finish.
         task.cancel()
-        defer { store.releaseSave() }
         store.releaseSave()
 
         // The task completes within the deadline: the abandoned save is
@@ -492,8 +506,9 @@ private final class ThrowingHostStore: NativeAuthenticationStateStore, @unchecke
 private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: String] = [:]
-    /// Resumed when a save waits inside the store for the release.
-    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    /// Set when a save waits inside the store for the release, so
+    /// `waitForSaveToEnter` can observe the wait.
+    private var saveEntered = false
     /// Resumed by `releaseSave` to let the in-flight save finish.
     private var releaseWaiter: CheckedContinuation<Void, Never>?
 
@@ -502,18 +517,16 @@ private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked S
     }
 
     func save(key: String, serializedState: String) async throws {
-        // Wait until the test lets this save finish, announcing the wait so
-        // the test can order the sign-out against it. The waiter setup runs in
-        // the synchronous continuation closure; the announcement resumes after
-        // the lock is released.
+        // Wait until the test lets this save finish, marking the wait so the
+        // test can order the sign-out against it and so `waitForSaveToEnter`
+        // can observe it. The waiter setup runs in the synchronous
+        // continuation closure; the release resumes after the lock is
+        // released.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            var entered: CheckedContinuation<Void, Never>?
             lock.lock()
+            saveEntered = true
             releaseWaiter = continuation
-            entered = enteredWaiter
-            enteredWaiter = nil
             lock.unlock()
-            entered?.resume()
         }
         withLock { entries[key] = serializedState }
     }
@@ -522,18 +535,24 @@ private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked S
         withLock { entries[key] = nil }
     }
 
-    /// Waits until a save is inside the store, waiting for the release.
-    func waitForSaveToEnter() async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lock.lock()
-            if releaseWaiter != nil {
-                // A save is already inside the store.
-                lock.unlock()
-                continuation.resume()
-                return
+    /// Waits until a save is inside the store, waiting for the release, or
+    /// until the deadline passes. Returns false when no save entered in time,
+    /// so the caller can fail the test instead of waiting forever for a
+    /// callback that never arrives.
+    func waitForSaveToEnter(_ duration: Duration) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + duration
+        while true {
+            // The critical section runs in the synchronous helper: NSLock is
+            // unavailable from async contexts directly.
+            let entered: Bool = withLock { saveEntered }
+            if entered { return true }
+            if clock.now >= deadline { return false }
+            do {
+                try await Task.sleep(for: .milliseconds(5))
+            } catch {
+                return false
             }
-            enteredWaiter = continuation
-            lock.unlock()
         }
     }
 
@@ -584,6 +603,14 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
         self.service = service
     }
 
+    // The store contract requires calls for one key to take effect in the
+    // order they start: the save's update/add sequence and the deletes run
+    // under this lock, so a delete that starts while the update has failed
+    // and the fallback add has not run takes effect after the add, and the
+    // add cannot resurrect the deleted state. The Keychain calls are
+    // synchronous, so one lock hold covers the whole sequence.
+    private let lock = NSLock()
+
     private func query(for key: String) -> [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
@@ -610,22 +637,34 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
     }
 
     func save(key: String, serializedState: String) async throws {
-        var query = query(for: key)
-        let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
-        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            query[kSecValueData] = Data(serializedState.utf8)
-            status = SecItemAdd(query as CFDictionary, nil)
+        try withLock {
+            var query = query(for: key)
+            let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+            var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+            if status == errSecItemNotFound {
+                query[kSecValueData] = Data(serializedState.utf8)
+                status = SecItemAdd(query as CFDictionary, nil)
+            }
+            guard status == errSecSuccess else { throw FfiStoreError.Other }
         }
-        guard status == errSecSuccess else { throw FfiStoreError.Other }
     }
 
     func delete(key: String) async throws {
-        let status = SecItemDelete(query(for: key) as CFDictionary)
-        // Deleting a missing entry succeeds, as the contract requires.
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw FfiStoreError.Other
+        try withLock {
+            let status = SecItemDelete(query(for: key) as CFDictionary)
+            // Deleting a missing entry succeeds, as the contract requires.
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw FfiStoreError.Other
+            }
         }
+    }
+
+    // NSLock is unavailable from async contexts, so the synchronous critical
+    // sections run in this helper.
+    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
     }
 }
 #endif

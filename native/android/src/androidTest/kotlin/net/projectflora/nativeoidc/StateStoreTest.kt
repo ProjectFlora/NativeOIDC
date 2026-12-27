@@ -6,6 +6,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -317,15 +319,16 @@ class StateStoreTest {
     @Test
     fun testCancellationWhileTheStoreCallbackIsSuspended() =
         runBlocking {
-            // The generated Kotlin bridge suspends on a cancellable
-            // continuation: cancelling the calling coroutine fails the call
-            // instead of stranding it, and dropping the Rust future cancels
-            // the store callback's coroutine, so the abandoned save never
-            // reaches the store. What must hold is that the cancellation
-            // leaves nothing behind: the call completes, no entry is written
-            // even once the callback is released, and the session stays
-            // usable for a retry.
-            val store = GatedSaveStore()
+            // Cancelling the calling coroutine fails the abandoned save
+            // instead of stranding it. Whether the store callback then
+            // writes the state is the bridge's cancellation detail, and the
+            // store contract allows an abandoned save to finish: the test
+            // does not assert that the entry is absent. What must hold is
+            // that the callback settles observably, the session stays usable
+            // for a retry, and a delete started after the abandoned save
+            // stays effective: the per-key serializing store applies it after
+            // any late write, so the entry ends up gone either way.
+            val store = SerializingGatedSaveStore()
             val state = state()
             val session = FfiStoredSession.create(store, "account", state)
             try {
@@ -350,12 +353,12 @@ class StateStoreTest {
                     outcome?.isFailure == true,
                 )
 
-                // Release the callback and let any survivor finish. The
-                // cancelled callback stays cancelled, so the abandoned save
-                // cannot publish a late write.
+                // Release the callback and wait for its settlement — an
+                // explicit signal rather than a fixed delay. The write either
+                // lands or the callback is cancelled, and both settle the
+                // same way.
                 store.release.complete(Unit)
-                delay(300)
-                assertNull(store.load("account"))
+                withTimeout(TIMEOUT_MS) { store.settled.await() }
 
                 // The session knows the save did not complete, and a retry
                 // stores the state.
@@ -363,6 +366,12 @@ class StateStoreTest {
                 session.save()
                 assertFalse(session.hasUnsavedChanges())
                 assertNotNull(store.load("account"))
+
+                // The delete started after the abandoned save stays
+                // effective: whatever the abandoned save wrote, the entry
+                // ends up gone.
+                session.signOut()
+                assertNull(store.load("account"))
             } finally {
                 store.release.complete(Unit)
                 session.close()
@@ -450,6 +459,54 @@ private class GatedSaveStore : NativeAuthenticationStateStore {
 
     override suspend fun delete(key: String) {
         synchronized(lock) { entries.remove(key) }
+    }
+}
+
+/**
+ * A host store that keeps its entries in memory, serializes every call per key
+ * (the store contract's ordering guarantee), and signals the save lifecycle
+ * with explicit deferreds: [entered] when a save waits inside the store,
+ * [release] to let it finish, and [settled] once the save call has fully
+ * returned — whether its write landed or the callback was cancelled. A test
+ * can therefore wait for the callback's settlement instead of guessing with a
+ * fixed delay.
+ */
+private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
+    /** Completed when a save waits inside the store for the release. */
+    val entered = CompletableDeferred<Unit>()
+
+    /** Completed by the test to let the in-flight save finish. */
+    val release = CompletableDeferred<Unit>()
+
+    /** Completed once the suspended save has fully settled, either way. */
+    val settled = CompletableDeferred<Unit>()
+
+    private val guard = Any()
+    private val locks = mutableMapOf<String, Mutex>()
+    private val entries = mutableMapOf<String, String>()
+
+    private fun lockFor(key: String): Mutex =
+        synchronized(guard) { locks.getOrPut(key) { Mutex() } }
+
+    override suspend fun load(key: String): String? =
+        lockFor(key).withLock { entries[key] }
+
+    override suspend fun save(key: String, serializedState: String) {
+        lockFor(key).withLock {
+            entered.complete(Unit)
+            try {
+                release.await()
+                entries[key] = serializedState
+            } finally {
+                // Settles on both outcomes: the write landed, or the callback
+                // was cancelled while suspended.
+                settled.complete(Unit)
+            }
+        }
+    }
+
+    override suspend fun delete(key: String) {
+        lockFor(key).withLock { entries.remove(key) }
     }
 }
 
