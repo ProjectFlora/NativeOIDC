@@ -54,6 +54,7 @@ async fn measure_limit(store: &KeyringStateStore, key: &str, high: usize) -> Opt
 async fn credential_manager_has_a_bounded_per_credential_limit() {
     let store = credman_store();
     let limit = measure_limit(&store, "prototype.size-limit", 6000)
+        .await
         .expect("Credential Manager accepts at least a small value");
     // The store validates against CRED_MAX_CREDENTIAL_BLOB_SIZE (2560 bytes).
     // Record the measured value and require it to be a sane bounded limit.

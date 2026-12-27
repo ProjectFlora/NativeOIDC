@@ -22,9 +22,9 @@ apple-native-keyring-store = { version = "1.0", features = ["keychain", "protect
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = "1.1"
 windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
     "Win32_Security_Credentials",
     "Win32_Security_Cryptography",
-    "Win32_System_Com",
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]

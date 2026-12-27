@@ -26,10 +26,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use native_oidc::{AuthenticationStateStore, StoreError};
 use tokio::sync::Mutex;
+use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
-use windows_sys::Win32::System::Com::CoTaskMemFree;
 
 use crate::run_ordered;
 
@@ -93,7 +93,9 @@ fn protect(data: &[u8]) -> Result<Vec<u8>, StoreError> {
     }
     let result =
         unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
-    unsafe { CoTaskMemFree(output.pbData.cast()) };
+    // DPAPI allocates the output blob with LocalAlloc: the documented way to
+    // free it is LocalFree, not CoTaskMemFree.
+    unsafe { LocalFree(output.pbData.cast()) };
     Ok(result)
 }
 
@@ -123,7 +125,9 @@ fn unprotect(data: &[u8]) -> Result<Vec<u8>, StoreError> {
     }
     let result =
         unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
-    unsafe { CoTaskMemFree(output.pbData.cast()) };
+    // DPAPI allocates the output blob with LocalAlloc: the documented way to
+    // free it is LocalFree, not CoTaskMemFree.
+    unsafe { LocalFree(output.pbData.cast()) };
     Ok(result)
 }
 
