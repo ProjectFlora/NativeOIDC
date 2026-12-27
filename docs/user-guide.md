@@ -596,7 +596,11 @@ These forms do not cover everything:
   value.
 - Kotlin `FfiException.message` is generated from every field, so for
   `AuthorizationServer` and `ClientRegistrationServer` it includes the
-  provider description.
+  provider description. `FfiStoredSessionException.message` leaves out the
+  provider description and the transport message, and prints an OAuth error
+  code that is not a standard one as `unrecognized_error`. The nested
+  `FfiException` in its `error` property still has a `message` of its own,
+  which includes the provider description.
 - Field access, Kotlin `componentN()` and `copy()`, and serialization of the
   fields by the host return the values themselves.
 

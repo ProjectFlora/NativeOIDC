@@ -11,9 +11,11 @@ use crate::{
 
 /// Errors of [`StoredSession`] operations.
 ///
-/// The `Debug` and `Display` forms leave out the provider's error description
-/// and the transport's diagnostic message, because either can contain a
-/// token. Match [`Self::Auth`] to read them.
+/// The `Debug` and `Display` forms leave out text that a provider or a
+/// transport chose, because it can contain a token: the error description,
+/// the transport's diagnostic message, and an error code that is not a
+/// standard one, which prints as `unrecognized_error`. Match [`Self::Auth`]
+/// to read them.
 #[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum StoredSessionError {
@@ -64,15 +66,54 @@ impl fmt::Debug for StoredSessionError {
     }
 }
 
-/// Formats an error without the text that a provider or a transport supplied,
-/// except the OAuth error code.
+/// Returns a standard OAuth error code unchanged, and `unrecognized_error` for
+/// any other code.
+///
+/// The parser checks only the character set of a code, so a provider can put
+/// any text there, including a token.
+pub(crate) fn printable_error_code(code: &str) -> &str {
+    match code {
+        // RFC 6749, sections 4.1.2.1 and 5.2.
+        "access_denied"
+        | "invalid_client"
+        | "invalid_grant"
+        | "invalid_request"
+        | "invalid_scope"
+        | "server_error"
+        | "temporarily_unavailable"
+        | "unauthorized_client"
+        | "unsupported_grant_type"
+        // OpenID Connect Core 1.0, section 3.1.2.6.
+        | "account_selection_required"
+        | "consent_required"
+        | "interaction_required"
+        | "login_required"
+        // RFC 8707 and RFC 9449.
+        | "invalid_target"
+        | "invalid_dpop_proof"
+        | "use_dpop_nonce" => code,
+        _ => "unrecognized_error",
+    }
+}
+
+/// Formats an error without the text that a provider or a transport chose.
 struct RedactedAuthError<'a>(&'a AuthError);
 
 impl fmt::Display for RedactedAuthError<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
+            AuthError::AuthorizationServer { code, .. } => write!(
+                f,
+                "authorization server returned error: {}",
+                printable_error_code(code)
+            ),
+            AuthError::ClientRegistrationServer { code, .. } => write!(
+                f,
+                "client registration server returned error: {}",
+                printable_error_code(code)
+            ),
             AuthError::TransportFailure(_) => fmt::Display::fmt(&AuthError::Transport, f),
-            // The other messages have no description.
+            // The other messages are fixed texts or a status code.
             error => fmt::Display::fmt(error, f),
         }
     }
@@ -83,11 +124,11 @@ impl fmt::Debug for RedactedAuthError<'_> {
         match self.0 {
             AuthError::AuthorizationServer { code, .. } => f
                 .debug_struct("AuthorizationServer")
-                .field("code", code)
+                .field("code", &printable_error_code(code))
                 .finish_non_exhaustive(),
             AuthError::ClientRegistrationServer { code, .. } => f
                 .debug_struct("ClientRegistrationServer")
-                .field("code", code)
+                .field("code", &printable_error_code(code))
                 .finish_non_exhaustive(),
             AuthError::TransportFailure(_) => f.write_str("TransportFailure(<redacted>)"),
             error => fmt::Debug::fmt(error, f),

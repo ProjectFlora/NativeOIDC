@@ -9,6 +9,7 @@ use async_trait::async_trait;
 
 pub use conformance::{check_state_store_conformance, StoreConformanceError};
 pub use memory::InMemoryStateStore;
+pub(crate) use session::printable_error_code;
 pub use session::{StoredSession, StoredSessionError};
 
 /// Storage for serialized authentication state, supplied by the host.

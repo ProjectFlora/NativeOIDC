@@ -95,7 +95,11 @@ and UniFFI facade. These records and enums form their input/output contracts:
   `FfiStoreConformanceError`. They are separate from `AuthError` and
   `FfiError`, which are unchanged. `RefreshedButNotSaved` means that the
   refresh succeeded and only saving failed: the session holds the new tokens,
-  and `save` retries without another refresh.
+  and `save` retries without another refresh. `FfiStoredSessionError.Auth`
+  does not carry the transport's diagnostic message, and replaces an OAuth
+  error code that is not a standard one with `unrecognized_error`, because
+  the Kotlin `message` prints the nested error. The core error keeps both,
+  and leaves them out of its `Debug` and `Display` forms.
 - Errors: [core enum](../src/error.rs), [UniFFI enum](../src/ffi.rs), and
   [cross-language error categories](user-guide.md#cancellation-timeouts-and-errors).
 - Native adapters: Swift authorization initializers, `authorize` and `cancel`,

@@ -775,7 +775,17 @@ async fn refresh_error_output_leaves_out_provider_and_transport_text() {
         StatusCode::BAD_REQUEST,
         &json!({"error": "invalid_grant", "error_description": "bad token secret-refresh"}),
     );
+    // The code is valid OAuth error text, but not a known code.
+    let token_as_code = response(
+        StatusCode::BAD_REQUEST,
+        &json!({"error": "secret-refresh", "error_description": "secret-refresh"}),
+    );
     for (result, debug, display) in [
+        (
+            Ok(token_as_code),
+            "Auth(AuthorizationServer { code: \"unrecognized_error\", .. })",
+            "authorization server returned error: unrecognized_error",
+        ),
         (
             Ok(provider_error),
             "Auth(AuthorizationServer { code: \"invalid_grant\", .. })",

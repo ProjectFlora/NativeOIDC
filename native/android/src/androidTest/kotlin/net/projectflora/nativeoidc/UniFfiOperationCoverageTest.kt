@@ -24,9 +24,12 @@ import uniffi.native_oidc.FfiHttpResponse
 import uniffi.native_oidc.FfiJsonParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.FfiStoredSessionException
 import uniffi.native_oidc.FfiTokenResponse
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginEndSession
+import uniffi.native_oidc.newInMemoryStateStore
 import uniffi.native_oidc.registerPublicClient
 import uniffi.native_oidc.revoke
 import java.net.URLDecoder
@@ -1220,6 +1223,55 @@ class UniFfiOperationCoverageTest {
             "authorization server returned error: invalid_grant",
             errors[0].toString(),
         )
+    }
+
+    @Test
+    fun testStoredSessionExceptionMessageLeavesOutUntrustedText() = runBlocking {
+        // UniFFI generates `message` from the nested exception, so these
+        // texts must be removed before the error crosses the FFI (#489).
+        val secret = "secret-refresh"
+
+        fun rejection(code: String) =
+            Result.success(
+                FfiHttpResponse(
+                    status = 400.toUShort(),
+                    headers = emptyList(),
+                    body = """{"error":"$code","error_description":"$secret"}""".toByteArray(),
+                ),
+            )
+        val cases =
+            listOf(
+                Result.failure<FfiHttpResponse>(FfiException.TransportFailure("sent $secret")) to "HTTP transport failed",
+                rejection(secret) to "unrecognized_error",
+                rejection("invalid_grant") to "invalid_grant",
+            )
+        for ((response, expected) in cases) {
+            val transport = ScriptedTransport()
+            transport.response = response
+            val state = FfiAuthenticationState.fromJson(STATE_JSON)
+            val session = FfiStoredSession.create(newInMemoryStateStore(), "account", state)
+            val config = FfiServiceConfiguration(IDP_AUTHORIZE, IDP_TOKEN)
+            val cancellation = FfiCancellationHandle()
+            try {
+                val error =
+                    try {
+                        session.refresh(config, "c1", emptyList(), transport, cancellation)
+                        throw AssertionError("Expected FfiStoredSessionException")
+                    } catch (error: FfiStoredSessionException.Auth) {
+                        error
+                    }
+                val texts =
+                    listOf(error.message, error.localizedMessage, error.toString(), error.stackTraceToString())
+                for (text in texts) {
+                    assertRedacted(text!!, listOf(secret), listOf(expected))
+                }
+            } finally {
+                cancellation.close()
+                config.close()
+                session.close()
+                state.close()
+            }
+        }
     }
 
     // MARK: - Cancellation (C)

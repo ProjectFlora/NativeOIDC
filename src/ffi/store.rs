@@ -1,6 +1,6 @@
 //! UniFFI facade of the optional authentication state store.
 
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 
@@ -10,8 +10,8 @@ use super::{
     NativeTransport,
 };
 use crate::{
-    AuthenticationStateStore, InMemoryStateStore, StoreConformanceError, StoreError, StoredSession,
-    StoredSessionError,
+    store::printable_error_code, AuthError, AuthenticationStateStore, InMemoryStateStore,
+    StoreConformanceError, StoreError, StoredSession, StoredSessionError,
 };
 
 /// Errors that a host-supplied store reports.
@@ -209,16 +209,20 @@ pub async fn check_state_store_conformance(
 
 /// Errors of `FfiStoredSession` operations.
 ///
-/// The exported `Debug` and `Display` forms leave out the provider's error
-/// description and the transport's diagnostic message, because either can
-/// contain a token. Read them from the `error` of `Auth`.
-#[derive(thiserror::Error, uniffi::Error)]
+/// Text that a provider or a transport chose can contain a token. Therefore,
+/// the `error` of `Auth` does not carry the transport's diagnostic message,
+/// and an OAuth error code that is not a standard one is replaced with
+/// `unrecognized_error`. A transport that needs its message for diagnostics
+/// must record it on its own, without secrets. The provider's error
+/// description is available only as the `description` of the nested error; the
+/// string forms and the Kotlin `message` of this error leave it out.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi::export(Debug, Display)]
 pub enum FfiStoredSessionError {
     /// An input was invalid, or the refresh failed. The state is unchanged.
-    #[error("{}", RedactedFfiError(.error))]
+    #[error("{error}")]
     Auth {
-        /// The reason, as reported by operations that use no store.
+        /// The reason, without untrusted text except a description.
         error: FfiError,
     },
     /// The store failed to load, save, or delete the state.
@@ -245,43 +249,26 @@ pub enum FfiStoredSessionError {
     SignedOut,
 }
 
-impl fmt::Debug for FfiStoredSessionError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Auth { error } => f
-                .debug_struct("Auth")
-                .field("error", &RedactedFfiError(error))
-                .finish(),
-            Self::Store { error } => f.debug_struct("Store").field("error", error).finish(),
-            Self::RefreshedButNotSaved { error } => f
-                .debug_struct("RefreshedButNotSaved")
-                .field("error", error)
-                .finish(),
-            Self::InvalidStoredState => f.write_str("InvalidStoredState"),
-            Self::SignedOut => f.write_str("SignedOut"),
+/// Converts an error for `FfiStoredSessionError::Auth`, without the text that
+/// a transport or a provider can put in the fields that UniFFI prints.
+///
+/// The Kotlin `message` of the outer error prints the nested error, so
+/// redacting only the outer `Debug` and `Display` forms is not enough.
+/// `FfiError` prints no description, so the description is kept.
+fn without_untrusted_text(error: AuthError) -> FfiError {
+    match error {
+        AuthError::TransportFailure(_) => AuthError::Transport.into(),
+        AuthError::AuthorizationServer { code, description } => FfiError::AuthorizationServer {
+            code: printable_error_code(&code).to_owned(),
+            description,
+        },
+        AuthError::ClientRegistrationServer { code, description } => {
+            FfiError::ClientRegistrationServer {
+                code: printable_error_code(&code).to_owned(),
+                description,
+            }
         }
-    }
-}
-
-/// Formats an error without the transport's message. [`FfiError`] itself
-/// already leaves out the provider description.
-struct RedactedFfiError<'a>(&'a FfiError);
-
-impl fmt::Display for RedactedFfiError<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            FfiError::TransportFailure(_) => f.write_str("HTTP transport failed"),
-            error => fmt::Display::fmt(error, f),
-        }
-    }
-}
-
-impl fmt::Debug for RedactedFfiError<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            FfiError::TransportFailure(_) => f.write_str("TransportFailure(<redacted>)"),
-            error => fmt::Debug::fmt(error, f),
-        }
+        error => error.into(),
     }
 }
 
@@ -289,7 +276,7 @@ impl From<StoredSessionError> for FfiStoredSessionError {
     fn from(error: StoredSessionError) -> Self {
         match error {
             StoredSessionError::Auth(error) => Self::Auth {
-                error: error.into(),
+                error: without_untrusted_text(error),
             },
             StoredSessionError::Store(error) => Self::Store {
                 error: error.into(),
@@ -664,25 +651,48 @@ mod tests {
 
     #[test]
     fn session_error_string_forms_redact_provider_and_transport_text() {
-        let error = FfiStoredSessionError::Auth {
-            error: FfiError::AuthorizationServer {
-                code: "invalid_grant".into(),
-                description: Some("secret provider text".into()),
-            },
-        };
-        for text in [format!("{error:?}"), error.to_string()] {
-            assert!(text.contains("invalid_grant"));
-            assert!(!text.contains("secret provider text"));
+        for (code, printed) in [
+            ("invalid_grant", "invalid_grant"),
+            ("secret-code", "unrecognized_error"),
+        ] {
+            for (error, server) in [
+                (
+                    AuthError::AuthorizationServer {
+                        code: code.into(),
+                        description: Some("secret provider text".into()),
+                    },
+                    "authorization server",
+                ),
+                (
+                    AuthError::ClientRegistrationServer {
+                        code: code.into(),
+                        description: Some("secret provider text".into()),
+                    },
+                    "client registration server",
+                ),
+            ] {
+                let error = FfiStoredSessionError::from(StoredSessionError::Auth(error));
+                assert_eq!(
+                    error.to_string(),
+                    format!("{server} returned error: {printed}")
+                );
+                let debug = format!("{error:?}");
+                assert!(debug.contains(printed));
+                assert!(!debug.contains("secret"));
+            }
         }
 
-        let error = FfiStoredSessionError::Auth {
-            error: FfiError::TransportFailure("secret diagnostic".into()),
-        };
-        assert_eq!(error.to_string(), "HTTP transport failed");
-        assert_eq!(
-            format!("{error:?}"),
-            "Auth { error: TransportFailure(<redacted>) }"
-        );
+        let error = FfiStoredSessionError::from(StoredSessionError::Auth(
+            AuthError::TransportFailure("secret diagnostic".into()),
+        ));
+        assert!(!format!("{error:?} {error}").contains("secret"));
+        // Kotlin prints the nested error itself, so it must be clean too.
+        assert!(matches!(
+            error,
+            FfiStoredSessionError::Auth {
+                error: FfiError::TransportFailure(message)
+            } if message == "HTTP transport failed"
+        ));
         let error = FfiStoredSessionError::RefreshedButNotSaved {
             error: FfiStoreError::Unavailable,
         };
