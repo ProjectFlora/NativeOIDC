@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -308,6 +309,62 @@ class StateStoreTest {
                     // expected
                 }
             } finally {
+                session.close()
+                state.close()
+            }
+        }
+
+    @Test
+    fun testCancellationWhileTheStoreCallbackIsSuspended() =
+        runBlocking {
+            // The generated Kotlin bridge suspends on a cancellable
+            // continuation: cancelling the calling coroutine fails the call
+            // instead of stranding it, and dropping the Rust future cancels
+            // the store callback's coroutine, so the abandoned save never
+            // reaches the store. What must hold is that the cancellation
+            // leaves nothing behind: the call completes, no entry is written
+            // even once the callback is released, and the session stays
+            // usable for a retry.
+            val store = GatedSaveStore()
+            val state = state()
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                var outcome: Result<Unit>? = null
+                val save =
+                    launch {
+                        outcome = runCatching { session.save() }
+                    }
+                withTimeout(TIMEOUT_MS) { store.entered.await() }
+
+                // Cancel the calling coroutine while the store callback is
+                // suspended, and wait for the call to finish before releasing
+                // the callback: the cancellation must not strand it.
+                save.cancel()
+                withTimeout(TIMEOUT_MS) { save.join() }
+
+                // The abandoned save did not complete. Which error surfaces is
+                // the bridge's cancellation detail, so only the failure is
+                // asserted, not its type.
+                assertTrue(
+                    "the abandoned save unexpectedly completed: $outcome",
+                    outcome?.isFailure == true,
+                )
+
+                // Release the callback and let any survivor finish. The
+                // cancelled callback stays cancelled, so the abandoned save
+                // cannot publish a late write.
+                store.release.complete(Unit)
+                delay(300)
+                assertNull(store.load("account"))
+
+                // The session knows the save did not complete, and a retry
+                // stores the state.
+                assertTrue(session.hasUnsavedChanges())
+                session.save()
+                assertFalse(session.hasUnsavedChanges())
+                assertNotNull(store.load("account"))
+            } finally {
+                store.release.complete(Unit)
                 session.close()
                 state.close()
             }

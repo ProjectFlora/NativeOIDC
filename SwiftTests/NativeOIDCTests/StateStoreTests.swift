@@ -9,9 +9,10 @@ import XCTest
 /// boundary (#490): the lifecycle (save, restore, refresh, re-save, local
 /// sign-out), every store error variant, an unexpected host error becoming a
 /// store error without leaking the value, the sign-out ordering for an
-/// in-flight save, and the Keychain example store including the conformance
-/// check. The Keychain tests run on macOS only; the guard at their section
-/// explains why.
+/// in-flight save, cancelling the calling task while a store callback is
+/// suspended, and the Keychain example store including the conformance check.
+/// The Keychain tests run on macOS only; the guard at their section explains
+/// why.
 ///
 /// The stores below implement the generated `NativeAuthenticationStateStore`
 /// protocol as-is, the way a host app does. This package builds in the Swift
@@ -334,6 +335,43 @@ final class StateStoreTests: XCTestCase {
                 return
             }
         }
+    }
+
+    func testCancellingTheCallingTaskWhileTheStoreCallbackIsSuspended() async throws {
+        // The generated async helpers suspend on a continuation that only
+        // Rust resumes, so cancelling the calling task does not reach the
+        // store callback: the in-flight save runs to completion and the task
+        // finishes with its result. What must hold is that the cancellation
+        // strands nothing, and that the store and the session end in a
+        // consistent state afterwards.
+        let store = GatedSaveStore()
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+
+        let task = Task { try await session.save() }
+        await store.waitForSaveToEnter()
+
+        // Cancel the calling task while the store callback is suspended, then
+        // let the callback finish. The release also runs in the cleanup below,
+        // so a failed assertion cannot strand the suspended callback.
+        task.cancel()
+        defer { store.releaseSave() }
+        store.releaseSave()
+
+        // The task completes within the deadline: the abandoned save is
+        // neither stuck nor dropped.
+        try await value(.seconds(10), "save after task cancellation") {
+            try await task.value
+        }
+
+        // The store holds the full saved value, and the session knows the save
+        // completed.
+        let stored = try await store.load(key: "account")
+        XCTAssertNotNil(stored)
+        let restored = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNotNil(restored)
+        let restoredTokens = try restored?.tokenResponse()
+        XCTAssertEqual(restoredTokens?.accessToken, "access-0")
+        XCTAssertFalse(session.hasUnsavedChanges())
     }
 
     // MARK: - Keychain example store
