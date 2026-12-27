@@ -205,7 +205,7 @@ try {
         "| Feed | $(if ($Source) { $Source } else { 'isolated local directory, plus nuget.org for the runtime packs' }) |",
         "| native_oidc.dll PE machine | $nativeMachine |",
         "| NuGet consumer executable PE machine | $consumerMachine |",
-        "| Mock provider flow | refresh and revocation served and checked |"
+        "| Mock provider flow | refresh, revocation, and stored session served and checked |"
     )
     $text = $lines -join "`n"
     Write-Output $text

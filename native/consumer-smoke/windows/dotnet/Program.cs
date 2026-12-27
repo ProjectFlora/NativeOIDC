@@ -4,6 +4,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ProjectFlora.NativeOidc;
 
+if (!OperatingSystem.IsWindows())
+{
+    throw new PlatformNotSupportedException("The Windows release consumer runs on Windows only.");
+}
+
 // The architecture guard accepts the two distribution architectures of the
 // package under test (x64 today, arm64 in the Issue #68 trial); the build
 // runtime identifier and the trial's PE-machine record are what enforce the
@@ -103,6 +108,7 @@ var revokeRequest = new JsonObject
     ["token_type_hint"] = "refresh_token",
 }.ToJsonString();
 await NativeOidcWindows.RevokeAsync(revokeRequest);
+await StoredSessionCheck.RunAsync(baseUrl);
 
 try
 {

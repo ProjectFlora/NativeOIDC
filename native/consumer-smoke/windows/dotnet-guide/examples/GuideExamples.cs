@@ -5,7 +5,7 @@
 // checks the results. The provider checks the requests and their order;
 // this program checks what the host sees.
 //
-// The requests sent must match GuideSteps in ../../mock-provider/Program.cs.
+// The requests sent must match guideSteps in ../../mock-provider/Program.cs.
 // Everything after them fails before any network request or browser launch.
 
 using System;

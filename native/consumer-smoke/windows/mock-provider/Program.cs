@@ -9,19 +9,18 @@ using System.Threading.Tasks;
 // Local OAuth provider for the Windows release consumer fixtures.
 //
 // It listens on an ephemeral 127.0.0.1 port and prints that port as the first
-// standard output line. It then serves exactly one refresh request on /token
-// and one revocation request on /revoke, in either order, and checks their
-// form fields. It exits with 0 only when both expected requests arrived;
-// any unexpected request, form mismatch or the overall timeout exits with 1.
-// Diagnostics go to standard error.
+// standard output line. It then serves a fixed sequence of requests, in order,
+// and checks their form fields. It exits with 0 only when every expected
+// request arrived; any unexpected request, form mismatch or the overall
+// timeout exits with 1. Diagnostics go to standard error.
 //
-// With the single argument `guide`, it instead serves the fixed sequence of
-// GuideSteps below, in order, for the C++ guide examples
+// Without arguments, it serves consumerSteps below, for the C++, .NET, and
+// NuGet release consumers. With the single argument `guide`, it serves
+// guideSteps for the C++ guide examples
 // (native/consumer-smoke/windows/cpp/guide_examples.cpp). With `dotnet-guide`,
 // it serves the same sequence with `net-`-prefixed client ID and tokens for
 // the .NET guide examples
-// (native/consumer-smoke/windows/dotnet-guide/examples/GuideExamples.cs). The
-// default mode, used by the C++ and .NET release consumers, is unchanged.
+// (native/consumer-smoke/windows/dotnet-guide/examples/GuideExamples.cs).
 
 var guideMode = args.Length == 1 && args[0] is "guide" or "dotnet-guide";
 if (args.Length != 0 && !guideMode)
@@ -40,7 +39,7 @@ var p = guideMode && args[0] == "dotnet-guide" ? "net-" : "";
 var guideSteps = new[]
 {
     // Refresh with rotation.
-    new GuideStep("/token", new Expectation(
+    new ProviderStep("/token", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["grant_type"] = "refresh_token",
@@ -51,7 +50,7 @@ var guideSteps = new[]
         $$"""{"access_token":"{{p}}guide-access-2","token_type":"Bearer","expires_in":3600,"refresh_token":"{{p}}guide-refresh-2"}"""),
         200, Stall: false),
     // Refresh rejected by the provider.
-    new GuideStep("/token", new Expectation(
+    new ProviderStep("/token", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["grant_type"] = "refresh_token",
@@ -66,7 +65,7 @@ var guideSteps = new[]
     StalledRefresh($"{p}guide-refresh-2", $"{p}guide-client"),
     StalledRefresh($"{p}guide-refresh-2", $"{p}guide-client"),
     // Sign-out with successful revocation.
-    new GuideStep("/revoke", new Expectation(
+    new ProviderStep("/revoke", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["token"] = $"{p}guide-refresh-2",
@@ -77,7 +76,7 @@ var guideSteps = new[]
         ""),
         200, Stall: false),
     // Sign-out with failed revocation.
-    new GuideStep("/revoke", new Expectation(
+    new ProviderStep("/revoke", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["token"] = $"{p}guide-refresh-3",
@@ -96,18 +95,12 @@ if (p == "net-")
     guideSteps = [.. guideSteps, StalledRefresh("net-guide-refresh-4", "net-guide-client")];
 }
 
-var expectations = new Dictionary<string, Expectation>(StringComparer.Ordinal)
+// The release consumers' requests, in the order that ../dotnet, ../nuget, and
+// ../cpp/main.cpp send them.
+var consumerSteps = new[]
 {
-    ["/token"] = new Expectation(
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["grant_type"] = "refresh_token",
-            ["refresh_token"] = "old-refresh",
-            ["client_id"] = "consumer",
-        },
-        "application/json",
-        """{"access_token":"new-access","token_type":"Bearer","expires_in":3600,"refresh_token":"new-refresh"}"""),
-    ["/revoke"] = new Expectation(
+    Refresh("old-refresh", "new-access", "new-refresh"),
+    new ProviderStep("/revoke", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["token"] = "new-refresh",
@@ -116,6 +109,11 @@ var expectations = new Dictionary<string, Expectation>(StringComparer.Ordinal)
         },
         "text/plain",
         ""),
+        200, Stall: false),
+    // The stored session (#491): a refresh that is saved, and one whose save
+    // fails. The retry of the save sends no request.
+    Refresh("session-refresh-1", "session-access-2", "session-refresh-2"),
+    Refresh("session-refresh-2", "session-access-3", "session-refresh-3"),
 };
 
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -126,49 +124,11 @@ try
     Console.Out.WriteLine(((IPEndPoint)listener.LocalEndpoint).Port);
     Console.Out.Flush();
 
-    if (guideMode)
-    {
-        return await ServeGuideStepsAsync(listener, guideSteps, timeout.Token);
-    }
-
-    while (expectations.Count > 0)
-    {
-        using var client = await listener.AcceptTcpClientAsync(timeout.Token);
-        using var stream = client.GetStream();
-        var request = await HttpRequest.ReadAsync(stream, timeout.Token);
-        if (request is null)
-        {
-            Console.Error.WriteLine("Mock provider: connection closed before a complete request.");
-            return 1;
-        }
-
-        if (request.Method != "POST" || !expectations.Remove(request.Target, out var expectation))
-        {
-            Console.Error.WriteLine($"Mock provider: unexpected request {request.Method} {request.Target}.");
-            await HttpRequest.WriteResponseAsync(stream, 404, "text/plain", "", timeout.Token);
-            return 1;
-        }
-
-        var form = HttpRequest.ParseForm(request.Body);
-        var mismatch = expectation.FindMismatch(form);
-        if (mismatch is not null)
-        {
-            Console.Error.WriteLine($"Mock provider: {request.Target} {mismatch}.");
-            await HttpRequest.WriteResponseAsync(stream, 400, "text/plain", "", timeout.Token);
-            return 1;
-        }
-
-        await HttpRequest.WriteResponseAsync(
-            stream, 200, expectation.ContentType, expectation.ResponseBody, timeout.Token);
-        Console.Error.WriteLine($"Mock provider: served {request.Target}.");
-    }
-
-    return 0;
+    return await ServeStepsAsync(listener, guideMode ? guideSteps : consumerSteps, timeout.Token);
 }
 catch (OperationCanceledException) when (timeout.IsCancellationRequested)
 {
-    var pending = guideMode ? "the guide sequence" : string.Join(", ", expectations.Keys);
-    Console.Error.WriteLine($"Mock provider: timed out waiting for {pending}.");
+    Console.Error.WriteLine("Mock provider: timed out waiting for the next request.");
     return 1;
 }
 catch (Exception error)
@@ -183,9 +143,9 @@ finally
 
 // Serves the steps in order, one connection each. Returns 0 when every step
 // was served as expected, and 1 on the first unexpected request.
-static async Task<int> ServeGuideStepsAsync(
+static async Task<int> ServeStepsAsync(
     TcpListener listener,
-    IReadOnlyList<GuideStep> steps,
+    IReadOnlyList<ProviderStep> steps,
     CancellationToken cancellation)
 {
     for (var index = 0; index < steps.Count; index++)
@@ -233,7 +193,19 @@ static async Task<int> ServeGuideStepsAsync(
     return 0;
 }
 
-static GuideStep StalledRefresh(string refreshToken, string clientId) =>
+static ProviderStep Refresh(string refreshToken, string newAccessToken, string newRefreshToken) =>
+    new("/token", new Expectation(
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = refreshToken,
+            ["client_id"] = "consumer",
+        },
+        "application/json",
+        $$"""{"access_token":"{{newAccessToken}}","token_type":"Bearer","expires_in":3600,"refresh_token":"{{newRefreshToken}}"}"""),
+        200, Stall: false);
+
+static ProviderStep StalledRefresh(string refreshToken, string clientId) =>
     new("/token", new Expectation(
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -245,7 +217,7 @@ static GuideStep StalledRefresh(string refreshToken, string clientId) =>
         ""),
         0, Stall: true);
 
-sealed record GuideStep(string Target, Expectation Expectation, int Status, bool Stall);
+sealed record ProviderStep(string Target, Expectation Expectation, int Status, bool Stall);
 
 sealed record Expectation(
     IReadOnlyDictionary<string, string> Form,
