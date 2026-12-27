@@ -107,6 +107,8 @@ impl AuthenticationStateStore for ScriptedStore {
 struct RotatingProvider {
     valid_refresh_token: Mutex<String>,
     rotations: Mutex<u32>,
+    /// Requests that reached the transport, including held ones.
+    arrivals: Mutex<u32>,
     id_token: Option<(String, Value)>,
     gated: Option<Method>,
     started: Notify,
@@ -118,6 +120,7 @@ impl RotatingProvider {
         Self {
             valid_refresh_token: Mutex::new("refresh-0".to_owned()),
             rotations: Mutex::new(0),
+            arrivals: Mutex::new(0),
             id_token: None,
             gated: None,
             started: Notify::new(),
@@ -171,6 +174,7 @@ impl HttpTransport for RotatingProvider {
         request: HttpRequest,
         _cancellation: CancellationHandle,
     ) -> crate::Result<HttpResponse> {
+        *self.arrivals.lock().unwrap() += 1;
         // Ignores cancellation: the core must drop an interrupted request.
         if self.gated.as_ref() == Some(&request.method) {
             self.started.notify_one();
@@ -469,21 +473,26 @@ async fn a_save_failure_after_rotation_keeps_the_tokens_and_can_be_retried() {
 async fn concurrent_refreshes_use_each_rotated_token_once() {
     let store = ScriptedStore::new();
     let session = saved_session(&store).await;
-    let provider = RotatingProvider::new();
+    let provider = RotatingProvider::gated(Method::POST);
 
-    let (first, second, third) = tokio::join!(
-        refresh(&session, &provider, CancellationHandle::new()),
-        refresh(&session, &provider, CancellationHandle::new()),
-        refresh(&session, &provider, CancellationHandle::new()),
-    );
-    first.unwrap();
-    second.unwrap();
-    third.unwrap();
-    assert_eq!(provider.requests(), 3);
-    assert_eq!(access_token(&session), "access-3");
+    // Hold the first request, so that the second refresh starts meanwhile.
+    let mut first = Box::pin(refresh(&session, &provider, CancellationHandle::new()));
+    let mut second = Box::pin(refresh(&session, &provider, CancellationHandle::new()));
+    assert!(is_pending(&mut first).await);
+    assert!(is_pending(&mut second).await);
+    assert_eq!(*provider.arrivals.lock().unwrap(), 1);
+
+    provider.permits.add_permits(1);
+    first.await.unwrap();
+    assert_eq!(access_token(&session), "access-1");
+    // The provider accepts only the rotated token here.
+    provider.permits.add_permits(1);
+    second.await.unwrap();
+    assert_eq!(provider.requests(), 2);
+    assert_eq!(access_token(&session), "access-2");
     assert_eq!(
         store.saved_refresh_token().await.as_deref(),
-        Some("refresh-3")
+        Some("refresh-2")
     );
 }
 
@@ -744,6 +753,59 @@ async fn a_refresh_dropped_during_the_save_keeps_the_tokens_unsaved() {
         store.saved_refresh_token().await.as_deref(),
         Some("refresh-1")
     );
+}
+
+/// Fails each request with a scripted result.
+struct FailingTransport(Mutex<Option<crate::Result<HttpResponse>>>);
+
+#[async_trait]
+impl HttpTransport for FailingTransport {
+    async fn execute(
+        &self,
+        _request: HttpRequest,
+        _cancellation: CancellationHandle,
+    ) -> crate::Result<HttpResponse> {
+        self.0.lock().unwrap().take().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn refresh_error_output_leaves_out_provider_and_transport_text() {
+    let provider_error = response(
+        StatusCode::BAD_REQUEST,
+        &json!({"error": "invalid_grant", "error_description": "bad token secret-refresh"}),
+    );
+    for (result, debug, display) in [
+        (
+            Ok(provider_error),
+            "Auth(AuthorizationServer { code: \"invalid_grant\", .. })",
+            "authorization server returned error: invalid_grant",
+        ),
+        (
+            Err(AuthError::TransportFailure("sent secret-refresh".into())),
+            "Auth(TransportFailure(<redacted>))",
+            "HTTP transport failed",
+        ),
+    ] {
+        let store = ScriptedStore::new();
+        let session = saved_session(&store).await;
+        let transport = FailingTransport(Mutex::new(Some(result)));
+        let error = refresh(&session, &transport, CancellationHandle::new())
+            .await
+            .unwrap_err();
+        assert_eq!(format!("{error:?}"), debug);
+        assert_eq!(error.to_string(), display);
+        // Error reporters also print the source.
+        assert!(std::error::Error::source(&error).is_none());
+        // The caller can still read the text on purpose.
+        assert!(matches!(
+            error,
+            StoredSessionError::Auth(
+                AuthError::AuthorizationServer { description: Some(text), .. }
+                | AuthError::TransportFailure(text)
+            ) if text.contains("secret-refresh")
+        ));
+    }
 }
 
 #[tokio::test]

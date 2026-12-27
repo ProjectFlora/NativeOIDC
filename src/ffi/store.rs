@@ -1,6 +1,6 @@
 //! UniFFI facade of the optional authentication state store.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 
 use async_trait::async_trait;
 
@@ -191,6 +191,11 @@ impl From<StoreConformanceError> for FfiStoreConformanceError {
 /// to two keys that start with `key_prefix`, and delete both entries at the
 /// end, also after a failed check. Use a prefix that no real entry uses.
 ///
+/// The check for an abandoned save reads once, directly after the delete, so
+/// it cannot detect a write that lands later. Test that order separately,
+/// with a test of your backend that controls when the pending write
+/// completes.
+///
 /// The checks cannot show that a store persists its entries, protects them,
 /// or keeps values out of logs. Test persistence by loading an entry from a
 /// new store instance, and review the rest.
@@ -204,13 +209,14 @@ pub async fn check_state_store_conformance(
 
 /// Errors of `FfiStoredSession` operations.
 ///
-/// The exported `Debug` and `Display` forms leave out the provider
-/// description, as those of `FfiError` do.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+/// The exported `Debug` and `Display` forms leave out the provider's error
+/// description and the transport's diagnostic message, because either can
+/// contain a token. Read them from the `error` of `Auth`.
+#[derive(thiserror::Error, uniffi::Error)]
 #[uniffi::export(Debug, Display)]
 pub enum FfiStoredSessionError {
     /// An input was invalid, or the refresh failed. The state is unchanged.
-    #[error("{error}")]
+    #[error("{}", RedactedFfiError(.error))]
     Auth {
         /// The reason, as reported by operations that use no store.
         error: FfiError,
@@ -237,6 +243,46 @@ pub enum FfiStoredSessionError {
     /// The session was signed out before or during the operation.
     #[error("the session is signed out")]
     SignedOut,
+}
+
+impl fmt::Debug for FfiStoredSessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auth { error } => f
+                .debug_struct("Auth")
+                .field("error", &RedactedFfiError(error))
+                .finish(),
+            Self::Store { error } => f.debug_struct("Store").field("error", error).finish(),
+            Self::RefreshedButNotSaved { error } => f
+                .debug_struct("RefreshedButNotSaved")
+                .field("error", error)
+                .finish(),
+            Self::InvalidStoredState => f.write_str("InvalidStoredState"),
+            Self::SignedOut => f.write_str("SignedOut"),
+        }
+    }
+}
+
+/// Formats an error without the transport's message. [`FfiError`] itself
+/// already leaves out the provider description.
+struct RedactedFfiError<'a>(&'a FfiError);
+
+impl fmt::Display for RedactedFfiError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            FfiError::TransportFailure(_) => f.write_str("HTTP transport failed"),
+            error => fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl fmt::Debug for RedactedFfiError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            FfiError::TransportFailure(_) => f.write_str("TransportFailure(<redacted>)"),
+            error => fmt::Debug::fmt(error, f),
+        }
+    }
 }
 
 impl From<StoredSessionError> for FfiStoredSessionError {
@@ -617,7 +663,7 @@ mod tests {
     }
 
     #[test]
-    fn session_error_string_forms_redact_the_provider_description() {
+    fn session_error_string_forms_redact_provider_and_transport_text() {
         let error = FfiStoredSessionError::Auth {
             error: FfiError::AuthorizationServer {
                 code: "invalid_grant".into(),
@@ -628,6 +674,22 @@ mod tests {
             assert!(text.contains("invalid_grant"));
             assert!(!text.contains("secret provider text"));
         }
+
+        let error = FfiStoredSessionError::Auth {
+            error: FfiError::TransportFailure("secret diagnostic".into()),
+        };
+        assert_eq!(error.to_string(), "HTTP transport failed");
+        assert_eq!(
+            format!("{error:?}"),
+            "Auth { error: TransportFailure(<redacted>) }"
+        );
+        let error = FfiStoredSessionError::RefreshedButNotSaved {
+            error: FfiStoreError::Unavailable,
+        };
+        assert_eq!(
+            format!("{error:?}"),
+            "RefreshedButNotSaved { error: Unavailable }"
+        );
     }
 
     #[tokio::test]

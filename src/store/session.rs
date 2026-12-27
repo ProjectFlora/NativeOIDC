@@ -10,12 +10,16 @@ use crate::{
 };
 
 /// Errors of [`StoredSession`] operations.
-#[derive(Debug, thiserror::Error)]
+///
+/// The `Debug` and `Display` forms leave out the provider's error description
+/// and the transport's diagnostic message, because either can contain a
+/// token. Match [`Self::Auth`] to read them.
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum StoredSessionError {
     /// An input was invalid, or the refresh failed. The state is unchanged.
-    #[error(transparent)]
-    Auth(#[from] AuthError),
+    #[error("{}", RedactedAuthError(.0))]
+    Auth(AuthError),
     /// The store failed to load, save, or delete the state.
     #[error("authentication state store failed: {0}")]
     Store(StoreError),
@@ -33,6 +37,62 @@ pub enum StoredSessionError {
     /// The session was signed out before or during the operation.
     #[error("the session is signed out")]
     SignedOut,
+}
+
+// Not `#[from]`, which would also expose the unredacted error as the source
+// that error reporters print.
+impl From<AuthError> for StoredSessionError {
+    fn from(error: AuthError) -> Self {
+        Self::Auth(error)
+    }
+}
+
+impl fmt::Debug for StoredSessionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Auth(error) => f
+                .debug_tuple("Auth")
+                .field(&RedactedAuthError(error))
+                .finish(),
+            Self::Store(error) => f.debug_tuple("Store").field(error).finish(),
+            Self::RefreshedButNotSaved(error) => {
+                f.debug_tuple("RefreshedButNotSaved").field(error).finish()
+            }
+            Self::InvalidStoredState => f.write_str("InvalidStoredState"),
+            Self::SignedOut => f.write_str("SignedOut"),
+        }
+    }
+}
+
+/// Formats an error without the text that a provider or a transport supplied,
+/// except the OAuth error code.
+struct RedactedAuthError<'a>(&'a AuthError);
+
+impl fmt::Display for RedactedAuthError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            AuthError::TransportFailure(_) => fmt::Display::fmt(&AuthError::Transport, f),
+            // The other messages have no description.
+            error => fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+impl fmt::Debug for RedactedAuthError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            AuthError::AuthorizationServer { code, .. } => f
+                .debug_struct("AuthorizationServer")
+                .field("code", code)
+                .finish_non_exhaustive(),
+            AuthError::ClientRegistrationServer { code, .. } => f
+                .debug_struct("ClientRegistrationServer")
+                .field("code", code)
+                .finish_non_exhaustive(),
+            AuthError::TransportFailure(_) => f.write_str("TransportFailure(<redacted>)"),
+            error => fmt::Debug::fmt(error, f),
+        }
+    }
 }
 
 struct SessionState {

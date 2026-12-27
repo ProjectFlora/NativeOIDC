@@ -35,6 +35,11 @@ pub enum StoreConformanceError {
 /// to two keys that start with `key_prefix`, and delete both entries at the
 /// end, also after a failed check. Use a prefix that no real entry uses.
 ///
+/// The check for an abandoned save reads once, directly after the delete, so
+/// it cannot detect a write that lands later. Test that order separately,
+/// with a test of your backend that controls when the pending write
+/// completes.
+///
 /// The checks cannot show that a store persists its entries, protects them,
 /// or keeps values out of logs. Test persistence by loading an entry from a
 /// new store instance, and review the rest.
