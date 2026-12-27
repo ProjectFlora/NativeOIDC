@@ -34,7 +34,9 @@ and Windows.
 - Preserve unrecognized response parameters as opaque values without
   interpreting provider-specific semantics.
 - Model authentication state in the Rust core and make it serializable; host
-  applications are responsible for persistence and encryption.
+  applications are responsible for persistence and encryption. A host can
+  optionally supply a store that the core calls to load, save, and delete the
+  state; the library ships no persistent storage.
 - Expose explicit cancellation for in-flight operations, distinguish it from
   authorization-server errors, and propagate it to active work where the
   platform and transport allow.
@@ -173,6 +175,11 @@ The sources, the dated findings, and the evidence gap are in the
   exchange so the request nonce is persisted and checked on refresh. The
   returned serializable state contains tokens and nonce; the host application
   remains responsible for secure storage and encryption.
+- Optionally, implement `AuthenticationStateStore` and use `StoredSession` to
+  restore the state, save it after every refresh, and delete it on local
+  sign-out. A refresh that finishes late cannot bring back deleted state. The
+  host still chooses and secures the store; `InMemoryStateStore` is for tests
+  and does not persist anything.
 
 ## Native bindings
 

@@ -15,6 +15,11 @@ This roadmap tracks work remaining for the initial scope in
   uncached results and failed retrievals may require separate attempts.
 - **Authentication state:** The Rust core models serializable authentication
   state; persistence and encryption are the host application's responsibility.
+  The library may define an optional store contract and call it to load, save,
+  and delete that state, but the host chooses, supplies, and secures the
+  implementation. The library ships no persistent storage, and hosts that
+  configure no store keep saving the serialized state themselves
+  ([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489)).
 - **Native API surface:** Expose the Rust core through thin Swift adapters for
   Apple platforms, a thin Kotlin adapter for Android, and a Windows C ABI for
   C++ and .NET hosts; keep browser and redirect lifecycle handling in adapters.
