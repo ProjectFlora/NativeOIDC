@@ -130,10 +130,11 @@ native_oidc_windows_result_free(
  * Optional: authentication state bound to a store that the host supplies.
  *
  * A stored session saves the new state after every refresh and deletes it on
- * local sign-out. Save, refresh, and sign-out run one at a time, so a refresh
- * that finishes late cannot write the state back after sign-out. Hosts that
- * save the returned state JSON themselves need none of this. The library has
- * no store of its own.
+ * local sign-out. The token requests and the store calls run one at a time, so
+ * a refresh that finishes late cannot write the state back after sign-out. The
+ * discovery of a refresh with an issuer comes before that and is not ordered
+ * between concurrent refreshes. Hosts that save the returned state JSON
+ * themselves need none of this. The library has no store of its own.
  */
 
 typedef struct NativeOidcWindowsStoredSession NativeOidcWindowsStoredSession;

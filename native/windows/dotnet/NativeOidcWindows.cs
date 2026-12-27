@@ -618,9 +618,9 @@ public sealed class StoredSessionException : InvalidOperationException
 /// <remarks>
 /// <para>The session decides when the store is called:
 /// <see cref="RefreshAsync"/> saves the new state after every success, and
-/// <see cref="SignOutAsync"/> deletes it. These operations and
-/// <see cref="SaveAsync"/> run one at a time, so a refresh that finishes late
-/// cannot write the state back after sign-out. The members can be used from
+/// <see cref="SignOutAsync"/> deletes it. The token requests and the store calls
+/// run one at a time, so a refresh that finishes late cannot write the state
+/// back after sign-out. The members can be used from
 /// several threads at once.</para>
 /// <para>Use only one session for a key at a time. Sessions and processes that
 /// share a key are not coordinated. After a sign-out, create the next session
@@ -706,8 +706,10 @@ public sealed class StoredSession : IDisposable
 
     /// <summary>
     /// Refreshes the tokens and saves the new state. Read the tokens with
-    /// <see cref="GetState"/>. Concurrent calls run one after another, and
-    /// each sends its own request.
+    /// <see cref="GetState"/>. Concurrent calls send their token
+    /// requests and save one after another, and each sends its own request.
+    /// The discovery of a request with <c>issuer</c> comes before that and is
+    /// not ordered between concurrent calls.
     /// </summary>
     /// <param name="requestJson">
     /// The request of <see cref="NativeOidcWindows.RefreshAsync"/> without

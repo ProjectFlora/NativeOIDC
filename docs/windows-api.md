@@ -156,8 +156,11 @@ ships no store: the host chooses one and remains responsible for its security.
 | `native_oidc_windows_result_store_status` | Reads the store's error from a result; 0 when the store did not fail |
 | `native_oidc_windows_check_state_store_conformance` | For tests of a store: checks its callbacks against the contract, and names the first failed check in the error value |
 
-Save, refresh, and sign-out block and run one at a time for each session, in
-any number of threads. Cancelling a refresh applies until the token response
+Save, refresh, and sign-out block. For each session, the token requests and
+the store calls run one at a time, in any number of threads. The discovery of
+a refresh with `issuer` comes before that and is not ordered: concurrent
+refreshes can run discovery at the same time, and the one that finishes it
+first sends its token request first. Cancelling a refresh applies until the token response
 is received. After that, the new state is still validated and saved, because
 the provider may have invalidated the previous refresh token. Use only one
 session for a key at a time: sessions and processes that share a key are not

@@ -8,10 +8,11 @@ use crate::windows::{
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    io::{Read, Write},
-    net::TcpListener,
+    io::{ErrorKind, Read, Write},
+    net::{TcpListener, TcpStream},
     sync::Mutex,
     thread::JoinHandle,
+    time::{Duration, Instant},
 };
 
 /// The context of the test callbacks.
@@ -227,12 +228,36 @@ fn restore(store: &HostStore) -> ((i32, String, i32), Option<Session>) {
     )
 }
 
-/// Answers one token request with rotated tokens.
+/// Bounds the waits of the test server, so that a missing or incomplete
+/// request fails the test instead of hanging it.
+const SERVER_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn accept(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + SERVER_TIMEOUT;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                stream.set_read_timeout(Some(SERVER_TIMEOUT)).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < deadline, "no request arrived");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("accept failed: {error}"),
+        }
+    }
+}
+
+/// Answers one token request with rotated tokens. Check the refresh result
+/// before joining the thread: when no request was sent, the result says why.
 fn serve_refresh() -> (String, JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let served = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
+        let mut stream = accept(&listener);
         let mut request = Vec::new();
         let mut buffer = [0; 4096];
         while !String::from_utf8_lossy(&request).contains("refresh_token=") {
@@ -300,7 +325,6 @@ fn a_save_failure_after_a_refresh_can_be_retried() {
     store.fail_next(STORE_ACCESS_DENIED);
     let (base_url, served) = serve_refresh();
     let refreshed = session.refresh(&refresh_request(&base_url, None));
-    served.join().unwrap();
     assert_eq!(
         refreshed,
         (
@@ -309,6 +333,7 @@ fn a_save_failure_after_a_refresh_can_be_retried() {
             STORE_ACCESS_DENIED
         )
     );
+    served.join().unwrap();
     assert_eq!(session.refresh_token(), "refresh-1");
     assert_eq!(session.has_unsaved_changes(), 1);
     assert_eq!(

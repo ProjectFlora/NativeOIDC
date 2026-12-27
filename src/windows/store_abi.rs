@@ -191,10 +191,11 @@ impl AuthenticationStateStore for CallbackStore {
 /// host-supplied store.
 ///
 /// The session decides when the store is called: a refresh saves the new
-/// state after every success, and sign-out deletes it. Save, refresh, and
-/// sign-out run one at a time, so a refresh that finishes late cannot write
-/// the state back after sign-out. The functions may be called from several
-/// threads at once.
+/// state after every success, and sign-out deletes it. The token requests and
+/// the store calls run one at a time, so a refresh that finishes late cannot
+/// write the state back after sign-out. The discovery of a refresh with
+/// `issuer` comes before that and is not ordered between concurrent
+/// refreshes. The functions may be called from several threads at once.
 ///
 /// Use only one session for a key at a time. After a sign-out, create the
 /// next session for the key only when the sign-out has succeeded.
