@@ -13,14 +13,21 @@ use super::ops::{
     authorize_with_browser, end_session_with_browser, id_token_claims_json,
     refresh_with_windows_request, revoke_with_windows_request,
 };
+use super::store_abi::in_store_callback;
 
-const STATUS_SUCCESS: i32 = 0;
-const STATUS_ERROR: i32 = 1;
-const STATUS_CANCELLED: i32 = 2;
+pub(super) const STATUS_SUCCESS: i32 = 0;
+pub(super) const STATUS_ERROR: i32 = 1;
+pub(super) const STATUS_CANCELLED: i32 = 2;
 
 /// Opaque cancellation handle for a blocking Windows operation call.
 pub struct NativeOidcWindowsCancellationHandle {
     cancellation: CancellationHandle,
+}
+
+impl NativeOidcWindowsCancellationHandle {
+    pub(super) fn signal(&self) -> CancellationHandle {
+        self.cancellation.clone()
+    }
 }
 
 /// Opaque result returned by [`native_oidc_windows_authorize`] and, through
@@ -29,6 +36,8 @@ pub struct NativeOidcWindowsCancellationHandle {
 pub struct NativeOidcWindowsResult {
     status: i32,
     value: CString,
+    /// The error of a host-supplied store, or `0`.
+    store_status: i32,
 }
 
 /// Opaque result returned by [`native_oidc_windows_refresh`].
@@ -45,10 +54,41 @@ pub type NativeOidcWindowsIdTokenClaimsResult = NativeOidcWindowsResult;
 
 impl NativeOidcWindowsResult {
     fn new(status: i32, value: impl Into<String>) -> *mut Self {
+        Self::with_store_status(status, value, 0)
+    }
+
+    pub(super) fn with_store_status(
+        status: i32,
+        value: impl Into<String>,
+        store_status: i32,
+    ) -> *mut Self {
         let value = value.into().replace('\0', "\\u0000");
         let value = CString::new(value).expect("NUL characters were escaped");
-        Box::into_raw(Box::new(Self { status, value }))
+        Box::into_raw(Box::new(Self {
+            status,
+            value,
+            store_status,
+        }))
     }
+
+    pub(super) fn store_status(&self) -> i32 {
+        self.store_status
+    }
+}
+
+/// Creates the runtime that a blocking function uses on its calling thread.
+///
+/// Fails inside a store callback, where the thread already runs one and
+/// blocking on another would panic.
+pub(super) fn blocking_runtime(
+) -> std::result::Result<tokio::runtime::Runtime, WindowsOperationError> {
+    if in_store_callback() {
+        return Err(WindowsOperationError::CalledFromStoreCallback);
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| WindowsOperationError::RuntimeInitialization(error.to_string()))
 }
 
 fn open_system_browser(url: &Url) -> std::result::Result<(), WindowsOperationError> {
@@ -76,55 +116,39 @@ fn authorize(
     request: WindowsAuthorizationRequest,
     cancellation: CancellationHandle,
 ) -> std::result::Result<AuthenticationState, WindowsOperationError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| WindowsOperationError::RuntimeInitialization(error.to_string()))?
-        .block_on(authorize_with_browser(
-            request,
-            cancellation,
-            open_system_browser,
-        ))
+    blocking_runtime()?.block_on(authorize_with_browser(
+        request,
+        cancellation,
+        open_system_browser,
+    ))
 }
 
 fn refresh(
     request: WindowsRefreshRequest,
     cancellation: CancellationHandle,
 ) -> std::result::Result<AuthenticationState, WindowsOperationError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| WindowsOperationError::RuntimeInitialization(error.to_string()))?
-        .block_on(refresh_with_windows_request(request, cancellation))
+    blocking_runtime()?.block_on(refresh_with_windows_request(request, cancellation))
 }
 
 fn end_session(
     request: WindowsEndSessionRequest,
     cancellation: CancellationHandle,
 ) -> std::result::Result<Option<WindowsEndSessionResponse>, WindowsOperationError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| WindowsOperationError::RuntimeInitialization(error.to_string()))?
-        .block_on(end_session_with_browser(
-            request,
-            cancellation,
-            open_system_browser,
-        ))
+    blocking_runtime()?.block_on(end_session_with_browser(
+        request,
+        cancellation,
+        open_system_browser,
+    ))
 }
 
 fn revoke(
     request: WindowsRevocationRequest,
     cancellation: CancellationHandle,
 ) -> std::result::Result<(), WindowsOperationError> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| WindowsOperationError::RuntimeInitialization(error.to_string()))?
-        .block_on(revoke_with_windows_request(request, cancellation))
+    blocking_runtime()?.block_on(revoke_with_windows_request(request, cancellation))
 }
 
-fn result(status: i32, value: impl Into<String>) -> *mut NativeOidcWindowsResult {
+pub(super) fn result(status: i32, value: impl Into<String>) -> *mut NativeOidcWindowsResult {
     NativeOidcWindowsResult::new(status, value)
 }
 
@@ -208,7 +232,9 @@ fn run_revoke(
     }
 }
 
-unsafe fn copy_utf8_string(value: *const c_char) -> std::result::Result<String, &'static str> {
+pub(super) unsafe fn copy_utf8_string(
+    value: *const c_char,
+) -> std::result::Result<String, &'static str> {
     if value.is_null() {
         return Err("input string must not be null");
     }

@@ -1,4 +1,7 @@
+#include <cstdint>
 #include <cstdio>
+#include <exception>
+#include <map>
 #include <string>
 #include <string_view>
 
@@ -133,6 +136,146 @@ bool reads_id_token_claims() {
     return read;
 }
 
+// A store in process memory, for this check only: a real host uses protected
+// storage. No exception may leave a callback.
+struct MemoryStore {
+    std::map<std::string, std::string> entries;
+    bool fail_next_save = false;
+
+    NativeOidcWindowsStateStore callbacks() {
+        return NativeOidcWindowsStateStore{this, &load, &save, &remove};
+    }
+
+    static int32_t load(void* context, const char* key, NativeOidcWindowsLoadedValue* loaded) {
+        try {
+            const auto& entries = static_cast<MemoryStore*>(context)->entries;
+            const auto entry = entries.find(key);
+            if (entry != entries.end()) {
+                native_oidc_windows_loaded_value_set(loaded, entry->second.c_str());
+            }
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+        } catch (const std::exception&) {
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+        }
+    }
+
+    static int32_t save(void* context, const char* key, const char* state_json) {
+        try {
+            auto* store = static_cast<MemoryStore*>(context);
+            if (store->fail_next_save) {
+                store->fail_next_save = false;
+                return NATIVE_OIDC_WINDOWS_STORE_STATUS_UNAVAILABLE;
+            }
+            store->entries[key] = state_json;
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+        } catch (const std::exception&) {
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+        }
+    }
+
+    static int32_t remove(void* context, const char* key) {
+        try {
+            static_cast<MemoryStore*>(context)->entries.erase(key);
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+        } catch (const std::exception&) {
+            return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+        }
+    }
+
+    bool saved(const char* text) const {
+        const auto entry = entries.find("account");
+        return entry != entries.end() && entry->second.find(text) != std::string::npos;
+    }
+};
+
+// Checks the status and the store status of a result, and frees it.
+bool returns(NativeOidcWindowsResult* result, int32_t status, int32_t store_status,
+             const char* operation) {
+    const bool expected = native_oidc_windows_result_status(result) == status &&
+                          native_oidc_windows_result_store_status(result) == store_status;
+    if (!expected) {
+        const char* value = native_oidc_windows_result_value(result);
+        std::fprintf(stderr, "unexpected %s result: %s\n", operation,
+                     value == nullptr ? "(null)" : value);
+    }
+    native_oidc_windows_result_free(result);
+    return expected;
+}
+
+bool succeeds(NativeOidcWindowsResult* result, const char* operation) {
+    return returns(result, NATIVE_OIDC_WINDOWS_STATUS_SUCCESS,
+                   NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS, operation);
+}
+
+// Runs a session with a host-supplied store: save, restore, refresh, a failed
+// save after a refresh, the retry, and local sign-out. The refreshes must
+// match the stored-session steps of ../mock-provider/Program.cs.
+bool runs_a_stored_session(const std::string& base_url) {
+    MemoryStore store;
+    const NativeOidcWindowsStateStore callbacks = store.callbacks();
+    if (!succeeds(native_oidc_windows_check_state_store_conformance(&callbacks, "check"),
+                  "store conformance")) {
+        return false;
+    }
+
+    NativeOidcWindowsStoredSession* session = nullptr;
+    bool passed =
+        succeeds(native_oidc_windows_stored_session_restore(&callbacks, "account", &session),
+                 "restore of a missing entry") &&
+        session == nullptr &&
+        succeeds(native_oidc_windows_stored_session_create(
+                     &callbacks, "account",
+                     "{\"token_response\":{\"access_token\":\"session-access-1\","
+                     "\"token_type\":\"Bearer\",\"refresh_token\":\"session-refresh-1\"}}",
+                     &session),
+                 "create") &&
+        native_oidc_windows_stored_session_has_unsaved_changes(session) == 1 &&
+        succeeds(native_oidc_windows_stored_session_save(session), "save") &&
+        store.saved("session-refresh-1");
+    native_oidc_windows_stored_session_free(session);
+    session = nullptr;
+    if (!passed) {
+        std::fprintf(stderr, "the stored session was not created and saved\n");
+        return false;
+    }
+
+    const std::string request =
+        "{\"authorization_endpoint\":\"" + base_url + "/authorize\","
+        "\"token_endpoint\":\"" + base_url + "/token\","
+        "\"client_id\":\"consumer\"}";
+    NativeOidcWindowsCancellationHandle* cancellation =
+        native_oidc_windows_cancellation_new();
+    passed = succeeds(native_oidc_windows_stored_session_restore(&callbacks, "account", &session),
+                      "restore") &&
+             session != nullptr &&
+             succeeds(native_oidc_windows_stored_session_refresh(session, request.c_str(),
+                                                                 cancellation),
+                      "stored-session refresh") &&
+             store.saved("session-refresh-2");
+    if (passed) {
+        store.fail_next_save = true;
+        passed = returns(native_oidc_windows_stored_session_refresh(session, request.c_str(),
+                                                                    cancellation),
+                         NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_REFRESHED_BUT_NOT_SAVED,
+                         NATIVE_OIDC_WINDOWS_STORE_STATUS_UNAVAILABLE,
+                         "stored-session refresh with a failing save") &&
+                 store.saved("session-refresh-2") &&
+                 succeeds(native_oidc_windows_stored_session_save(session), "save retry") &&
+                 store.saved("session-refresh-3") &&
+                 succeeds(native_oidc_windows_stored_session_sign_out(session), "sign-out") &&
+                 store.entries.empty() &&
+                 returns(native_oidc_windows_stored_session_state(session),
+                         NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_SIGNED_OUT,
+                         NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS, "state after sign-out");
+    }
+    if (!passed) {
+        std::fprintf(stderr, "the stored-session flow failed\n");
+    }
+    native_oidc_windows_stored_session_free(session);
+    native_oidc_windows_cancellation_free(cancellation);
+    return passed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -141,6 +284,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (!refresh_and_revoke(argv[1])) {
+        return 1;
+    }
+    if (!runs_a_stored_session(argv[1])) {
         return 1;
     }
     if (!reads_id_token_claims()) {

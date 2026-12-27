@@ -11,7 +11,12 @@ using ProjectFlora.NativeOidc;
 // managed and native assets and their PE machines; this program proves the
 // load works end to end. The flow is the release consumer's core
 // (../dotnet/Program.cs), which the mock provider's default mode serves:
-// one refresh and one revocation.
+// one refresh and one revocation, then a stored session with the DPAPI example
+// store (#491).
+if (!OperatingSystem.IsWindows())
+{
+    throw new PlatformNotSupportedException("The NuGet consumer runs on Windows only.");
+}
 if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
 {
     throw new InvalidOperationException("The NuGet consumer must run as x64 or Arm64.");
@@ -69,5 +74,6 @@ var revokeRequest = new JsonObject
     ["token_type_hint"] = "refresh_token",
 }.ToJsonString();
 await NativeOidcWindows.RevokeAsync(revokeRequest);
+await StoredSessionCheck.RunAsync(baseUrl);
 
 return 0;

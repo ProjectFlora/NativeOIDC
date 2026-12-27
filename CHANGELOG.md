@@ -21,6 +21,17 @@ interoperability testing and support policies are still evolving. Each release r
   Hosts that use no store are not affected, and existing state JSON loads
   without migration
   ([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489)).
+- The same optional store interface for Windows hosts. A .NET host implements
+  `IAuthenticationStateStore` and uses `StoredSession`; a C or C++ host passes
+  callbacks in `NativeOidcWindowsStateStore` to the new
+  `native_oidc_windows_stored_session_*` functions. The ordering rules and
+  results are those of the Rust core, and `StoredSessionException` tells a
+  failed refresh from a refresh that was not saved. An exception thrown by a
+  .NET store becomes a store error and does not cross the native boundary.
+  `CheckStateStoreConformanceAsync` and
+  `native_oidc_windows_check_state_store_conformance` test an implementation.
+  Existing functions, statuses, and wrapper methods are unchanged
+  ([#491](https://github.com/ProjectFlora/NativeOIDC/issues/491)).
 - The Windows .NET wrapper is published to NuGet as
   [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
   release from the release's own Windows binaries: the package carries the

@@ -185,6 +185,18 @@ refreshes present the current refresh token. A failed or cancelled refresh
 leaves the previous state valid. The .NET wrapper exposes the same operation as
 `NativeOidcWindows.RefreshAsync`.
 
+## Host-supplied state store
+
+Instead of saving the returned state itself, a host can supply a store. A
+stored session then saves the new state after every refresh and deletes it on
+local sign-out. C and C++ hosts pass callbacks in
+`NativeOidcWindowsStateStore` to `native_oidc_windows_stored_session_create`
+or `native_oidc_windows_stored_session_restore`; .NET hosts implement
+`IAuthenticationStateStore` and use `StoredSession`. The library ships no
+store, and the host remains responsible for protecting the tokens. The
+functions, statuses, and callback rules are in the
+[Windows ABI and .NET reference](https://github.com/ProjectFlora/NativeOIDC/blob/main/docs/windows-api.md#host-supplied-state-store).
+
 ## End-session
 
 Call `native_oidc_windows_end_session` on a worker thread with the same

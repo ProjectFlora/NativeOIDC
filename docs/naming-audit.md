@@ -178,3 +178,15 @@ that the host implements uses `Native`, like `NativeHttpTransport`.
 | `StoredSessionError::RefreshedButNotSaved` | Same | States both facts, so it is not read as a failed refresh |
 | `InMemoryStateStore` | `new_in_memory_state_store` | Says that nothing is persisted. The UniFFI function returns the trait, so the result is accepted wherever a host store is |
 | `check_state_store_conformance`, `StoreConformanceError` | `check_state_store_conformance`, `FfiStoreConformanceError` | Checks a store against the contract and returns the first violation |
+
+The Windows names ([#491](https://github.com/ProjectFlora/NativeOIDC/issues/491))
+use the prefixes of the C ABI, and .NET conventions in the wrapper.
+
+| C ABI | .NET | Reason |
+| --- | --- | --- |
+| `NativeOidcWindowsStateStore` | `IAuthenticationStateStore` | The store contract. The C structure holds callbacks |
+| `remove` callback | `DeleteAsync` | `delete` is a C++ keyword |
+| `native_oidc_windows_stored_session_*` | `StoredSession` | Same operations as the core type |
+| `NativeOidcWindowsStoredSessionStatus` | `StoredSessionException`, `StoredSessionFailure` | A separate enum, so that `NativeOidcWindowsStatus` and code that handles all its values do not change |
+| `NativeOidcWindowsStoreStatus` | `StateStoreException`, `StateStoreError` | The failures of a store |
+| `native_oidc_windows_check_state_store_conformance` | `CheckStateStoreConformanceAsync` | Same as the core function |

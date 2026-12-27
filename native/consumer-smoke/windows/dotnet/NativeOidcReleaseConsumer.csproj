@@ -8,5 +8,10 @@
   <ItemGroup>
     <Compile Include="$(NativeOidcPackage)/dotnet/NativeOidcWindows.cs" Link="NativeOidcWindows.cs" />
     <None Include="$(NativeOidcPackage)/native_oidc.dll" Link="native_oidc.dll" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The stored-session check with the DPAPI example store (#491),
+         shared with the NuGet consumer. -->
+    <Compile Include="../nuget/DpapiStateStore.cs" Link="DpapiStateStore.cs" />
+    <Compile Include="../nuget/StoredSessionCheck.cs" Link="StoredSessionCheck.cs" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 </Project>
