@@ -110,6 +110,9 @@ their JUnit reports to Codecov Test Analytics and where to inspect them. The
 the feature coverage per environment, the differences from the
 specifications, the release each follow-up belongs to, and which of them
 v0.10.0 and v0.11.0 closed. The
+[keyring-core state store evaluation](keyring-core-evaluation.md) records the
+prototype and per-platform results for an optional official state store built
+on the keyring-core ecosystem (#493), and its recommendation. The
 [naming audit](naming-audit.md) records the names that did not match their
 behavior and the release each public rename belongs to. The
 [duplication and script responsibility audit](responsibility-audit.md)

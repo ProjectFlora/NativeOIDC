@@ -103,6 +103,14 @@ class RepresentativeChangeTests(unittest.TestCase):
     def test_windows_adapter_runs_windows_only(self):
         self.assertEqual(selected("native/windows/dotnet/NativeOidcWindows.cs"), {"windows", "test"})
 
+    def test_keyring_prototype_runs_windows_only(self):
+        # #493: the standalone prototype crate is tested on the Windows
+        # runner, so it selects only the windows group.
+        self.assertEqual(
+            selected("prototypes/keyring-state-store/src/lib.rs"), {"windows"})
+        self.assertEqual(
+            selected("prototypes/keyring-state-store/Cargo.lock"), {"windows"})
+
     def test_workflow_change_runs_every_ci_job(self):
         # Workflow and action changes other than the CodeQL workflow and the
         # actions the Swift analysis job uses select every CI job, but not
