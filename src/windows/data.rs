@@ -126,6 +126,9 @@ pub(super) enum WindowsOperationError {
     #[cfg(windows)]
     #[error("could not initialize the async runtime: {0}")]
     RuntimeInitialization(String),
+    #[cfg(windows)]
+    #[error("a store callback must not call a blocking function")]
+    CalledFromStoreCallback,
     #[error("loopback server failed: {0}")]
     Loopback(#[from] io::Error),
 }

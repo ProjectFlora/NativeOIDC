@@ -163,7 +163,7 @@ fn refresh_endpoints(request: &WindowsRefreshRequest) -> EndpointSelection<'_> {
 /// paired with `issuer` when endpoints are explicit. `Revocation` and
 /// `EndSession` take the endpoint they attach, which is required with explicit
 /// endpoints and overrides the discovered endpoint.
-async fn build_configuration(
+pub(super) async fn build_configuration(
     kind: ConfigurationKind,
     endpoints: EndpointSelection<'_>,
     transport: &dyn HttpTransport,

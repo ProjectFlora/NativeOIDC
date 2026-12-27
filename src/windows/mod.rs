@@ -3,13 +3,17 @@
 //!
 //! The module is split by layer: `data` holds the request, response, and
 //! error types shared by the operations; `loopback` implements the loopback
-//! callback listener; `ops` runs the blocking operations; and `abi` exposes
-//! the Windows C ABI.
+//! callback listener; `ops` runs the blocking operations; `session` runs the
+//! operations of a session with a host-supplied store; and `abi` and
+//! `store_abi` expose the Windows C ABI.
 #[cfg(windows)]
 mod abi;
 mod data;
 mod loopback;
 mod ops;
+mod session;
+#[cfg(windows)]
+mod store_abi;
 
 #[cfg(windows)]
 pub use abi::{
@@ -21,6 +25,19 @@ pub use abi::{
     native_oidc_windows_revoke, NativeOidcWindowsCancellationHandle,
     NativeOidcWindowsEndSessionResult, NativeOidcWindowsIdTokenClaimsResult,
     NativeOidcWindowsRefreshResult, NativeOidcWindowsResult, NativeOidcWindowsRevocationResult,
+};
+
+#[cfg(windows)]
+pub use store_abi::{
+    native_oidc_windows_check_state_store_conformance, native_oidc_windows_loaded_value_set,
+    native_oidc_windows_result_store_status, native_oidc_windows_stored_session_create,
+    native_oidc_windows_stored_session_free,
+    native_oidc_windows_stored_session_has_unsaved_changes,
+    native_oidc_windows_stored_session_refresh, native_oidc_windows_stored_session_restore,
+    native_oidc_windows_stored_session_save, native_oidc_windows_stored_session_sign_out,
+    native_oidc_windows_stored_session_state, NativeOidcWindowsLoadedValue,
+    NativeOidcWindowsStateStore, NativeOidcWindowsStoreLoad, NativeOidcWindowsStoreRemove,
+    NativeOidcWindowsStoreSave, NativeOidcWindowsStoredSession,
 };
 
 // The v0.9.0 names of the result accessors. Kept exported so
