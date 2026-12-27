@@ -1,7 +1,4 @@
-use std::{
-    future::{poll_fn, Future},
-    task::Poll,
-};
+use std::{future::poll_fn, task::Poll};
 
 use super::{AuthenticationStateStore, StoreError};
 
