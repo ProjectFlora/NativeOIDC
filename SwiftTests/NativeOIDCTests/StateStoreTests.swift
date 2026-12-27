@@ -1,6 +1,8 @@
 import Foundation
 import NativeOIDC
+#if os(macOS)
 import Security
+#endif
 import XCTest
 
 /// Coverage of the host-supplied authentication state store across the FFI
@@ -8,7 +10,8 @@ import XCTest
 /// sign-out), every store error variant, an unexpected host error becoming a
 /// store error without leaking the value, the sign-out ordering for an
 /// in-flight save, and the Keychain example store including the conformance
-/// check.
+/// check. The Keychain tests run on macOS only; the guard at their section
+/// explains why.
 ///
 /// The stores below implement the generated `NativeAuthenticationStateStore`
 /// protocol as-is, the way a host app does. This package builds in the Swift
@@ -22,9 +25,12 @@ final class StateStoreTests: XCTestCase {
     /// The token response the scripted transport returns for a refresh.
     fileprivate static let rotatedTokenJson = #"{"access_token":"access-1","token_type":"Bearer","refresh_token":"refresh-1","expires_in":60}"#
 
+#if os(macOS)
     private var keychainServices: [String] = []
+#endif
 
     override func tearDown() {
+#if os(macOS)
         // The Keychain entries outlive the store objects: delete every item
         // of each service this test created.
         for service in keychainServices {
@@ -35,6 +41,7 @@ final class StateStoreTests: XCTestCase {
             SecItemDelete(query as CFDictionary)
         }
         keychainServices = []
+#endif
         super.tearDown()
     }
 
@@ -51,6 +58,7 @@ final class StateStoreTests: XCTestCase {
         try FfiAuthenticationState.fromJson(serialized: Self.stateJson)
     }
 
+#if os(macOS)
     /// Creates a Keychain store with a service name no other test uses, and
     /// records it for the cleanup in `tearDown`.
     private func makeKeychainStore() -> KeychainStateStore {
@@ -58,6 +66,7 @@ final class StateStoreTests: XCTestCase {
         keychainServices.append(service)
         return KeychainStateStore(service: service)
     }
+#endif
 
     /// Runs `body` in a task and returns its result, or fails the test when
     /// it does not complete within `duration`.
@@ -329,6 +338,16 @@ final class StateStoreTests: XCTestCase {
 
     // MARK: - Keychain example store
 
+    // The Keychain example store is verified on macOS only. In the iOS
+    // simulator test run every Keychain operation this store makes failed
+    // (PR #497 CI): a Swift Package test target has no test host app, so the
+    // test process carries no app entitlements, which the iOS Keychain
+    // requires for the operations a store makes, while the macOS Keychain
+    // accepts the same operations in the same test. The store code itself is
+    // unchanged and stays covered on macOS here and in the consumer smoke;
+    // the iOS simulator Keychain run is recorded as not verified in the PR
+    // (#490).
+#if os(macOS)
     func testKeychainStorePassesConformance() async throws {
         let store = makeKeychainStore()
         try await checkStateStoreConformance(store: store, keyPrefix: "statestore-tests-")
@@ -364,6 +383,7 @@ final class StateStoreTests: XCTestCase {
         let noSession = try await restoreStoredSession(store: store, key: "account")
         XCTAssertNil(noSession)
     }
+#endif
 }
 
 // MARK: - Test helpers
@@ -512,6 +532,7 @@ private final class RotatingTransport: NativeHttpTransport, @unchecked Sendable 
     }
 }
 
+#if os(macOS)
 /// The Keychain example store for Apple platforms, based on the persistence
 /// code in the Swift guide: generic password items keyed by service and
 /// account, with an update-first write so a failed write cannot leave the
@@ -569,6 +590,7 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
         }
     }
 }
+#endif
 
 /// First-wins storage for the completion of an operation the test waits for
 /// with a deadline.
