@@ -449,7 +449,17 @@ pub unsafe extern "C" fn native_oidc_windows_stored_session_refresh(
     };
     let request = match serde_json::from_str::<WindowsSessionRefreshRequest>(&request_json) {
         Ok(request) => request,
-        Err(error) => return result(STATUS_ERROR, error.to_string()),
+        // The parser's message is dropped because it can quote the input.
+        Err(error) => {
+            return result(
+                STATUS_ERROR,
+                format!(
+                    "invalid refresh request at line {} column {}",
+                    error.line(),
+                    error.column()
+                ),
+            )
+        }
     };
     let cancellation = cancellation.signal();
     session_result(block_on(async {

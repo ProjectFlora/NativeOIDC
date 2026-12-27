@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use serde::{de::IgnoredAny, Deserialize};
+use serde::{de::IgnoredAny, Deserialize, Deserializer};
 
 use crate::{
     AuthError, AuthenticationStateStore, CancellationHandle, HttpTransport, StoredSession,
@@ -30,13 +30,18 @@ pub(super) struct WindowsSessionRefreshRequest {
     pub(super) jwks_uri: Option<String>,
     pub(super) client_id: String,
     /// Only detected, to reject a request that expects its own state to be
-    /// refreshed.
-    #[serde(default)]
+    /// refreshed. An explicit null counts as set.
+    #[serde(default, deserialize_with = "present")]
     pub(super) state: Option<IgnoredAny>,
     #[serde(default)]
     pub(super) additional_parameters: Vec<WindowsParameter>,
     #[serde(default)]
     pub(super) trusted_audiences: Vec<String>,
+}
+
+/// Keeps an explicit null apart from a missing field.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<IgnoredAny>, D::Error> {
+    IgnoredAny::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -338,11 +343,13 @@ mod tests {
     async fn invalid_refresh_requests_send_nothing() {
         let session = session(&Arc::new(InMemoryStateStore::new()));
 
-        let with_state = explicit_request(json!({"state": {"token_response": {}}}));
-        assert_eq!(
-            refresh_error(&session, with_state).await.to_string(),
-            "invalid input: state must not be set because the session supplies it"
-        );
+        for state in [json!({"token_response": {}}), Value::Null] {
+            let with_state = explicit_request(json!({"state": state}));
+            assert_eq!(
+                refresh_error(&session, with_state).await.to_string(),
+                "invalid input: state must not be set because the session supplies it"
+            );
+        }
 
         let duplicates = explicit_request(json!({"additional_parameters": [
             {"name": "resource", "value": "1"},

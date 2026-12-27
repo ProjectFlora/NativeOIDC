@@ -526,6 +526,18 @@ fn invalid_arguments_return_an_error() {
                 native_oidc_windows_stored_session_refresh(session.0, request, cancellation);
             assert_eq!(take(refreshed).0, STATUS_ERROR);
         }
+        // The parser would quote the text that has the wrong type.
+        let refreshed = native_oidc_windows_stored_session_refresh(
+            session.0,
+            c"{\"client_id\":\"c\",\"additional_parameters\":\"secret-token\"}".as_ptr(),
+            cancellation,
+        );
+        let (status, message) = take(refreshed);
+        assert_eq!(status, STATUS_ERROR);
+        assert!(
+            message.starts_with("invalid refresh request at line 1 column "),
+            "{message}"
+        );
         native_oidc_windows_cancellation_free(cancellation);
     }
 }
