@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import net.projectflora.nativeoidc.AndroidAuthorizationAdapter
 import net.projectflora.nativeoidc.AndroidAuthorizationAdapterException
@@ -58,6 +60,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
@@ -243,6 +246,88 @@ class GuideExamplesTest {
             directory.deleteRecursively()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry("nativeoidc-guide-store-lifecycle")
+        }
+    }
+
+    // Guide section 4 (store contract): opaque keys with separators or
+    // traversal segments map to safe, distinct file names: every key
+    // round-trips, distinct keys stay independent, and no file escapes the
+    // store directory.
+    @Test
+    fun keystoreStateStoreMapsOpaqueKeysToSafeDistinctFiles() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-keys-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-keys")
+        try {
+            val keys =
+                listOf(
+                    "account",
+                    "a/b",
+                    "../escape",
+                    "..",
+                    "a/../b",
+                    "b",
+                    "with space.state",
+                    "unicode-ü",
+                )
+            for (key in keys) {
+                store.save(key, "state-for:$key")
+            }
+            for (key in keys) {
+                assertEquals("state-for:$key", store.load(key))
+            }
+            // Every key has its own file inside the directory: no key shared
+            // one with another ("a/../b" and "b" would resolve to the same
+            // path if the key were used as the file name directly) and none
+            // escaped the directory.
+            assertEquals(keys.size, directory.list()!!.size)
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-keys")
+        }
+    }
+
+    // Guide section 4 (store contract): overlapping operations on one key are
+    // serialized: every save completes with one of its full values, and a save
+    // overlapping a delete leaves the entry as the full saved value or gone.
+    @Test
+    fun keystoreStateStoreSerializesOverlappingOperations() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-overlap-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-overlap")
+        try {
+            repeat(10) { round ->
+                val key = "account-$round"
+                // Overlapping saves for one key: both complete, and the entry
+                // is one of the two full values, never a mixture.
+                val first = async(Dispatchers.Default) { store.save(key, "first-state") }
+                val second = async(Dispatchers.Default) { store.save(key, "second-state") }
+                first.await()
+                second.await()
+                val stored = store.load(key)
+                assertTrue(
+                    "expected one full state, got $stored",
+                    stored == "first-state" || stored == "second-state",
+                )
+
+                // A save overlapping a delete: both complete, and the entry is
+                // the full saved value or gone — never torn, and existing only
+                // when the save ran after the delete.
+                val saver = async(Dispatchers.Default) { store.save(key, "third-state") }
+                val deleter = async(Dispatchers.Default) { store.delete(key) }
+                saver.await()
+                deleter.await()
+                val afterOverlap = store.load(key)
+                assertTrue(
+                    "expected the full state or no entry, got $afterOverlap",
+                    afterOverlap == null || afterOverlap == "third-state",
+                )
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-overlap")
         }
     }
 
@@ -598,46 +683,78 @@ class EncryptedStateStore(
  * calls: one AES-GCM-encrypted file per `key` under a non-exportable Android
  * Keystore key, written to app-private storage. A missing entry is a normal
  * `null`, and any other failure becomes [FfiStoreException.Other], so the
- * stored value never rides in an error. The write goes to a temporary file and
- * is renamed into place, so a failed save leaves the existing entry unchanged.
+ * stored value never rides in an error. The write goes to a unique temporary
+ * file and is renamed into place, so a failed save leaves the existing entry
+ * unchanged.
+ *
+ * All operations run one at a time under [lock]: two saves for one key cannot
+ * share or clobber each other's temporary data, a pending save cannot publish
+ * after a delete that started after it, and the first saves for different keys
+ * cannot race the creation of the shared Keystore key. The opaque key becomes
+ * the file name through an encoding, so a key with path separators stays
+ * inside the store directory and distinct keys never resolve to the same file.
  */
 class KeystoreStateStore(
     private val directory: File,
     private val keyAlias: String,
 ) : NativeAuthenticationStateStore {
-    private fun fileFor(key: String) = File(directory, "$key.state")
+    private val lock = Mutex()
 
-    override suspend fun load(key: String): String? {
-        val file = fileFor(key)
-        if (!file.exists()) return null
-        return try {
-            val input = ByteBuffer.wrap(file.readBytes())
-            val iv = ByteArray(input.get().toInt()).also(input::get)
-            val ciphertext = ByteArray(input.remaining()).also(input::get)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
-        } catch (error: Exception) {
-            // A decryption failure must not carry the stored value.
-            throw FfiStoreException.Other()
-        }
+    /**
+     * Maps a key to a safe, distinct file name: the URL-safe Base64 encoding
+     * of the key's UTF-8 bytes, with a `.state` suffix. The encoding is
+     * injective, so distinct keys stay distinct, and separators or traversal
+     * segments in the key cannot reach the file name.
+     */
+    private fun fileFor(key: String): File {
+        val encoded =
+            Base64.getUrlEncoder().withoutPadding().encodeToString(key.toByteArray(StandardCharsets.UTF_8))
+        return File(directory, "$encoded.state")
     }
+
+    override suspend fun load(key: String): String? =
+        lock.withLock {
+            val file = fileFor(key)
+            if (!file.exists()) return@withLock null
+            try {
+                val input = ByteBuffer.wrap(file.readBytes())
+                val iv = ByteArray(input.get().toInt()).also(input::get)
+                val ciphertext = ByteArray(input.remaining()).also(input::get)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+                String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+            } catch (error: Exception) {
+                // A decryption failure must not carry the stored value.
+                throw FfiStoreException.Other()
+            }
+        }
 
     override suspend fun save(key: String, serializedState: String) {
         try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key())
-            val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
-            val iv = cipher.iv
-            val output =
-                ByteBuffer.allocate(1 + iv.size + ciphertext.size)
-                    .put(iv.size.toByte())
-                    .put(iv)
-                    .put(ciphertext)
-            val file = fileFor(key)
-            val temporary = File(file.parentFile, "${file.name}.tmp")
-            temporary.writeBytes(output.array())
-            if (!temporary.renameTo(file)) throw IOException("Could not replace stored state")
+            lock.withLock {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
+                val iv = cipher.iv
+                val output =
+                    ByteBuffer.allocate(1 + iv.size + ciphertext.size)
+                        .put(iv.size.toByte())
+                        .put(iv)
+                        .put(ciphertext)
+                val file = fileFor(key)
+                // A unique temporary file per save, so no save ever writes the
+                // data of another.
+                val temporary = File.createTempFile("${file.name}.", ".tmp", directory)
+                try {
+                    temporary.writeBytes(output.array())
+                    if (!temporary.renameTo(file)) throw IOException("Could not replace stored state")
+                } finally {
+                    // After a successful rename the temporary path is gone and
+                    // this does nothing; after a failure it removes the
+                    // abandoned temporary file.
+                    temporary.delete()
+                }
+            }
         } catch (error: Exception) {
             // The existing entry is unchanged: the write went to a temporary
             // file that only replaces it on a successful rename.
@@ -646,9 +763,11 @@ class KeystoreStateStore(
     }
 
     override suspend fun delete(key: String) {
-        val file = fileFor(key)
-        // Deleting a missing entry succeeds, as the contract requires.
-        if (file.exists() && !file.delete()) throw FfiStoreException.Other()
+        lock.withLock {
+            val file = fileFor(key)
+            // Deleting a missing entry succeeds, as the contract requires.
+            if (file.exists() && !file.delete()) throw FfiStoreException.Other()
+        }
     }
 
     private fun key(): SecretKey {
