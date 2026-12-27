@@ -49,10 +49,15 @@ pub async fn check_state_store_conformance(
 ) -> Result<(), StoreConformanceError> {
     let first = format!("{key_prefix}.conformance-1");
     let second = format!("{key_prefix}.conformance-2");
-    let result = run_checks(store, &first, &second).await;
-    // Best effort: `result` already reports a store that cannot delete.
-    let _ = store.delete(&first).await;
-    let _ = store.delete(&second).await;
+    let mut result = run_checks(store, &first, &second).await;
+    // Delete both entries in any case, and report the first failure. The
+    // entries should be gone after a successful run, but an abandoned save
+    // that lands late can write one back.
+    let check = "the test entries are deleted at the end";
+    for key in [&first, &second] {
+        let deleted = store.delete(key).await.map_err(failed(check));
+        result = result.and(deleted);
+    }
     result
 }
 
@@ -137,7 +142,10 @@ async fn expect(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    };
 
     use async_trait::async_trait;
 
@@ -158,6 +166,8 @@ mod tests {
         LosesTheEntryWhenRejecting,
         IgnoresDelete,
         AbandonedSaveLandsAfterDelete,
+        /// Fails only the delete call with this number, counted from 1.
+        FailsDeleteCall(usize),
     }
 
     /// An in-memory store that breaks one rule of the contract.
@@ -165,6 +175,7 @@ mod tests {
         fault: Fault,
         inner: InMemoryStateStore,
         pending: Mutex<Vec<(String, String)>>,
+        delete_calls: AtomicUsize,
     }
 
     impl FaultyStore {
@@ -173,6 +184,7 @@ mod tests {
                 fault,
                 inner: InMemoryStateStore::new(),
                 pending: Mutex::new(Vec::new()),
+                delete_calls: AtomicUsize::new(0),
             }
         }
 
@@ -227,7 +239,11 @@ mod tests {
 
         async fn delete(&self, key: &str) -> Result<(), StoreError> {
             let key = self.key(key);
+            let call = self.delete_calls.fetch_add(1, Ordering::Relaxed) + 1;
             match self.fault {
+                Fault::FailsDeleteCall(number) if number == call => {
+                    return Err(StoreError::Unavailable)
+                }
                 Fault::DeletingMissingEntryFails if self.inner.load(key).await?.is_none() => {
                     return Err(StoreError::Other)
                 }
@@ -261,6 +277,25 @@ mod tests {
                 format!("{:?}", store.inner),
                 "InMemoryStateStore { entries: 1 }"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_final_delete_is_reported_after_both_are_attempted() {
+        let store = FaultyStore::new(Fault::None);
+        assert_eq!(check_state_store_conformance(&store, "test").await, Ok(()));
+        let calls = store.delete_calls.load(Ordering::Relaxed);
+
+        for number in [calls - 1, calls] {
+            let store = FaultyStore::new(Fault::FailsDeleteCall(number));
+            assert_eq!(
+                check_state_store_conformance(&store, "test").await,
+                Err(StoreConformanceError::StoreFailed {
+                    check: "the test entries are deleted at the end",
+                    error: StoreError::Unavailable,
+                })
+            );
+            assert_eq!(store.delete_calls.load(Ordering::Relaxed), calls);
         }
     }
 
