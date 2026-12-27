@@ -1,0 +1,172 @@
+//! A chunking workaround for credential stores with a per-entry size limit,
+//! evaluated for Issue #493 against the Windows Credential Manager limit.
+//!
+//! [`SplitStateStore`] wraps any [`AuthenticationStateStore`] and stores one
+//! value as several entries: numbered chunks plus a small "meta" entry that
+//! names the current generation. A save writes every chunk of a fresh, unique
+//! generation first and updates the meta entry last, so:
+//!
+//! - a failed or abandoned save leaves the previous value readable (the meta
+//!   entry still names the last completed generation);
+//! - loads read exactly one generation, never a mix;
+//! - an abandoned or failed save can leave orphan chunks behind, which no load
+//!   reads and which only a delete of the same key cleans up for its own
+//!   generation.
+//!
+//! The cost is one meta read plus one read per chunk on load, and several
+//! writes on save. A production adapter would need orphan cleanup and a
+//! decision about the separator (the host's key must not contain `#`, or it
+//! could collide with a generated key).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use native_oidc::{AuthenticationStateStore, StoreError};
+use tokio::sync::Mutex;
+
+/// Separator between the host key, the generation tag, and a chunk index.
+const SEPARATOR: char = '#';
+
+/// The key suffix of the meta entry that names the current generation.
+const META_SUFFIX: &str = "meta";
+
+/// The default chunk size in bytes, below the Windows Credential Manager
+/// limit of 2560 bytes per credential blob.
+pub const DEFAULT_CHUNK_SIZE: usize = 2048;
+
+/// An [`AuthenticationStateStore`] that splits values across several entries
+/// of an inner store.
+pub struct SplitStateStore {
+    inner: Arc<dyn AuthenticationStateStore>,
+    chunk_size: usize,
+    /// Serializes operations so that a delete always sees the meta entry of
+    /// the last completed save.
+    lock: Mutex<()>,
+    /// Makes generation tags unique within a process; combined with the
+    /// start time, collisions across processes do not occur in practice.
+    counter: AtomicU64,
+}
+
+impl SplitStateStore {
+    /// Wraps `inner`, storing each value in chunks of at most `chunk_size`
+    /// bytes.
+    ///
+    /// Returns [`StoreError::Other`] for a `chunk_size` below 4 bytes, the
+    /// size of the largest UTF-8 sequence, which could not split on character
+    /// boundaries.
+    pub fn new(
+        inner: Arc<dyn AuthenticationStateStore>,
+        chunk_size: usize,
+    ) -> Result<Self, StoreError> {
+        if chunk_size < 4 {
+            return Err(StoreError::Other);
+        }
+        Ok(Self {
+            inner,
+            chunk_size,
+            lock: Mutex::new(()),
+            counter: AtomicU64::new(0),
+        })
+    }
+
+    /// The chunk size in bytes.
+    pub fn chunk_size(&self) -> usize {
+        self.chunk_size
+    }
+
+    fn meta_key(&self, key: &str) -> String {
+        format!("{key}{SEPARATOR}{META_SUFFIX}")
+    }
+
+    fn chunk_key(&self, key: &str, tag: &str, index: usize) -> String {
+        format!("{key}{SEPARATOR}{tag}{SEPARATOR}{index}")
+    }
+
+    fn next_tag(&self) -> String {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
+        let count = self.counter.fetch_add(1, Ordering::Relaxed);
+        format!("{nanos:x}-{count:x}")
+    }
+
+    /// Splits `value` into at most `chunk_size`-byte chunks on UTF-8 character
+    /// boundaries. An empty value becomes one empty chunk, so that a save
+    /// always writes a generation.
+    fn chunks<'a>(&self, value: &'a str) -> Vec<&'a str> {
+        let mut chunks = Vec::new();
+        let mut start = 0;
+        let mut length = 0;
+        for (index, ch) in value.char_indices() {
+            let ch_len = ch.len_utf8();
+            if length > 0 && length + ch_len > self.chunk_size {
+                chunks.push(&value[start..index]);
+                start = index;
+                length = 0;
+            }
+            length += ch_len;
+        }
+        if length > 0 || chunks.is_empty() {
+            chunks.push(&value[start..]);
+        }
+        chunks
+    }
+}
+
+fn parse_meta(meta: &str) -> Option<(String, usize)> {
+    let (tag, count) = meta.split_once(' ')?;
+    Some((tag.to_owned(), count.parse().ok()?))
+}
+
+#[async_trait]
+impl AuthenticationStateStore for SplitStateStore {
+    async fn load(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let _guard = self.lock.lock().await;
+        let meta = match self.inner.load(&self.meta_key(key)).await? {
+            Some(meta) => meta,
+            None => return Ok(None),
+        };
+        let (tag, count) = parse_meta(&meta).ok_or(StoreError::Other)?;
+        let mut value = String::new();
+        for index in 0..count {
+            let chunk = self
+                .inner
+                .load(&self.chunk_key(key, &tag, index))
+                .await?
+                .ok_or(StoreError::Other)?;
+            value.push_str(&chunk);
+        }
+        Ok(Some(value))
+    }
+
+    async fn save(&self, key: &str, serialized_state: &str) -> Result<(), StoreError> {
+        let _guard = self.lock.lock().await;
+        let chunks = self.chunks(serialized_state);
+        let tag = self.next_tag();
+        for (index, chunk) in chunks.iter().enumerate() {
+            self.inner
+                .save(&self.chunk_key(key, &tag, index), chunk)
+                .await?;
+        }
+        // The meta entry is written last: until then, loads keep reading the
+        // previous generation.
+        self.inner
+            .save(&self.meta_key(key), &format!("{tag} {}", chunks.len()))
+            .await
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), StoreError> {
+        let _guard = self.lock.lock().await;
+        if let Some(meta) = self.inner.load(&self.meta_key(key)).await? {
+            if let Some((tag, count)) = parse_meta(&meta) {
+                for index in 0..count {
+                    self.inner.delete(&self.chunk_key(key, &tag, index)).await?;
+                }
+            }
+        }
+        self.inner.delete(&self.meta_key(key)).await
+    }
+}
