@@ -33,8 +33,9 @@ import java.nio.charset.StandardCharsets
  * Android-side coverage of the host-supplied authentication state store
  * across the FFI boundary (#490): the lifecycle (save, restore, refresh,
  * re-save, local sign-out), every store error variant, an unexpected host
- * exception becoming a store error without leaking the value, and the
- * sign-out ordering for an in-flight save.
+ * exception becoming a store error without leaking the value, the sign-out
+ * ordering for an in-flight save, and the sign-out ordering while an
+ * abandoned save's callback is still gated.
  *
  * The host stores below implement the generated `NativeAuthenticationStateStore`
  * interface with `suspend` functions, the way a Kotlin host does, so these
@@ -373,6 +374,66 @@ class StateStoreTest {
                 session.signOut()
                 assertNull(store.load("account"))
             } finally {
+                store.release.complete(Unit)
+                session.close()
+                state.close()
+            }
+        }
+
+    @Test
+    fun testSignOutWhileAnAbandonedSaveIsGatedStaysEffective() =
+        runBlocking {
+            // A sign-out that begins while the abandoned save's callback is
+            // still gated must stay effective: the session waits for the save's
+            // operation, and the per-key serializing store applies the delete
+            // after the abandoned write, so the entry ends up absent. A
+            // regression that lets the abandoned write overtake the delete
+            // leaves the entry present, which the final assertion catches.
+            val store = SerializingGatedSaveStore()
+            val state = state()
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                var outcome: Result<Unit>? = null
+                val save =
+                    launch {
+                        outcome = runCatching { session.save() }
+                    }
+                withTimeout(TIMEOUT_MS) { store.entered.await() }
+
+                // Cancel the calling coroutine while the store callback is
+                // suspended, and wait for the call to finish before the
+                // sign-out: the cancellation must not strand it.
+                save.cancel()
+                withTimeout(TIMEOUT_MS) { save.join() }
+                assertTrue(
+                    "the abandoned save unexpectedly completed: $outcome",
+                    outcome?.isFailure == true,
+                )
+
+                // Begin the sign-out while the abandoned write is still gated:
+                // it waits for the save's operation instead of racing it.
+                var signOut: Result<Unit>? = null
+                val signOutJob =
+                    launch {
+                        signOut = runCatching { session.signOut() }
+                    }
+
+                // Release the gate and wait for the callback's settlement and
+                // the sign-out, each with a deadline.
+                store.release.complete(Unit)
+                withTimeout(TIMEOUT_MS) { store.settled.await() }
+                withTimeout(TIMEOUT_MS) { signOutJob.join() }
+                assertTrue(
+                    "sign-out failed: ${signOut?.exceptionOrNull()}",
+                    signOut?.isSuccess == true,
+                )
+
+                // Both operations settled: the delete came last, so the entry
+                // is absent whether or not the abandoned write landed.
+                assertNull(store.load("account"))
+            } finally {
+                // Release the gate during cleanup, so a failed wait above
+                // cannot strand the suspended callback.
                 store.release.complete(Unit)
                 session.close()
                 state.close()

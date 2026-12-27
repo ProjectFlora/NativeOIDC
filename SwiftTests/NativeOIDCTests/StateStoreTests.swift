@@ -511,6 +511,12 @@ private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked S
     private var saveEntered = false
     /// Resumed by `releaseSave` to let the in-flight save finish.
     private var releaseWaiter: CheckedContinuation<Void, Never>?
+    /// Recorded by `releaseSave` under the same lock that registers the
+    /// continuation, so a callback that registers after the release still
+    /// proceeds: the deferred release on a failed wait can run before the
+    /// continuation registers, and without this record that callback would
+    /// stay suspended forever.
+    private var released = false
 
     func load(key: String) async throws -> String? {
         withLock { entries[key] }
@@ -521,12 +527,19 @@ private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked S
         // test can order the sign-out against it and so `waitForSaveToEnter`
         // can observe it. The waiter setup runs in the synchronous
         // continuation closure; the release resumes after the lock is
-        // released.
+        // released. A save that registers after the release found `released`
+        // recorded resumes immediately instead of waiting for a release that
+        // already ran.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             lock.lock()
             saveEntered = true
-            releaseWaiter = continuation
-            lock.unlock()
+            if released {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                releaseWaiter = continuation
+                lock.unlock()
+            }
         }
         withLock { entries[key] = serializedState }
     }
@@ -556,9 +569,11 @@ private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked S
         }
     }
 
-    /// Lets the in-flight save finish.
+    /// Lets the in-flight save finish, and records the release so a save that
+    /// registers its continuation afterwards proceeds immediately.
     func releaseSave() {
         lock.lock()
+        released = true
         let waiter = releaseWaiter
         releaseWaiter = nil
         lock.unlock()
@@ -604,10 +619,11 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
     }
 
     // The store contract requires calls for one key to take effect in the
-    // order they start: the save's update/add sequence and the deletes run
-    // under this lock, so a delete that starts while the update has failed
-    // and the fallback add has not run takes effect after the add, and the
-    // add cannot resurrect the deleted state. The Keychain calls are
+    // order they start: the save's update/add sequence, the deletes, and the
+    // reads run under this lock, so a delete that starts while the update has
+    // failed and the fallback add has not run takes effect after the add, the
+    // add cannot resurrect the deleted state, and a load cannot observe the
+    // pre-add state of a save it started after. The Keychain calls are
     // synchronous, so one lock hold covers the whole sequence.
     private let lock = NSLock()
 
@@ -620,19 +636,26 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
     }
 
     func load(key: String) async throws -> String? {
-        var query = query(for: key)
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        switch status {
-        case errSecSuccess:
-            guard let data = item as? Data else { throw FfiStoreError.Other }
-            return String(decoding: data, as: UTF8.self)
-        case errSecItemNotFound:
-            return nil
-        default:
-            throw FfiStoreError.Other
+        // The read takes the same lock as the save and the delete, mirroring
+        // the example store's gate: a load that starts while a save sits
+        // between its failed update and the fallback add waits for the save
+        // instead of observing the pre-add state, and cannot read stale state
+        // ahead of a queued delete.
+        try withLock {
+            var query = query(for: key)
+            query[kSecReturnData] = true
+            query[kSecMatchLimit] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &item)
+            switch status {
+            case errSecSuccess:
+                guard let data = item as? Data else { throw FfiStoreError.Other }
+                return String(decoding: data, as: UTF8.self)
+            case errSecItemNotFound:
+                return nil
+            default:
+                throw FfiStoreError.Other
+            }
         }
     }
 
