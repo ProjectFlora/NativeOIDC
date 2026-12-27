@@ -11,6 +11,14 @@ use crate::{
     IdTokenClaims, Result, RevocationTokenType, ServiceConfiguration, TokenResponse,
 };
 
+mod store;
+
+pub use store::{
+    check_state_store_conformance, new_in_memory_state_store, restore_stored_session,
+    FfiStoreConformanceError, FfiStoreError, FfiStoredSession, FfiStoredSessionError,
+    NativeAuthenticationStateStore,
+};
+
 /// Errors exposed to Swift and Kotlin callers.
 ///
 /// The exported `Debug` and `Display` forms leave out the provider

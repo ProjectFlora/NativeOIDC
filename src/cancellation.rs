@@ -12,6 +12,14 @@ impl CancellationHandle {
         Self::default()
     }
 
+    /// Creates a handle that is cancelled when this one is cancelled, and that
+    /// can also be cancelled on its own.
+    pub(crate) fn child(&self) -> Self {
+        Self {
+            token: self.token.child_token(),
+        }
+    }
+
     /// Cancels the operation; repeated calls have no additional effect.
     pub fn cancel(&self) {
         self.token.cancel();

@@ -3,7 +3,9 @@
 //! The crate provides a shared Rust protocol core, UniFFI bindings for Swift
 //! and Kotlin adapters, and a Windows C ABI. Authorization uses the external
 //! browser with Authorization Code + PKCE. The host application is responsible
-//! for securely persisting serialized authentication state.
+//! for securely persisting serialized authentication state. It can do so
+//! itself, or supply an [`AuthenticationStateStore`] that a [`StoredSession`]
+//! calls; the crate contains no persistent store.
 //!
 //! Rust applications can use [`AuthorizationRequest`] with an implementation
 //! of [`HttpTransport`]. Apple and Android applications use [`ffi`] with the
@@ -17,6 +19,7 @@ mod error;
 mod id_token;
 mod parameters;
 mod pkce;
+mod store;
 mod transport;
 
 /// UniFFI types and functions shared by the Swift and Kotlin adapters.
@@ -38,4 +41,8 @@ pub use authorization::{
 pub use cancellation::CancellationHandle;
 pub use error::{AuthError, Result};
 pub use id_token::IdTokenClaims;
+pub use store::{
+    check_state_store_conformance, AuthenticationStateStore, InMemoryStateStore,
+    StoreConformanceError, StoreError, StoredSession, StoredSessionError,
+};
 pub use transport::{HttpRequest, HttpResponse, HttpTransport, ReqwestTransport};

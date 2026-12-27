@@ -160,3 +160,21 @@ were updated with them.
 
 Every other script under `scripts/` is run by a workflow, directly or through
 another script, and belongs to #253.
+
+## Names added after the audit
+
+The state store names
+([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489)) follow the
+patterns above: core names carry no prefix, UniFFI types use `Ffi`, and a trait
+that the host implements uses `Native`, like `NativeHttpTransport`.
+
+| Core | UniFFI | Reason |
+| --- | --- | --- |
+| `AuthenticationStateStore` | `NativeAuthenticationStateStore` | It stores what `AuthenticationState` serializes to |
+| `StoreError` | `FfiStoreError` | The failures of a store, not of an OAuth operation |
+| `StoredSession`, `StoredSessionError` | `FfiStoredSession`, `FfiStoredSessionError` | A signed-in session bound to a store entry. `AuthorizationSession` and `EndSessionSession` are browser flows and hold no store |
+| `StoredSession::sign_out` | `FfiStoredSession.sign_out` | Local only. "End session" stays the name for the provider operation, and "revoke" for the tokens |
+| `StoredSession::restore` | `restore_stored_session` | A UniFFI constructor cannot return an optional object, so the UniFFI operation is a function |
+| `StoredSessionError::RefreshedButNotSaved` | Same | States both facts, so it is not read as a failed refresh |
+| `InMemoryStateStore` | `new_in_memory_state_store` | Says that nothing is persisted. The UniFFI function returns the trait, so the result is accepted wherever a host store is |
+| `check_state_store_conformance`, `StoreConformanceError` | `check_state_store_conformance`, `FfiStoreConformanceError` | Checks a store against the contract and returns the first violation |

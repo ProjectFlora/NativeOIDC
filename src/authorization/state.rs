@@ -15,7 +15,7 @@ use crate::{
     AuthError, CancellationHandle, HttpTransport, Result,
 };
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 /// Token values returned by an OAuth token endpoint.
 pub struct TokenResponse {
     /// The access token.
@@ -44,7 +44,7 @@ pub struct TokenResponse {
 /// deserialized. State saved with claims in an earlier form keeps their
 /// identity and `auth_time`, and takes the other claims from its stored ID
 /// Token.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(from = "SerializedAuthenticationState")]
 pub struct AuthenticationState {
     token_response: TokenResponse,
@@ -331,6 +331,34 @@ impl AuthenticationState {
         transport: &dyn HttpTransport,
         cancellation: CancellationHandle,
     ) -> Result<()> {
+        *self = self
+            .refreshed(
+                configuration,
+                client_id,
+                additional_parameters,
+                transport,
+                cancellation.clone(),
+                cancellation,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Requests new tokens and returns the resulting state, leaving this one
+    /// unchanged.
+    ///
+    /// `request_cancellation` applies until the token response is received.
+    /// From then on the provider may have rotated the refresh token, so the
+    /// ID Token validation has its own `validation_cancellation`.
+    pub(crate) async fn refreshed(
+        &self,
+        configuration: &ServiceConfiguration,
+        client_id: &str,
+        additional_parameters: &BTreeMap<String, String>,
+        transport: &dyn HttpTransport,
+        request_cancellation: CancellationHandle,
+        validation_cancellation: CancellationHandle,
+    ) -> Result<Self> {
         if client_id.trim().is_empty() {
             return Err(AuthError::InvalidInput("client ID must not be empty"));
         }
@@ -356,7 +384,7 @@ impl AuthenticationState {
             &configuration.token_endpoint,
             body,
             transport,
-            cancellation.clone(),
+            request_cancellation,
         )
         .await?;
         let refreshed_claims = validate_id_token_if_present(
@@ -369,7 +397,7 @@ impl AuthenticationState {
             &configuration.trusted_audiences,
             &configuration.jwks_cache,
             transport,
-            cancellation,
+            validation_cancellation,
         )
         .await?;
         let id_token_claims = match refreshed_claims {
@@ -393,8 +421,7 @@ impl AuthenticationState {
         let mut updated_state = Self::new(refreshed)?;
         updated_state.oidc_nonce = self.oidc_nonce.clone();
         updated_state.id_token_claims = id_token_claims;
-        *self = updated_state;
-        Ok(())
+        Ok(updated_state)
     }
 }
 

@@ -1977,6 +1977,779 @@ public func FfiConverterTypeFfiServiceConfiguration_lift(_ handle: UInt64) throw
 
 
 /**
+ * Authentication state bound to an entry in a host-supplied store.
+ *
+ * The session decides when the store is called: `refresh` saves the new
+ * state after every success, and `sign_out` deletes it. These operations and
+ * `save` run one at a time, so a refresh that finishes late cannot write the
+ * state back after sign-out.
+ *
+ * Use only one session for a key at a time. Sessions and processes that
+ * share a key are not coordinated. After a sign-out, create the next session
+ * for the key only when `sign_out` has succeeded.
+ */
+public protocol FfiStoredSessionProtocol: AnyObject, Sendable {
+    
+    /**
+     * Returns access-token expiration as Unix time, if known.
+     */
+    func expiresAt() throws  -> UInt64?
+    
+    /**
+     * Returns whether the session holds state that the store does not have.
+     */
+    func hasUnsavedChanges()  -> Bool
+    
+    /**
+     * Returns the claims of the validated ID Token, or no value when the
+     * state has no readable ID Token.
+     */
+    func idTokenClaims() throws  -> FfiIdTokenClaims?
+    
+    /**
+     * Returns whether the access token has expired at the supplied Unix
+     * time, if its expiration is known.
+     */
+    func isExpiredAt(unixTimeSeconds: UInt64) throws  -> Bool?
+    
+    /**
+     * Refreshes the tokens and saves the new state.
+     *
+     * Concurrent calls run one after another, and each sends its own
+     * request with the refresh token that the previous one left.
+     *
+     * `cancellation` applies until the token response is received. The
+     * provider may have rotated the refresh token by then, so validation and
+     * saving are completed even when the caller cancels. For the same
+     * reason, use `cancellation` instead of cancelling the calling coroutine
+     * or task: that can abandon the call before the new tokens are saved.
+     *
+     * When the refresh itself fails, the state and the store are unchanged.
+     * When only saving fails, the error is `RefreshedButNotSaved`.
+     */
+    func refresh(configuration: FfiServiceConfiguration, clientId: String, additionalParameters: [FfiParameter], transport: NativeHttpTransport, cancellation: FfiCancellationHandle) async throws 
+    
+    /**
+     * Saves the current state, without refreshing it.
+     *
+     * Call this after `create`, and to retry after `RefreshedButNotSaved`.
+     */
+    func save() async throws 
+    
+    /**
+     * Signs out locally: drops the tokens and deletes the store entry.
+     *
+     * The session is signed out at once, and a running refresh is
+     * interrupted. A save that has already reached the store is waited for,
+     * so that the delete comes last.
+     *
+     * When deleting fails, the session stays signed out and the entry may
+     * still exist: call this again to retry. After a success, further calls
+     * do nothing.
+     *
+     * This does not contact the provider. To revoke the tokens or end the
+     * provider session, read `token_response` first.
+     */
+    func signOut() async throws 
+    
+    /**
+     * Returns the current token response. Does not wait for a running
+     * refresh. Fails with `SignedOut` after a sign-out.
+     */
+    func tokenResponse() throws  -> FfiTokenResponse
+    
+}
+/**
+ * Authentication state bound to an entry in a host-supplied store.
+ *
+ * The session decides when the store is called: `refresh` saves the new
+ * state after every success, and `sign_out` deletes it. These operations and
+ * `save` run one at a time, so a refresh that finishes late cannot write the
+ * state back after sign-out.
+ *
+ * Use only one session for a key at a time. Sessions and processes that
+ * share a key are not coordinated. After a sign-out, create the next session
+ * for the key only when `sign_out` has succeeded.
+ */
+open class FfiStoredSession: FfiStoredSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_native_oidc_fn_clone_ffistoredsession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_native_oidc_fn_free_ffistoredsession(handle, $0) }
+    }
+
+    
+    /**
+     * Binds a copy of new state, for example after an authorization, to a
+     * store entry.
+     *
+     * This does not call the store: call `save` next. If that fails, the
+     * session still holds the tokens and the save can be retried. From here
+     * on use only the session: it and `state` do not follow each other's
+     * refreshes.
+     */
+public static func create(store: NativeAuthenticationStateStore, key: String, state: FfiAuthenticationState)async throws  -> FfiStoredSession  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_constructor_ffistoredsession_create(FfiConverterTypeNativeAuthenticationStateStore_lower(store),FfiConverterString.lower(key),FfiConverterTypeFfiAuthenticationState_lower(state)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_u64,
+            completeFunc: ffi_native_oidc_rust_future_complete_u64,
+            freeFunc: ffi_native_oidc_rust_future_free_u64,
+            liftFunc: FfiConverterTypeFfiStoredSession_lift,
+            errorHandler: FfiConverterTypeFfiStoredSessionError_lift
+        )
+}
+    
+
+    
+    /**
+     * Returns access-token expiration as Unix time, if known.
+     */
+open func expiresAt()throws  -> UInt64?  {
+    return try  FfiConverterOptionUInt64.lift(try rustCallWithError(FfiConverterTypeFfiStoredSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsession_expires_at(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Returns whether the session holds state that the store does not have.
+     */
+open func hasUnsavedChanges() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsession_has_unsaved_changes(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Returns the claims of the validated ID Token, or no value when the
+     * state has no readable ID Token.
+     */
+open func idTokenClaims()throws  -> FfiIdTokenClaims?  {
+    return try  FfiConverterOptionTypeFfiIdTokenClaims.lift(try rustCallWithError(FfiConverterTypeFfiStoredSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsession_id_token_claims(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Returns whether the access token has expired at the supplied Unix
+     * time, if its expiration is known.
+     */
+open func isExpiredAt(unixTimeSeconds: UInt64)throws  -> Bool?  {
+    return try  FfiConverterOptionBool.lift(try rustCallWithError(FfiConverterTypeFfiStoredSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsession_is_expired_at(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(unixTimeSeconds),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Refreshes the tokens and saves the new state.
+     *
+     * Concurrent calls run one after another, and each sends its own
+     * request with the refresh token that the previous one left.
+     *
+     * `cancellation` applies until the token response is received. The
+     * provider may have rotated the refresh token by then, so validation and
+     * saving are completed even when the caller cancels. For the same
+     * reason, use `cancellation` instead of cancelling the calling coroutine
+     * or task: that can abandon the call before the new tokens are saved.
+     *
+     * When the refresh itself fails, the state and the store are unchanged.
+     * When only saving fails, the error is `RefreshedButNotSaved`.
+     */
+open func refresh(configuration: FfiServiceConfiguration, clientId: String, additionalParameters: [FfiParameter], transport: NativeHttpTransport, cancellation: FfiCancellationHandle)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_ffistoredsession_refresh(
+                        self.uniffiCloneHandle(),FfiConverterTypeFfiServiceConfiguration_lower(configuration),FfiConverterString.lower(clientId),FfiConverterSequenceTypeFfiParameter.lower(additionalParameters),FfiConverterTypeNativeHttpTransport_lower(transport),FfiConverterTypeFfiCancellationHandle_lower(cancellation)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoredSessionError_lift
+        )
+}
+    
+    /**
+     * Saves the current state, without refreshing it.
+     *
+     * Call this after `create`, and to retry after `RefreshedButNotSaved`.
+     */
+open func save()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_ffistoredsession_save(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoredSessionError_lift
+        )
+}
+    
+    /**
+     * Signs out locally: drops the tokens and deletes the store entry.
+     *
+     * The session is signed out at once, and a running refresh is
+     * interrupted. A save that has already reached the store is waited for,
+     * so that the delete comes last.
+     *
+     * When deleting fails, the session stays signed out and the entry may
+     * still exist: call this again to retry. After a success, further calls
+     * do nothing.
+     *
+     * This does not contact the provider. To revoke the tokens or end the
+     * provider session, read `token_response` first.
+     */
+open func signOut()async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_ffistoredsession_sign_out(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoredSessionError_lift
+        )
+}
+    
+    /**
+     * Returns the current token response. Does not wait for a running
+     * refresh. Fails with `SignedOut` after a sign-out.
+     */
+open func tokenResponse()throws  -> FfiTokenResponse  {
+    return try  FfiConverterTypeFfiTokenResponse_lift(try rustCallWithError(FfiConverterTypeFfiStoredSessionError_lift) {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsession_token_response(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiStoredSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FfiStoredSession
+
+    public static func lift(_ handle: UInt64) throws -> FfiStoredSession {
+        return FfiStoredSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FfiStoredSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiStoredSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FfiStoredSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoredSession_lift(_ handle: UInt64) throws -> FfiStoredSession {
+    return try FfiConverterTypeFfiStoredSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiStoredSession_lower(_ value: FfiStoredSession) -> UInt64 {
+    return FfiConverterTypeFfiStoredSession.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Storage for serialized authentication state, supplied by the host.
+ *
+ * The library ships no persistent implementation. The host chooses the
+ * store and remains responsible for its security: the value contains tokens,
+ * so an implementation must use protected storage, and must never log a
+ * value or fall back to unprotected storage silently.
+ *
+ * `key` is an opaque string chosen by the host. `serialized_state` is the
+ * JSON text that `FfiAuthenticationState.to_json` produces; a store must
+ * return it unchanged and must not interpret it.
+ *
+ * For one key, calls must take effect in the order they start, even when the
+ * caller abandons a call. Otherwise, a save that was abandoned could write
+ * the state back after a later delete.
+ */
+public protocol NativeAuthenticationStateStore: AnyObject, Sendable {
+    
+    /**
+     * Returns the value saved for `key`, or no value when there is no entry.
+     * A missing entry is a normal result, not an error.
+     */
+    func load(key: String) async throws  -> String?
+    
+    /**
+     * Saves the value for `key`, replacing any existing entry. When this
+     * fails, the existing entry must stay unchanged.
+     */
+    func save(key: String, serializedState: String) async throws 
+    
+    /**
+     * Deletes the entry for `key`. Succeeds when there is no entry.
+     */
+    func delete(key: String) async throws 
+    
+}
+/**
+ * Storage for serialized authentication state, supplied by the host.
+ *
+ * The library ships no persistent implementation. The host chooses the
+ * store and remains responsible for its security: the value contains tokens,
+ * so an implementation must use protected storage, and must never log a
+ * value or fall back to unprotected storage silently.
+ *
+ * `key` is an opaque string chosen by the host. `serialized_state` is the
+ * JSON text that `FfiAuthenticationState.to_json` produces; a store must
+ * return it unchanged and must not interpret it.
+ *
+ * For one key, calls must take effect in the order they start, even when the
+ * caller abandons a call. Otherwise, a save that was abandoned could write
+ * the state back after a later delete.
+ */
+open class NativeAuthenticationStateStoreImpl: NativeAuthenticationStateStore, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_native_oidc_fn_clone_nativeauthenticationstatestore(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_native_oidc_fn_free_nativeauthenticationstatestore(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Returns the value saved for `key`, or no value when there is no entry.
+     * A missing entry is a normal result, not an error.
+     */
+open func load(key: String)async throws  -> String?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_nativeauthenticationstatestore_load(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(key)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_rust_buffer,
+            completeFunc: ffi_native_oidc_rust_future_complete_rust_buffer,
+            freeFunc: ffi_native_oidc_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionString.lift,
+            errorHandler: FfiConverterTypeFfiStoreError_lift
+        )
+}
+    
+    /**
+     * Saves the value for `key`, replacing any existing entry. When this
+     * fails, the existing entry must stay unchanged.
+     */
+open func save(key: String, serializedState: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_nativeauthenticationstatestore_save(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(key),FfiConverterString.lower(serializedState)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoreError_lift
+        )
+}
+    
+    /**
+     * Deletes the entry for `key`. Succeeds when there is no entry.
+     */
+open func delete(key: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_method_nativeauthenticationstatestore_delete(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(key)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoreError_lift
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceNativeAuthenticationStateStore {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceNativeAuthenticationStateStore = UniffiVTableCallbackInterfaceNativeAuthenticationStateStore(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeNativeAuthenticationStateStore.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface NativeAuthenticationStateStore: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeNativeAuthenticationStateStore.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface NativeAuthenticationStateStore: handle missing in uniffiClone")
+            }
+        },
+        load: { (
+            uniffiHandle: UInt64,
+            key: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            nonisolated(unsafe) let key = key
+
+            let makeCall: @Sendable () async throws -> String? = {
+                () async throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeNativeAuthenticationStateStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.load(
+                     key: try FfiConverterString.lift(key)
+                )
+            }
+
+            let uniffiHandleSuccess: @Sendable (String?) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterOptionString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeFfiStoreError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        save: { (
+            uniffiHandle: UInt64,
+            key: RustBuffer,
+            serializedState: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            nonisolated(unsafe) let key = key
+            nonisolated(unsafe) let serializedState = serializedState
+
+            let makeCall: @Sendable () async throws -> () = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeNativeAuthenticationStateStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.save(
+                     key: try FfiConverterString.lift(key),
+                     serializedState: try FfiConverterString.lift(serializedState)
+                )
+            }
+
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeFfiStoreError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        delete: { (
+            uniffiHandle: UInt64,
+            key: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            nonisolated(unsafe) let key = key
+
+            let makeCall: @Sendable () async throws -> () = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeNativeAuthenticationStateStore.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.delete(
+                     key: try FfiConverterString.lift(key)
+                )
+            }
+
+            let uniffiHandleSuccess: @Sendable (()) -> () = { (returnValue) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError: @Sendable (Int8, RustBuffer) -> () = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeFfiStoreError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceNativeAuthenticationStateStore> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceNativeAuthenticationStateStore>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitNativeAuthenticationStateStore() {
+    uniffi_native_oidc_fn_init_callback_vtable_nativeauthenticationstatestore(UniffiCallbackInterfaceNativeAuthenticationStateStore.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeAuthenticationStateStore: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<NativeAuthenticationStateStore>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = NativeAuthenticationStateStore
+
+    public static func lift(_ handle: UInt64) throws -> NativeAuthenticationStateStore {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return NativeAuthenticationStateStoreImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: NativeAuthenticationStateStore) -> UInt64 {
+         if let rustImpl = value as? NativeAuthenticationStateStoreImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeAuthenticationStateStore {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: NativeAuthenticationStateStore, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeAuthenticationStateStore_lift(_ handle: UInt64) throws -> NativeAuthenticationStateStore {
+    return try FfiConverterTypeNativeAuthenticationStateStore.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNativeAuthenticationStateStore_lower(_ value: NativeAuthenticationStateStore) -> UInt64 {
+    return FfiConverterTypeNativeAuthenticationStateStore.lower(value)
+}
+
+
+
+
+
+
+/**
  * Native HTTP transport used by the shared OAuth/OIDC core.
  *
  * Implementations must not follow redirects. They must propagate cancellation
@@ -3598,6 +4371,391 @@ public func FfiConverterTypeFfiError_lift(_ buf: RustBuffer) throws -> FfiError 
     return FfiConverterTypeFfiError.lower(value)
 }
 
+
+/**
+ * A failed check of `check_state_store_conformance`.
+ *
+ * `check` describes the expected behavior. The error contains neither a
+ * value nor a key.
+ */
+public 
+enum FfiStoreConformanceError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * The store returned a result that the contract does not allow.
+     */
+    case UnexpectedResult(
+        /**
+         * The behavior that the store did not show.
+         */check: String
+    )
+    /**
+     * The store returned an error where the contract requires success.
+     */
+    case StoreFailed(
+        /**
+         * The behavior that the store did not show.
+         */check: String, 
+        /**
+         * The error that the store returned.
+         */error: FfiStoreError
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension FfiStoreConformanceError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiStoreConformanceError: FfiConverterRustBuffer {
+    typealias SwiftType = FfiStoreConformanceError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiStoreConformanceError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .UnexpectedResult(
+            check: try FfiConverterString.read(from: &buf)
+            )
+        case 2: return .StoreFailed(
+            check: try FfiConverterString.read(from: &buf), 
+            error: try FfiConverterTypeFfiStoreError.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiStoreConformanceError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .UnexpectedResult(check):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(check, into: &buf)
+            
+        
+        case let .StoreFailed(check,error):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(check, into: &buf)
+            FfiConverterTypeFfiStoreError.write(error, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoreConformanceError_lift(_ buf: RustBuffer) throws -> FfiStoreConformanceError {
+    return try FfiConverterTypeFfiStoreConformanceError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiStoreConformanceError_lower(_ value: FfiStoreConformanceError) -> RustBuffer {
+    return FfiConverterTypeFfiStoreConformanceError.lower(value)
+}
+
+
+/**
+ * Errors that a host-supplied store reports.
+ *
+ * The variants carry no message, so that a store cannot pass a stored value
+ * into an error text or a log. Any other error or exception that a store
+ * throws becomes `Other`, without its message.
+ */
+public 
+enum FfiStoreError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * The storage cannot be used now, for example because the device is
+     * locked. A later attempt may succeed.
+     */
+    case Unavailable
+    /**
+     * The storage refused access, for example because of missing permission.
+     */
+    case AccessDenied
+    /**
+     * The value exceeds the size that the storage accepts.
+     */
+    case ValueTooLarge
+    /**
+     * Any other failure.
+     */
+    case Other
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension FfiStoreError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiStoreError: FfiConverterRustBuffer {
+    typealias SwiftType = FfiStoreError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiStoreError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Unavailable
+        case 2: return .AccessDenied
+        case 3: return .ValueTooLarge
+        case 4: return .Other
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiStoreError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case .Unavailable:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .AccessDenied:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .ValueTooLarge:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .Other:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoreError_lift(_ buf: RustBuffer) throws -> FfiStoreError {
+    return try FfiConverterTypeFfiStoreError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiStoreError_lower(_ value: FfiStoreError) -> RustBuffer {
+    return FfiConverterTypeFfiStoreError.lower(value)
+}
+
+
+/**
+ * Errors of `FfiStoredSession` operations.
+ *
+ * Text that a provider or a transport chose can contain a token. Therefore,
+ * the `error` of `Auth` does not carry the transport's diagnostic message,
+ * and an OAuth error code that is not a standard one is replaced with
+ * `unrecognized_error`. A transport that needs its message for diagnostics
+ * must record it on its own, without secrets. The provider's error
+ * description is available only as the `description` of the nested error; the
+ * string forms and the Kotlin `message` of this error leave it out.
+ */
+public 
+enum FfiStoredSessionError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * An input was invalid, or the refresh failed. The state is unchanged.
+     */
+    case Auth(
+        /**
+         * The reason, without untrusted text except a description.
+         */error: FfiError
+    )
+    /**
+     * The store failed to load, save, or delete the state.
+     */
+    case Store(
+        /**
+         * The error that the store returned.
+         */error: FfiStoreError
+    )
+    /**
+     * The refresh succeeded, but saving the new state failed. The session
+     * holds the new tokens and they can be used. The provider may have
+     * invalidated the refresh token in the store, so retry with `save`,
+     * which does not refresh again.
+     */
+    case RefreshedButNotSaved(
+        /**
+         * The error that the store returned.
+         */error: FfiStoreError
+    )
+    /**
+     * The stored value is not serialized authentication state. The entry is
+     * left in the store; the host decides whether to delete it.
+     */
+    case InvalidStoredState
+    /**
+     * The session was signed out before or during the operation.
+     */
+    case SignedOut
+
+    
+
+    
+// The local Rust `Debug` implementation.
+public var debugDescription: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsessionerror_uniffi_trait_debug(
+            FfiConverterTypeFfiStoredSessionError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+// The local Rust `Display` implementation.
+public var description: String {
+    return try!  FfiConverterString.lift(
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_method_ffistoredsessionerror_uniffi_trait_display(
+            FfiConverterTypeFfiStoredSessionError_lower(self),uniffiCallStatus
+    )
+}
+    )
+}
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension FfiStoredSessionError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiStoredSessionError: FfiConverterRustBuffer {
+    typealias SwiftType = FfiStoredSessionError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiStoredSessionError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .Auth(
+            error: try FfiConverterTypeFfiError.read(from: &buf)
+            )
+        case 2: return .Store(
+            error: try FfiConverterTypeFfiStoreError.read(from: &buf)
+            )
+        case 3: return .RefreshedButNotSaved(
+            error: try FfiConverterTypeFfiStoreError.read(from: &buf)
+            )
+        case 4: return .InvalidStoredState
+        case 5: return .SignedOut
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: FfiStoredSessionError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .Auth(error):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeFfiError.write(error, into: &buf)
+            
+        
+        case let .Store(error):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeFfiStoreError.write(error, into: &buf)
+            
+        
+        case let .RefreshedButNotSaved(error):
+            writeInt(&buf, Int32(3))
+            FfiConverterTypeFfiStoreError.write(error, into: &buf)
+            
+        
+        case .InvalidStoredState:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .SignedOut:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiStoredSessionError_lift(_ buf: RustBuffer) throws -> FfiStoredSessionError {
+    return try FfiConverterTypeFfiStoredSessionError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiStoredSessionError_lower(_ value: FfiStoredSessionError) -> RustBuffer {
+    return FfiConverterTypeFfiStoredSessionError.lower(value)
+}
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -3665,6 +4823,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeFfiStoredSession: FfiConverterRustBuffer {
+    typealias SwiftType = FfiStoredSession?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeFfiStoredSession.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeFfiStoredSession.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -4017,6 +5199,70 @@ public func revoke(configuration: FfiServiceConfiguration, clientId: String, tok
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
+/**
+ * Checks a store against the `NativeAuthenticationStateStore` contract.
+ *
+ * Intended for the tests of store authors. The checks write made-up values
+ * to two keys that start with `key_prefix`, and delete both entries at the
+ * end, also after a failed check. Use a prefix that no real entry uses.
+ *
+ * The check for an abandoned save reads once, directly after the delete, so
+ * it cannot detect a write that lands later. Test that order separately,
+ * with a test of your backend that controls when the pending write
+ * completes.
+ *
+ * The checks cannot show that a store persists its entries, protects them,
+ * or keeps values out of logs. Test persistence by loading an entry from a
+ * new store instance, and review the rest.
+ */
+public func checkStateStoreConformance(store: NativeAuthenticationStateStore, keyPrefix: String)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_func_check_state_store_conformance(FfiConverterTypeNativeAuthenticationStateStore_lower(store),FfiConverterString.lower(keyPrefix)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_void,
+            completeFunc: ffi_native_oidc_rust_future_complete_void,
+            freeFunc: ffi_native_oidc_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeFfiStoreConformanceError_lift
+        )
+}
+/**
+ * Creates a store that keeps its entries in memory, for tests.
+ *
+ * It does not persist or encrypt anything: the entries are lost when the
+ * store is released or the process ends.
+ */
+public func newInMemoryStateStore() -> NativeAuthenticationStateStore  {
+    return try!  FfiConverterTypeNativeAuthenticationStateStore_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_native_oidc_fn_func_new_in_memory_state_store(uniffiCallStatus
+    )
+})
+}
+/**
+ * Loads the state saved for `key`, or returns no session when there is no
+ * entry.
+ *
+ * Accepts the JSON text that a host saved with
+ * `FfiAuthenticationState.to_json`. This does not contact the provider.
+ */
+public func restoreStoredSession(store: NativeAuthenticationStateStore, key: String)async throws  -> FfiStoredSession?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_native_oidc_fn_func_restore_stored_session(FfiConverterTypeNativeAuthenticationStateStore_lower(store),FfiConverterString.lower(key)
+                )
+            },
+            pollFunc: ffi_native_oidc_rust_future_poll_rust_buffer,
+            completeFunc: ffi_native_oidc_rust_future_complete_rust_buffer,
+            freeFunc: ffi_native_oidc_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeFfiStoredSession.lift,
+            errorHandler: FfiConverterTypeFfiStoredSessionError_lift
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -4043,6 +5289,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_func_revoke() != 21293) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_func_check_state_store_conformance() != 63366) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_func_new_in_memory_state_store() != 60603) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_func_restore_stored_session() != 50000) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_native_oidc_checksum_method_ffiauthenticationstate_expires_at() != 50121) {
@@ -4141,6 +5396,39 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_method_nativehttptransport_execute() != 2447) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_expires_at() != 42224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_has_unsaved_changes() != 39934) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_id_token_claims() != 33861) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_is_expired_at() != 62015) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_refresh() != 60457) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_save() != 36123) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_sign_out() != 25795) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_ffistoredsession_token_response() != 41028) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_nativeauthenticationstatestore_load() != 37670) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_nativeauthenticationstatestore_save() != 63999) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_native_oidc_checksum_method_nativeauthenticationstatestore_delete() != 16065) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_native_oidc_checksum_constructor_ffiauthenticationstate_from_json() != 19128) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4153,7 +5441,11 @@ private let initializationResult: InitializationResult = {
     if (uniffi_native_oidc_checksum_constructor_ffiserviceconfiguration_new() != 35849) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_native_oidc_checksum_constructor_ffistoredsession_create() != 63014) {
+        return InitializationResult.apiChecksumMismatch
+    }
 
+    uniffiCallbackInitNativeAuthenticationStateStore()
     uniffiCallbackInitNativeHttpTransport()
     return InitializationResult.ok
 }()
