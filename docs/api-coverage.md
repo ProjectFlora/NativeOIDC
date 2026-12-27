@@ -11,7 +11,8 @@ the validated ID Token claims, trusted audiences, and the public renames,
 v0.11.0 added `max_age` and the explicit `iss` requirement, and v0.12.0 adds
 the 60-second deadline of the supplied HTTP transports. The store rows
 describe the unreleased v1.2.0
-([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489)); Swift and
+([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489),
+[#491](https://github.com/ProjectFlora/NativeOIDC/issues/491)); Swift and
 Kotlin tests of host stores belong to
 [#490](https://github.com/ProjectFlora/NativeOIDC/issues/490).
 
@@ -47,9 +48,9 @@ languages](user-guide.md#supported-application-languages).
 | Token / expiry / expiry check | `AuthenticationState::{token_response,expires_at,is_expired_at}` | Same methods on `FfiAuthenticationState` | Host reads JSON / compares timestamp | Host reads JSON / compares timestamp |
 | Serialize / restore | Serde on `AuthenticationState` | `to_json`, `from_json` | Returned JSON / refresh `state` object | Same JSON |
 | Secure persistence | Host | Host | Host | Host |
-| Optional state store contract | `AuthenticationStateStore::{load,save,delete}`, `StoreError` | `NativeAuthenticationStateStore`, `FfiStoreError` | Not exposed | Not exposed |
-| Session bound to a store | `StoredSession::{create,restore,state,has_unsaved_changes,save,refresh,sign_out}` | `FfiStoredSession` with the same operations, `restore_stored_session`; the state is read with `token_response`, `id_token_claims`, `expires_at`, `is_expired_at` | Not exposed | Not exposed |
-| Store test support | `InMemoryStateStore`, `check_state_store_conformance` | `new_in_memory_state_store`, `check_state_store_conformance` | Not exposed | Not exposed |
+| Optional state store contract | `AuthenticationStateStore::{load,save,delete}`, `StoreError` | `NativeAuthenticationStateStore`, `FfiStoreError` | `NativeOidcWindowsStateStore` callbacks, `NativeOidcWindowsStoreStatus` | `IAuthenticationStateStore`, `StateStoreException` |
+| Session bound to a store | `StoredSession::{create,restore,state,has_unsaved_changes,save,refresh,sign_out}` | `FfiStoredSession` with the same operations, `restore_stored_session`; the state is read with `token_response`, `id_token_claims`, `expires_at`, `is_expired_at` | `native_oidc_windows_stored_session_{create,restore,state,has_unsaved_changes,save,refresh,sign_out,free}` | `StoredSession` with the same operations; `StoredSessionException` |
+| Store test support | `InMemoryStateStore`, `check_state_store_conformance` | `new_in_memory_state_store`, `check_state_store_conformance` | `native_oidc_windows_check_state_store_conformance`; no in-memory store | `CheckStateStoreConformanceAsync`; no in-memory store |
 | Refresh / extra parameters | `refresh`, `refresh_with_additional_parameters` | `FfiAuthenticationState::refresh` with parameters | `native_oidc_windows_refresh`, JSON parameters | `RefreshAsync` |
 | Prepare end-session | `EndSessionRequest::{new,with_id_token_hint,with_logout_hint,with_ui_locales,with_post_logout_redirect_uri,begin}` | `begin_end_session`, `FfiEndSessionOptions` | `native_oidc_windows_end_session` | `EndSessionAsync` |
 | Logout URL / callback | `EndSessionSession::{end_session_url,parse_redirect}` | Same methods on `FfiEndSessionSession` | Integrated browser/loopback | Integrated browser/loopback |
@@ -60,7 +61,7 @@ languages](user-guide.md#supported-application-languages).
 | Cancellation signal | `CancellationHandle::{new,cancel,is_cancelled,cancelled}` | Same methods on `FfiCancellationHandle`; adapter `cancel` | `native_oidc_windows_cancellation_{new,cancel,free}` | `CancellationToken` |
 | HTTP transport | `HttpTransport::execute`, `ReqwestTransport::new` | `NativeHttpTransport::execute`; supplied native implementations | Internal | Internal |
 | Error handling | `AuthError`, `Result` | `FfiError` and adapter errors | Result status/value/free | Exceptions from wrapper |
-| Local sign-out | Host, or `StoredSession::sign_out` | Host, or `FfiStoredSession::sign_out` | Host | Host |
+| Local sign-out | Host, or `StoredSession::sign_out` | Host, or `FfiStoredSession::sign_out` | Host, or `native_oidc_windows_stored_session_sign_out` | Host, or `StoredSession.SignOutAsync` |
 | Validated ID Token claims (issuer, subject) | `AuthenticationState::id_token_claims`, `IdTokenClaims` | `FfiAuthenticationState::id_token_claims`, `FfiIdTokenClaims` | `native_oidc_windows_id_token_claims` with state JSON | `GetIdTokenClaims` |
 
 ## Public data and support types
@@ -110,8 +111,8 @@ and UniFFI facade. These records and enums form their input/output contracts:
   [Android source](../native/android/src/main/kotlin/net/projectflora/nativeoidc/AndroidAuthorizationAdapter.kt)
   and [internal redirect selection implementation](../native/android/src/main/kotlin/net/projectflora/nativeoidc/AndroidRedirectSelector.kt)
   (the selector is not public API).
-- All Windows handles, aliases, status constants, eleven exported functions
-  and five wrapper methods are listed in the [Windows reference](windows-api.md).
+- All Windows handles, aliases, status constants, exported functions, and
+  wrapper types and methods are listed in the [Windows reference](windows-api.md).
 
 ## Swift UniFFI Operation and Error Coverage
 
@@ -231,7 +232,9 @@ Platform checks require their host SDKs and tools:
 - Windows: `scripts/check-windows-release-consumer.ps1 -Package <archive>`;
   C++ and .NET use the same packaged DLL. Each refreshes and revokes against
   a fresh local mock provider (`native/consumer-smoke/windows/mock-provider`),
-  which checks the requests it receives. The same script builds the
+  which checks the requests it receives, and runs a stored session with a
+  host-supplied store: callbacks in C++, and an example DPAPI store in .NET,
+  which the NuGet consumer shares. The same script builds the
   [C++ guide](windows-cpp-guide.md)'s `cpp` blocks and runs them against the
   provider's `guide` mode, and the [.NET guide](windows-dotnet-guide.md)'s
   `csharp` blocks against its `dotnet-guide` mode. Windows unit tests

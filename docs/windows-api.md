@@ -31,11 +31,14 @@ architectures are `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 | `native_oidc_windows_result_value` | Borrows a UTF-8 string owned by the result; copy it before freeing the result |
 | `native_oidc_windows_result_free` | Releases any operation result; do not use its pointers afterward |
 
+Eleven more functions support an optional store that the host supplies; see
+[Host-supplied state store](#host-supplied-state-store).
+
 `NativeOidcWindowsCancellationHandle` and `NativeOidcWindowsResult` are
 opaque. `NativeOidcWindowsRefreshResult`, `NativeOidcWindowsEndSessionResult`,
 `NativeOidcWindowsRevocationResult`, and `NativeOidcWindowsIdTokenClaimsResult`
 alias the result type; the same result accessors and free function apply to
-all five functions that return a result.
+every function that returns a result.
 
 | Status constant | Value | Result value |
 | --- | --- | --- |
@@ -55,6 +58,7 @@ spellings from v0.9.0 sources still name the new types. Use the names above.
 Errors flatten configuration, validation, provider, HTTP, transport and
 platform failures into text. There is no structured error-code/status API
 beyond the three statuses; do not parse diagnostic strings as stable fields.
+The stored-session functions add four statuses and a store status.
 
 ## Request and response fields
 
@@ -130,6 +134,75 @@ The ABI has no standalone discovery, dynamic registration, manual
 authorization-session, or expiry-predicate functions. These shared-core
 features must not be presented as Windows ABI operations.
 
+## Host-supplied state store
+
+By default, the host saves the returned state JSON itself. Alternatively, it
+can supply a store and use a *stored session*, which saves the new state after
+every refresh and deletes it on local sign-out. The session has the same rules
+as `StoredSession` in the Rust core, which runs behind this ABI. The library
+ships no store: the host chooses one and remains responsible for its security.
+
+| Function | Contract |
+| --- | --- |
+| `native_oidc_windows_stored_session_create` | Binds state JSON to a store entry and returns the session through the out parameter. Does not call the store: save next |
+| `native_oidc_windows_stored_session_restore` | Loads the entry for a key. Succeeds with a null session when there is none. Accepts state JSON that a host saved without a session |
+| `native_oidc_windows_stored_session_state` | Returns the current state JSON; does not wait for a running operation |
+| `native_oidc_windows_stored_session_has_unsaved_changes` | Returns 1 when the session holds state that the store does not have, otherwise 0 |
+| `native_oidc_windows_stored_session_save` | Saves the current state without a refresh |
+| `native_oidc_windows_stored_session_refresh` | Refreshes and saves. Takes the refresh request without `state`, which is rejected; returns an empty success value |
+| `native_oidc_windows_stored_session_sign_out` | Drops the tokens, interrupts a running refresh, and deletes the entry. Does not contact the provider |
+| `native_oidc_windows_stored_session_free` | Releases the session after all calls using it return; does not call the store; null is allowed |
+| `native_oidc_windows_loaded_value_set` | Called by the load callback to pass the value it found, which is copied |
+| `native_oidc_windows_result_store_status` | Reads the store's error from a result; 0 when the store did not fail |
+| `native_oidc_windows_check_state_store_conformance` | For tests of a store: checks its callbacks against the contract, and names the first failed check in the error value |
+
+Save, refresh, and sign-out block and run one at a time for each session, in
+any number of threads. Cancelling a refresh applies until the token response
+is received. After that, the new state is still validated and saved, because
+the provider may have invalidated the previous refresh token. Use only one
+session for a key at a time: sessions and processes that share a key are not
+coordinated.
+
+These statuses are returned only by the stored-session functions, in addition
+to the three above. Error (1) means that an input was invalid or the refresh
+failed, and that the state is unchanged. Error values leave out text that the
+provider or the transport chose.
+
+| Status constant (`NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_` prefix) | Value | Meaning |
+| --- | --- | --- |
+| `STORE_FAILED` | 3 | The store failed to load, save, or delete; read the store status |
+| `REFRESHED_BUT_NOT_SAVED` | 4 | The refresh succeeded and only saving failed. The session holds the new tokens; retry with save, which does not refresh again |
+| `INVALID_STORED_STATE` | 5 | The stored value is not authentication state. The entry is kept |
+| `SIGNED_OUT` | 6 | The session was signed out before or during the operation |
+
+### Store callbacks
+
+`NativeOidcWindowsStateStore` holds a `context` pointer and the callbacks
+`load`, `save`, and `remove`. Each callback returns a store status:
+
+| Status constant (`NATIVE_OIDC_WINDOWS_STORE_STATUS_` prefix) | Value | Meaning |
+| --- | --- | --- |
+| `SUCCESS` | 0 | Done. A missing entry is a success: load sets no value, and remove does nothing |
+| `UNAVAILABLE` | 1 | The storage cannot be used now; a later attempt may succeed |
+| `ACCESS_DENIED` | 2 | The storage refused access |
+| `VALUE_TOO_LARGE` | 3 | The value exceeds the size that the storage accepts |
+| `OTHER` | 4 | Any other failure; also used for an unknown status, and for a loaded value that is not UTF-8 |
+
+- **Threading:** a callback runs on the thread that called the function,
+  before that function returns. The calls of one session never overlap.
+  Sessions that share a `context` can call it at the same time.
+- **Memory:** the key and the state are UTF-8 strings that belong to the
+  library and are valid only during the callback. No memory changes owner.
+- **Lifetime:** the functions copy the structure. `context` and the callbacks
+  must stay valid until `native_oidc_windows_stored_session_free` returns.
+- **Errors:** no C++ exception may leave a callback; it would end the process.
+  A failed save must keep the existing entry.
+- **Reentrancy:** a callback must not call a blocking function of the library.
+  Such a call returns an error. A callback must also not free the session, or
+  wait for another thread that uses the same session.
+- **Security:** the value contains tokens. Use protected storage, never log a
+  value, and never fall back to unprotected storage silently.
+
 ## .NET wrapper
 
 The [wrapper](../native/windows/dotnet/NativeOidcWindows.cs) in namespace
@@ -153,3 +226,39 @@ Null input throws `ArgumentNullException`; native cancellation becomes
 become `InvalidOperationException`. Deployment/loading errors can also surface
 from P/Invoke. There are no additional typed discovery, state, registration
 or expiry APIs in the wrapper.
+
+### Host-supplied store in .NET
+
+Implement `IAuthenticationStateStore` and use a `StoredSession`. The rules are
+those of the [C ABI](#host-supplied-state-store); the wrapper handles the
+callbacks and their lifetime.
+
+| Member | Contract |
+| --- | --- |
+| `IAuthenticationStateStore.LoadAsync(key)` | `Task<string?>`: the saved value, or `null` when there is no entry |
+| `IAuthenticationStateStore.SaveAsync(key, serializedState)`, `DeleteAsync(key)` | `Task`: replaces or deletes the entry |
+| `StoredSession.Create(store, key, stateJson)` | A session for new state; call `SaveAsync` next |
+| `StoredSession.RestoreAsync(store, key)` | `Task<StoredSession?>`: `null` when there is no entry |
+| `GetState()`, `HasUnsavedChanges` | The current state JSON, and whether the store lacks it; synchronous |
+| `SaveAsync()`, `RefreshAsync(requestJson, cancellationToken)`, `SignOutAsync()` | `Task`: the session operations |
+| `Dispose()` | Releases the native session without calling the store |
+| `NativeOidcWindows.CheckStateStoreConformanceAsync(store, keyPrefix)` | `Task`: for tests of a store; throws `InvalidOperationException` with the failed check |
+
+A store reports a failure with `StateStoreException` and a `StateStoreError`
+(`Unavailable`, `AccessDenied`, `ValueTooLarge`, `Other`). Any other exception
+counts as `Other`. No exception of a store crosses the native boundary, and
+the session does not pass it on, because its message can contain the value: a
+store that needs diagnostics must record them on its own, without the value.
+The methods run on a worker thread that waits for the returned task, so a
+store must not wait for an operation of the session that called it.
+
+A failed session operation throws `StoredSessionException`, which derives from
+`InvalidOperationException`. Its `Failure` is `Auth`, `Store`,
+`RefreshedButNotSaved`, `InvalidStoredState`, or `SignedOut`, and `StoreError`
+holds the store's error, if there is one. Cancellation throws
+`OperationCanceledException`.
+
+The consumer smoke project contains an example store that encrypts each entry
+with DPAPI:
+[`DpapiStateStore.cs`](../native/consumer-smoke/windows/nuget/DpapiStateStore.cs).
+It is not part of the published packages.

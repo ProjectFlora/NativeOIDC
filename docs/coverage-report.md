@@ -60,9 +60,9 @@ The Rust report is **measured on Linux, by the `Coverage` job alone**:
   tests, and the examples, as executed by the workspace test run.
 - The Windows Rust module (`src/windows/**`) is also compiled for tests
   (`#[cfg(any(windows, test))]` in `src/lib.rs`), so its shared layers
-  (`data.rs`, `loopback.rs`, and `ops.rs`) appear in the report with their Linux
-  test runs. The C ABI layer (`abi.rs`) is compiled only for Windows; the
-  Windows jobs test it, and a non-blocking `cargo-llvm-cov` trial in the
+  (`data.rs`, `loopback.rs`, `ops.rs`, and `session.rs`) appear in the report
+  with their Linux test runs. The C ABI layer (`abi.rs` and `store_abi.rs`) is
+  compiled only for Windows; the Windows jobs test it, and a non-blocking `cargo-llvm-cov` trial in the
   `windows_core` job instruments that lib test execution into a raw LCOV
   artifact of its own — see [Windows Rust coverage trial](#windows-rust-coverage-trial)
   below — but it is not part of the `Coverage` job's report.
@@ -200,7 +200,7 @@ checks. The test sources are not part of the report — coverlet leaves the
 test assembly out.
 
 Beyond the error and argument-validation paths, the tests drive the wrapper
-through the real DLL to its result-handling branches ([#472](https://github.com/ProjectFlora/NativeOIDC/issues/472)): the success branches of refresh and revocation against an in-process test provider whose request and response shapes mirror the consumer-smoke fixtures, the `GetIdTokenClaims` mappings (claims read from a saved state's ID Token, and `null` for a state without one), cancellation of a running refresh or revocation (cancelled after the provider's request arrives), and cancellation of end-session and authorize before the call.
+through the real DLL to its result-handling branches ([#472](https://github.com/ProjectFlora/NativeOIDC/issues/472)): the success branches of refresh and revocation against an in-process test provider whose request and response shapes mirror the consumer-smoke fixtures, the `GetIdTokenClaims` mappings (claims read from a saved state's ID Token, and `null` for a state without one), cancellation of a running refresh or revocation (cancelled after the provider's request arrives), and cancellation of end-session and authorize before the call. The stored-session tests ([#491](https://github.com/ProjectFlora/NativeOIDC/issues/491)) run a store implemented in C# through the native callbacks, including thrown exceptions, a failed save after a refresh, and sign-out during a refresh or a save.
 
 Three groups of branches stay uncovered, by decision ([#472](https://github.com/ProjectFlora/NativeOIDC/issues/472)):
 
@@ -341,7 +341,7 @@ upload steps.
 | --- | --- | --- |
 | Rust core (`rust_core`) | `src/**`, except `src/ffi.rs`, `src/ffi/**`, and `src/windows/**` | Yes |
 | Rust FFI (UniFFI) (`rust_ffi`) | `src/ffi.rs`, `src/ffi/**`, `uniffi-bindgen.rs` (the UniFFI binding generator) | Yes |
-| Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, and `ops.rs` from the Linux test run; not `abi.rs`, which needs Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
+| Windows Rust (C ABI) (`rust_windows`) | `src/windows/**` | Partly: `data.rs`, `loopback.rs`, `ops.rs`, and `session.rs` from the Linux test run; not `abi.rs` and `store_abi.rs`, which need Windows MSVC coverage ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)) |
 | Swift adapter (`swift_adapter`) | `Sources/NativeOIDC/**`, except the generated `Sources/NativeOIDC/native_oidc.swift` | Yes, from the `swift` flag ([#451](https://github.com/ProjectFlora/NativeOIDC/issues/451)) |
 | Android adapter (`android_adapter`) | `native/android/**` | Yes, from the `kotlin` flag ([Kotlin adapter coverage](#kotlin-adapter-coverage), #433) |
 | .NET wrapper (`dotnet_wrapper`) | `native/windows/dotnet/**` | Yes, from the `dotnet` flag ([.NET wrapper coverage](#net-wrapper-coverage), #432) |
