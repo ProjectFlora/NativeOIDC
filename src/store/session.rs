@@ -187,6 +187,8 @@ impl StoredSession {
         };
         let current = self.state()?;
 
+        // The transport receives these handles and can cancel them. Children
+        // keep that from marking the session as signed out.
         let request_cancellation = self.signed_out.child();
         let refreshing = current.refreshed(
             configuration,
@@ -194,7 +196,7 @@ impl StoredSession {
             additional_parameters,
             transport,
             request_cancellation.clone(),
-            self.signed_out.clone(),
+            self.signed_out.child(),
         );
         tokio::pin!(refreshing);
         let refreshed = tokio::select! {

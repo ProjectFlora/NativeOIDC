@@ -233,7 +233,7 @@ async fn saved_session(store: &Arc<ScriptedStore>) -> StoredSession {
 
 async fn refresh(
     session: &StoredSession,
-    provider: &RotatingProvider,
+    provider: &dyn HttpTransport,
     cancellation: CancellationHandle,
 ) -> Result<(), StoredSessionError> {
     let configuration = ServiceConfiguration::new(
@@ -693,6 +693,37 @@ async fn cancelling_after_the_token_response_still_saves_the_tokens() {
         store.saved_refresh_token().await.as_deref(),
         Some("refresh-1")
     );
+}
+
+/// A transport that cancels the handle it receives after each response.
+struct CancellingTransport(RotatingProvider);
+
+#[async_trait]
+impl HttpTransport for CancellingTransport {
+    async fn execute(
+        &self,
+        request: HttpRequest,
+        cancellation: CancellationHandle,
+    ) -> crate::Result<HttpResponse> {
+        let response = self.0.execute(request, cancellation.clone()).await;
+        cancellation.cancel();
+        response
+    }
+}
+
+#[tokio::test]
+async fn a_transport_that_cancels_its_handle_does_not_sign_the_session_out() {
+    let store = ScriptedStore::new();
+    let session = saved_session(&store).await;
+    let provider = RotatingProvider::with_gated_jwks(&TestKey::rs256());
+    provider.permits.add_permits(1);
+    let transport = CancellingTransport(provider);
+
+    refresh(&session, &transport, CancellationHandle::new())
+        .await
+        .unwrap();
+    assert_eq!(access_token(&session), "access-1");
+    session.save().await.unwrap();
 }
 
 #[tokio::test]
