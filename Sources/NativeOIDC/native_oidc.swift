@@ -4592,9 +4592,13 @@ public func FfiConverterTypeFfiStoreError_lift(_ buf: RustBuffer) throws -> FfiS
 /**
  * Errors of `FfiStoredSession` operations.
  *
- * The exported `Debug` and `Display` forms leave out the provider's error
- * description and the transport's diagnostic message, because either can
- * contain a token. Read them from the `error` of `Auth`.
+ * Text that a provider or a transport chose can contain a token. Therefore,
+ * the `error` of `Auth` does not carry the transport's diagnostic message,
+ * and an OAuth error code that is not a standard one is replaced with
+ * `unrecognized_error`. A transport that needs its message for diagnostics
+ * must record it on its own, without secrets. The provider's error
+ * description is available only as the `description` of the nested error; the
+ * string forms and the Kotlin `message` of this error leave it out.
  */
 public 
 enum FfiStoredSessionError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
@@ -4606,7 +4610,7 @@ enum FfiStoredSessionError: Swift.Error, Equatable, Hashable, Foundation.Localiz
      */
     case Auth(
         /**
-         * The reason, as reported by operations that use no store.
+         * The reason, without untrusted text except a description.
          */error: FfiError
     )
     /**
