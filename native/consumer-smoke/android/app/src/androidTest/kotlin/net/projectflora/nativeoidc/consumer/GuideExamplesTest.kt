@@ -43,16 +43,22 @@ import uniffi.native_oidc.FfiHttpResponse
 import uniffi.native_oidc.FfiParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiStoreException
+import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.NativeAuthenticationStateStore
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginAuthorization
 import uniffi.native_oidc.beginEndSession
+import uniffi.native_oidc.checkStateStoreConformance
 import uniffi.native_oidc.registerPublicClient
+import uniffi.native_oidc.restoreStoredSession
 import uniffi.native_oidc.revoke
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -173,6 +179,71 @@ class GuideExamplesTest {
 
         storage.delete()
         assertNull(storage.load())
+    }
+
+    // Guide section 4 (store contract): the Keystore example store passes the
+    // library's conformance check.
+    @Test
+    fun keystoreStateStorePassesConformance() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-conformance-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-conformance")
+        try {
+            checkStateStoreConformance(store, "conformance-")
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-conformance")
+        }
+    }
+
+    // Guide section 4 (store contract): the stored-session lifecycle runs
+    // against the Keystore example store: save after authorization, restore,
+    // refresh re-saves the rotated state, re-save, and local sign-out deletes
+    // the entry.
+    @Test
+    fun keystoreStateStoreStoredSessionLifecycle() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-lifecycle-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-lifecycle")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        val configuration = FfiServiceConfiguration(AUTHORIZE, TOKEN)
+        val cancellation = FfiCancellationHandle()
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+                assertFalse(session.hasUnsavedChanges())
+
+                // The state saved after authorization restores from the store.
+                val restored = restoreStoredSession(store, "account")
+                assertNotNull(restored)
+                assertEquals("access-0", restored!!.tokenResponse().accessToken)
+                restored!!.close()
+
+                // Refresh saves the rotated state over the same entry.
+                val rotating = ScriptedTransport(json(200, ROTATED_TOKEN_RESPONSE))
+                session.refresh(configuration, CLIENT_ID, emptyList(), rotating, cancellation)
+                val afterRefresh = restoreStoredSession(store, "account")
+                assertEquals("access-2", afterRefresh!!.tokenResponse().accessToken)
+                afterRefresh!!.close()
+
+                // A re-save stores the current state without refreshing again.
+                session.save()
+                assertFalse(session.hasUnsavedChanges())
+
+                // Local sign-out deletes the entry.
+                session.signOut()
+                assertNull(store.load("account"))
+            } finally {
+                session.close()
+                cancellation.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-lifecycle")
+        }
     }
 
     // Guide section 5: refresh, rotation, and re-save.
@@ -505,6 +576,79 @@ class EncryptedStateStore(
 
     fun delete() {
         if (file.exists() && !file.delete()) throw IOException("Could not delete stored state")
+    }
+
+    private fun key(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(keyAlias, null) as SecretKey?)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+}
+
+/**
+ * The guide's Keystore persistence, adapted to the store contract the library
+ * calls: one AES-GCM-encrypted file per `key` under a non-exportable Android
+ * Keystore key, written to app-private storage. A missing entry is a normal
+ * `null`, and any other failure becomes [FfiStoreException.Other], so the
+ * stored value never rides in an error. The write goes to a temporary file and
+ * is renamed into place, so a failed save leaves the existing entry unchanged.
+ */
+class KeystoreStateStore(
+    private val directory: File,
+    private val keyAlias: String,
+) : NativeAuthenticationStateStore {
+    private fun fileFor(key: String) = File(directory, "$key.state")
+
+    override suspend fun load(key: String): String? {
+        val file = fileFor(key)
+        if (!file.exists()) return null
+        return try {
+            val input = ByteBuffer.wrap(file.readBytes())
+            val iv = ByteArray(input.get().toInt()).also(input::get)
+            val ciphertext = ByteArray(input.remaining()).also(input::get)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+        } catch (error: Exception) {
+            // A decryption failure must not carry the stored value.
+            throw FfiStoreException.Other()
+        }
+    }
+
+    override suspend fun save(key: String, serializedState: String) {
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
+            val iv = cipher.iv
+            val output =
+                ByteBuffer.allocate(1 + iv.size + ciphertext.size)
+                    .put(iv.size.toByte())
+                    .put(iv)
+                    .put(ciphertext)
+            val file = fileFor(key)
+            val temporary = File(file.parentFile, "${file.name}.tmp")
+            temporary.writeBytes(output.array())
+            if (!temporary.renameTo(file)) throw IOException("Could not replace stored state")
+        } catch (error: Exception) {
+            // The existing entry is unchanged: the write went to a temporary
+            // file that only replaces it on a successful rename.
+            throw FfiStoreException.Other()
+        }
+    }
+
+    override suspend fun delete(key: String) {
+        val file = fileFor(key)
+        // Deleting a missing entry succeeds, as the contract requires.
+        if (file.exists() && !file.delete()) throw FfiStoreException.Other()
     }
 
     private fun key(): SecretKey {
