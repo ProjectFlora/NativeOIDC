@@ -1,0 +1,590 @@
+import Foundation
+import NativeOIDC
+import Security
+import XCTest
+
+/// Coverage of the host-supplied authentication state store across the FFI
+/// boundary (#490): the lifecycle (save, restore, refresh, re-save, local
+/// sign-out), every store error variant, an unexpected host error becoming a
+/// store error without leaking the value, the sign-out ordering for an
+/// in-flight save, and the Keychain example store including the conformance
+/// check.
+///
+/// The stores below implement the generated `NativeAuthenticationStateStore`
+/// protocol as-is, the way a host app does. This package builds in the Swift
+/// 6 language mode with strict concurrency checking, so this file is also the
+/// verification that the generated API can be implemented under Swift 6
+/// without adapter code.
+final class StateStoreTests: XCTestCase {
+    /// Token state JSON in the shape produced by `FfiAuthenticationState.toJson()`.
+    private static let stateJson = #"{"token_response":{"access_token":"access-0","token_type":"Bearer","refresh_token":"refresh-0"}}"#
+
+    /// The token response the scripted transport returns for a refresh.
+    fileprivate static let rotatedTokenJson = #"{"access_token":"access-1","token_type":"Bearer","refresh_token":"refresh-1","expires_in":60}"#
+
+    private var keychainServices: [String] = []
+
+    override func tearDown() {
+        // The Keychain entries outlive the store objects: delete every item
+        // of each service this test created.
+        for service in keychainServices {
+            let query: [CFString: Any] = [
+                kSecClass: kSecClassGenericPassword,
+                kSecAttrService: service,
+            ]
+            SecItemDelete(query as CFDictionary)
+        }
+        keychainServices = []
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    private func configuration() throws -> FfiServiceConfiguration {
+        try FfiServiceConfiguration(
+            authorizationEndpoint: "https://idp.example/authorize",
+            tokenEndpoint: "https://idp.example/token"
+        )
+    }
+
+    private func state() throws -> FfiAuthenticationState {
+        try FfiAuthenticationState.fromJson(serialized: Self.stateJson)
+    }
+
+    /// Creates a Keychain store with a service name no other test uses, and
+    /// records it for the cleanup in `tearDown`.
+    private func makeKeychainStore() -> KeychainStateStore {
+        let service = "native-oidc-statestore-tests-\(UUID().uuidString)"
+        keychainServices.append(service)
+        return KeychainStateStore(service: service)
+    }
+
+    /// Runs `body` in a task and returns its result, or fails the test when
+    /// it does not complete within `duration`.
+    ///
+    /// The generated async helpers suspend on a continuation that only Rust
+    /// resumes, so a hung call cannot be cancelled: the deadline reports the
+    /// failure instead, as the cancellation tests in `NativeOIDCTests` do.
+    private func value<T: Sendable>(
+        _ duration: Duration,
+        _ label: String,
+        _ body: @escaping @Sendable () async throws -> T
+    ) async throws -> T? {
+        let box = ResultBox<T>()
+        let task = Task {
+            do {
+                box.record(.success(try await body()))
+            } catch {
+                box.record(.failure(error))
+            }
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now + duration
+        while box.current == nil {
+            if clock.now >= deadline {
+                task.cancel()
+                XCTFail("\(label) did not complete within \(duration)")
+                return nil
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return try box.current!.get()
+    }
+
+    // MARK: - Lifecycle
+
+    func testSaveRestoreAndMissingEntry() async throws {
+        let store = InMemoryHostStore()
+
+        // A missing entry is a normal result, not an error.
+        let missing = try await store.load(key: "account")
+        XCTAssertNil(missing)
+        let noSession = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNil(noSession)
+
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+        XCTAssertTrue(session.hasUnsavedChanges())
+        try await session.save()
+        XCTAssertFalse(session.hasUnsavedChanges())
+        let saved = try await store.load(key: "account")
+        XCTAssertNotNil(saved)
+
+        // The state saved after an authorization restores through the store.
+        let restored = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNotNil(restored)
+        let restoredTokens = try restored?.tokenResponse()
+        XCTAssertEqual(restoredTokens?.accessToken, "access-0")
+        XCTAssertEqual(restoredTokens?.refreshToken, "refresh-0")
+    }
+
+    func testSignOutDeletesTheEntry() async throws {
+        let store = InMemoryHostStore()
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+        try await session.save()
+
+        try await session.signOut()
+
+        let remaining = try await store.load(key: "account")
+        XCTAssertNil(remaining)
+        let noSession = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNil(noSession)
+        do {
+            _ = try session.tokenResponse()
+            XCTFail("expected SignedOut after sign-out")
+        } catch let error as FfiStoredSessionError {
+            guard case .SignedOut = error else {
+                XCTFail("expected .SignedOut, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testRefreshSavesTheRotatedState() async throws {
+        let store = InMemoryHostStore()
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+        try await session.save()
+
+        try await session.refresh(
+            configuration: configuration(),
+            clientId: "c1",
+            additionalParameters: [],
+            transport: RotatingTransport(),
+            cancellation: FfiCancellationHandle()
+        )
+
+        // The refresh re-saved the rotated state: no unsaved changes, and
+        // the store holds the new tokens.
+        XCTAssertFalse(session.hasUnsavedChanges())
+        let restored = try await restoreStoredSession(store: store, key: "account")
+        let tokens = try restored?.tokenResponse()
+        XCTAssertEqual(tokens?.accessToken, "access-1")
+        XCTAssertEqual(tokens?.refreshToken, "refresh-1")
+
+        // A re-save after the refresh stores without refreshing again.
+        try await session.save()
+        XCTAssertFalse(session.hasUnsavedChanges())
+    }
+
+    // MARK: - Errors
+
+    func testEachStoreErrorReachesTheCaller() async throws {
+        for injected in [
+            FfiStoreError.Unavailable,
+            .AccessDenied,
+            .ValueTooLarge,
+            .Other,
+        ] {
+            let store = InMemoryHostStore()
+            let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+            store.fail(with: injected)
+
+            do {
+                _ = try await restoreStoredSession(store: store, key: "account")
+                XCTFail("expected restore to fail")
+                return
+            } catch let error as FfiStoredSessionError {
+                guard case .Store(let storeError) = error, storeError == injected else {
+                    XCTFail("expected .Store(\(injected)), got \(error)")
+                    return
+                }
+            }
+
+            do {
+                try await session.save()
+                XCTFail("expected save to fail")
+                return
+            } catch let error as FfiStoredSessionError {
+                guard case .Store(let storeError) = error, storeError == injected else {
+                    XCTFail("expected .Store(\(injected)), got \(error)")
+                    return
+                }
+            }
+
+            // The refresh itself succeeds, so the failure is the save: the
+            // session holds the new tokens and `save` can retry.
+            do {
+                try await session.refresh(
+                    configuration: configuration(),
+                    clientId: "c1",
+                    additionalParameters: [],
+                    transport: RotatingTransport(),
+                    cancellation: FfiCancellationHandle()
+                )
+                XCTFail("expected refresh to fail on the save")
+                return
+            } catch let error as FfiStoredSessionError {
+                guard case .RefreshedButNotSaved(let storeError) = error, storeError == injected else {
+                    XCTFail("expected .RefreshedButNotSaved(\(injected)), got \(error)")
+                    return
+                }
+            }
+            XCTAssertEqual(try session.tokenResponse().accessToken, "access-1")
+
+            do {
+                try await session.signOut()
+                XCTFail("expected sign-out to fail on the delete")
+                return
+            } catch let error as FfiStoredSessionError {
+                guard case .Store(let storeError) = error, storeError == injected else {
+                    XCTFail("expected .Store(\(injected)), got \(error)")
+                    return
+                }
+            }
+
+            // With the failure cleared, the retry succeeds and deletes.
+            store.fail(with: nil)
+            try await session.signOut()
+            let remaining = try await store.load(key: "account")
+            XCTAssertNil(remaining)
+        }
+    }
+
+    func testUnexpectedHostErrorBecomesOtherWithoutLeakingTheValue() async throws {
+        // A host store that throws anything else — a diagnostic error, or
+        // `CancellationError` from cooperative cancellation — must surface as
+        // `.Store(.Other)` without its message, without crashing, and without
+        // the stored value appearing in any error text.
+        struct SecretError: Error, CustomStringConvertible {
+            let description = "the stored value is secret-refresh-token"
+        }
+        let hostErrors: [any Error] = [SecretError(), CancellationError()]
+        for hostError in hostErrors {
+            let store = ThrowingHostStore(error: hostError)
+            let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+            do {
+                try await session.save()
+                XCTFail("expected the host error to surface")
+                return
+            } catch let error as FfiStoredSessionError {
+                guard case .Store(let storeError) = error, storeError == .Other else {
+                    XCTFail("expected .Store(.Other), got \(error)")
+                    return
+                }
+                let texts = [
+                    error.localizedDescription,
+                    String(describing: error),
+                    String(reflecting: error),
+                    error.debugDescription,
+                ]
+                for text in texts {
+                    XCTAssertFalse(text.contains("secret"), "the error text leaks the host message: \(text)")
+                }
+            }
+        }
+    }
+
+    // MARK: - Ordering and cancellation
+
+    func testSignOutWaitsForAnInFlightSaveThenDeletes() async throws {
+        // The save is inside the host store when the sign-out starts, so the
+        // session must wait for it and delete afterwards: the store ends
+        // empty, and a save that finished during the sign-out cannot write
+        // the state back.
+        let store = GatedSaveStore()
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+
+        let saveTask = Task { try await session.save() }
+        await store.waitForSaveToEnter()
+
+        let signOutTask = Task { try await session.signOut() }
+        // Let the sign-out reach the point where it waits for the save.
+        try await Task.sleep(for: .milliseconds(300))
+        store.releaseSave()
+
+        // The save either completed before the sign-out dropped the state,
+        // in which case it succeeded, or it observed the sign-out, in which
+        // case it fails with `.SignedOut` after writing. Both are correct;
+        // what must hold is that the delete comes last.
+        do {
+            try await value(.seconds(10), "save during sign-out") {
+                try await saveTask.value
+            }
+        } catch let error as FfiStoredSessionError {
+            guard case .SignedOut = error else {
+                XCTFail("expected the save to succeed or report .SignedOut, got \(error)")
+                return
+            }
+        }
+        do {
+            try await value(.seconds(10), "sign-out after save") {
+                try await signOutTask.value
+            }
+        } catch {
+            XCTFail("sign-out failed: \(error)")
+            return
+        }
+
+        let remaining = try await store.load(key: "account")
+        XCTAssertNil(remaining, "the deleted entry came back")
+        do {
+            _ = try session.tokenResponse()
+            XCTFail("expected SignedOut after sign-out")
+        } catch let error as FfiStoredSessionError {
+            guard case .SignedOut = error else {
+                XCTFail("expected .SignedOut, got \(error)")
+                return
+            }
+        }
+    }
+
+    // MARK: - Keychain example store
+
+    func testKeychainStorePassesConformance() async throws {
+        let store = makeKeychainStore()
+        try await checkStateStoreConformance(store: store, keyPrefix: "statestore-tests-")
+    }
+
+    func testKeychainStoreLifecycle() async throws {
+        let store = makeKeychainStore()
+        let session = try await FfiStoredSession.create(store: store, key: "account", state: state())
+        try await session.save()
+
+        // The state saved after an authorization restores from the Keychain.
+        let restored = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNotNil(restored)
+        let restoredTokens = try restored?.tokenResponse()
+        XCTAssertEqual(restoredTokens?.accessToken, "access-0")
+
+        // Refresh saves the rotated state over the Keychain entry.
+        try await session.refresh(
+            configuration: configuration(),
+            clientId: "c1",
+            additionalParameters: [],
+            transport: RotatingTransport(),
+            cancellation: FfiCancellationHandle()
+        )
+        let afterRefresh = try await restoreStoredSession(store: store, key: "account")
+        let refreshedTokens = try afterRefresh?.tokenResponse()
+        XCTAssertEqual(refreshedTokens?.accessToken, "access-1")
+
+        // Local sign-out deletes the Keychain entry.
+        try await session.signOut()
+        let remaining = try await store.load(key: "account")
+        XCTAssertNil(remaining)
+        let noSession = try await restoreStoredSession(store: store, key: "account")
+        XCTAssertNil(noSession)
+    }
+}
+
+// MARK: - Test helpers
+
+/// A host store that keeps its entries in memory and can be made to fail
+/// every call with one of the contract's errors.
+private final class InMemoryHostStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: String] = [:]
+    private var injectedError: FfiStoreError?
+
+    func fail(with error: FfiStoreError?) {
+        withLock { self.injectedError = error }
+    }
+
+    func load(key: String) async throws -> String? {
+        try failIfSet()
+        return withLock { entries[key] }
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        try failIfSet()
+        withLock { entries[key] = serializedState }
+    }
+
+    func delete(key: String) async throws {
+        try failIfSet()
+        withLock { entries[key] = nil }
+    }
+
+    private func failIfSet() throws {
+        let error: FfiStoreError? = withLock { injectedError }
+        if let error { throw error }
+    }
+
+    // NSLock is unavailable from async contexts, so every critical section
+    // runs in a synchronous helper.
+    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+}
+
+/// A host store whose every call throws the one error it was created with.
+private final class ThrowingHostStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    private let error: any Error
+
+    init(error: any Error) {
+        self.error = error
+    }
+
+    func load(key: String) async throws -> String? {
+        throw error
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        throw error
+    }
+
+    func delete(key: String) async throws {
+        throw error
+    }
+}
+
+/// A host store whose `save` suspends until the test releases it, so a test
+/// can order a sign-out against a save that is already in the store.
+private final class GatedSaveStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: String] = [:]
+    /// Resumed when a save waits inside the store for the release.
+    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    /// Resumed by `releaseSave` to let the in-flight save finish.
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func load(key: String) async throws -> String? {
+        withLock { entries[key] }
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        // Wait until the test lets this save finish, announcing the wait so
+        // the test can order the sign-out against it. The waiter setup runs in
+        // the synchronous continuation closure; the announcement resumes after
+        // the lock is released.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var entered: CheckedContinuation<Void, Never>?
+            lock.lock()
+            releaseWaiter = continuation
+            entered = enteredWaiter
+            enteredWaiter = nil
+            lock.unlock()
+            entered?.resume()
+        }
+        withLock { entries[key] = serializedState }
+    }
+
+    func delete(key: String) async throws {
+        withLock { entries[key] = nil }
+    }
+
+    /// Waits until a save is inside the store, waiting for the release.
+    func waitForSaveToEnter() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if releaseWaiter != nil {
+                // A save is already inside the store.
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            enteredWaiter = continuation
+            lock.unlock()
+        }
+    }
+
+    /// Lets the in-flight save finish.
+    func releaseSave() {
+        lock.lock()
+        let waiter = releaseWaiter
+        releaseWaiter = nil
+        lock.unlock()
+        waiter?.resume()
+    }
+
+    // NSLock is unavailable from async contexts, so the direct critical
+    // sections run in this synchronous helper.
+    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+}
+
+/// Returns a rotated token response for every request, like the Rust FFI
+/// tests' transport.
+private final class RotatingTransport: NativeHttpTransport, @unchecked Sendable {
+    func execute(
+        request: FfiHttpRequest,
+        cancellation: FfiCancellationHandle
+    ) async throws -> FfiHttpResponse {
+        FfiHttpResponse(
+            status: 200,
+            headers: [],
+            body: Data(StateStoreTests.rotatedTokenJson.utf8)
+        )
+    }
+}
+
+/// The Keychain example store for Apple platforms, based on the persistence
+/// code in the Swift guide: generic password items keyed by service and
+/// account, with an update-first write so a failed write cannot leave the
+/// previous session half-written. A missing entry is a normal `nil`, and any
+/// other failure becomes `.Other`, because the Keychain status must not carry
+/// the stored value.
+private final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    let service: String
+
+    init(service: String) {
+        self.service = service
+    }
+
+    private func query(for key: String) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key,
+        ]
+    }
+
+    func load(key: String) async throws -> String? {
+        var query = query(for: key)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        switch status {
+        case errSecSuccess:
+            guard let data = item as? Data else { throw FfiStoreError.Other }
+            return String(decoding: data, as: UTF8.self)
+        case errSecItemNotFound:
+            return nil
+        default:
+            throw FfiStoreError.Other
+        }
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        var query = query(for: key)
+        let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+        var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            query[kSecValueData] = Data(serializedState.utf8)
+            status = SecItemAdd(query as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw FfiStoreError.Other }
+    }
+
+    func delete(key: String) async throws {
+        let status = SecItemDelete(query(for: key) as CFDictionary)
+        // Deleting a missing entry succeeds, as the contract requires.
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw FfiStoreError.Other
+        }
+    }
+}
+
+/// First-wins storage for the completion of an operation the test waits for
+/// with a deadline.
+private final class ResultBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Result<T, Error>?
+
+    func record(_ result: Result<T, Error>) {
+        lock.lock()
+        if stored == nil { stored = result }
+        lock.unlock()
+    }
+
+    var current: Result<T, Error>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return stored
+    }
+}

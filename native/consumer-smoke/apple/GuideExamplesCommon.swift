@@ -197,6 +197,71 @@ func guidePersistState(_ state: FfiAuthenticationState) async throws -> FfiAuthe
   )
 }
 
+/// The guide's Keychain persistence, adapted to the store contract the
+/// library calls: one generic-password item per `key` under the store's
+/// service, an update-first write so a failed write cannot lose the previous
+/// session, a missing entry as a normal `nil`, and any other status as
+/// `.Other`, so the stored value never rides in an error.
+final class GuideKeychainStateStore: NativeAuthenticationStateStore, @unchecked Sendable {
+  let service: String
+
+  init(service: String) {
+    self.service = service
+  }
+
+  private func query(for key: String) -> [CFString: Any] {
+    [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+      kSecAttrAccount: key,
+    ]
+  }
+
+  func load(key: String) async throws -> String? {
+    var query = query(for: key)
+    query[kSecReturnData] = true
+    query[kSecMatchLimit] = kSecMatchLimitOne
+    var item: CFTypeRef?
+    switch SecItemCopyMatching(query as CFDictionary, &item) {
+    case errSecSuccess:
+      guard let data = item as? Data else { throw FfiStoreError.Other }
+      return String(decoding: data, as: UTF8.self)
+    case errSecItemNotFound:
+      // An absent record is a normal result, not an error.
+      return nil
+    default:
+      throw FfiStoreError.Other
+    }
+  }
+
+  func save(key: String, serializedState: String) async throws {
+    // Update the existing item in place, and only add when it does not exist:
+    // deleting first would lose the previous session if the write fails
+    // partway through. The update dictionary carries only the value being
+    // replaced, so the identifying attributes stay out of it.
+    let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+    var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
+    if status == errSecItemNotFound {
+      var attributes = query(for: key)
+      attributes[kSecValueData] = Data(serializedState.utf8)
+      status = SecItemAdd(attributes as CFDictionary, nil)
+    }
+    guard status == errSecSuccess else { throw FfiStoreError.Other }
+  }
+
+  func delete(key: String) async throws {
+    // Accept only the two expected outcomes — the record deleted, or already
+    // gone — and surface any other status: a failed deletion must not be
+    // reported as a completed sign-out.
+    switch SecItemDelete(query(for: key) as CFDictionary) {
+    case errSecSuccess, errSecItemNotFound:
+      return
+    default:
+      throw FfiStoreError.Other
+    }
+  }
+}
+
 /// The session guard the guide's refresh write and local sign-out share:
 /// one lock and one flag, so the two cannot drift apart.
 final class GuideSessionGuard {
@@ -1194,6 +1259,85 @@ private func checkAuthorizationLifecycle() async throws {
 }
 #endif
 
+/// The guide's Keychain persistence, adapted to the store contract: the
+/// conformance check and the stored-session lifecycle run against the example
+/// store under a dedicated per-run service.
+private func checkStateStoreExample() async throws {
+  let service = "com.example.app.native-oidc-state-store-check.\(UUID().uuidString)"
+  let store = GuideKeychainStateStore(service: service)
+  defer {
+    // Remove only what this run created.
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  // The conformance check the library ships for store authors.
+  try await checkStateStoreConformance(store: store, keyPrefix: "state-store-check-")
+  print("guide check ok: Keychain example store passes the conformance check")
+
+  // The stored-session lifecycle: save after authorization, restore, refresh
+  // re-saves the rotated state, and local sign-out deletes the entry.
+  let state = try FfiAuthenticationState.fromJson(serialized: guideStateJson)
+  let configuration = try FfiServiceConfiguration(
+    authorizationEndpoint: "https://idp.example/authorize",
+    tokenEndpoint: "https://idp.example/token"
+  )
+  let transport = GuideScriptedTransport()
+  transport.responses = [
+    .success(
+      guideJSONResponse(
+        200,
+        #"{"access_token":"new","token_type":"Bearer","refresh_token":"rotated"}"#
+      )
+    ),
+  ]
+
+  let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+  try await session.save()
+  guard !session.hasUnsavedChanges() else {
+    fatalError("guide check: the session still had unsaved changes after save")
+  }
+
+  // The state saved after authorization restores through the store.
+  let restored = try await restoreStoredSession(store: store, key: "account")
+  guard let restored else {
+    fatalError("guide check: the saved state did not restore")
+  }
+  guard try restored.tokenResponse().accessToken == "old" else {
+    fatalError("guide check: the restored state was not the saved state")
+  }
+
+  // Refresh saves the rotated state over the same entry.
+  try await session.refresh(
+    configuration: configuration,
+    clientId: "native-public-client",
+    additionalParameters: [],
+    transport: transport,
+    cancellation: FfiCancellationHandle()
+  )
+  let afterRefresh = try await restoreStoredSession(store: store, key: "account")
+  guard try afterRefresh?.tokenResponse().accessToken == "new" else {
+    fatalError("guide check: the refresh did not save the rotated state")
+  }
+
+  // A re-save stores the current state without refreshing again.
+  try await session.save()
+  guard !session.hasUnsavedChanges() else {
+    fatalError("guide check: the re-save left unsaved changes")
+  }
+
+  // Local sign-out deletes the entry.
+  try await session.signOut()
+  let remaining = try await store.load(key: "account")
+  guard remaining == nil else {
+    fatalError("guide check: sign-out left the stored state in place")
+  }
+  print("guide check ok: Keychain example store stored-session lifecycle")
+}
+
 /// Runs the representative guide-example branches; the release consumer
 /// binary calls this after the archive sanity checks.
 func runGuideExampleChecks() async {
@@ -1202,6 +1346,7 @@ func runGuideExampleChecks() async {
     try await checkCancellation()
     try await checkErrorBranches()
     try await checkRefreshSignOutInterleaving()
+    try await checkStateStoreExample()
     #if os(macOS)
       try await checkAuthorizationLifecycle()
     #endif
