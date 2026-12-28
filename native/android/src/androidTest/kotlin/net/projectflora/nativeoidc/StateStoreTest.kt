@@ -392,7 +392,11 @@ class StateStoreTest {
             // save by cancelling its caller, and checks the store's event
             // order, so a scheduling slip that runs the sign-out only after
             // the release cannot pass: the mutex alone enforcing the final
-            // absence no longer satisfies it.
+            // absence no longer satisfies it. It also observes the delete
+            // callback's entry before the store's lock can block it, and
+            // checks it has not entered while the save is held: the mutex
+            // orders the delete after the save by itself, so an early dispatch
+            // by the session is only observable through that entry signal.
             val store = SerializingGatedSaveStore()
             val state = state()
             val session = FfiStoredSession.create(store, "account", state)
@@ -430,6 +434,15 @@ class StateStoreTest {
                 assertFalse(
                     "the save settled before the sign-out reached the signed-out state",
                     store.settled.isCompleted,
+                )
+                // The session holds the delete until the save's operation
+                // settles: observing the delete callback's entry here — before
+                // the store's lock can block it — proves the delete was not
+                // dispatched while the save was still held, which the mutex
+                // alone would hide.
+                assertFalse(
+                    "the store ran the delete while the save was still held",
+                    store.deleteEntered.isCompleted,
                 )
 
                 // Abandon the save now: cancelling the calling coroutine fails
@@ -555,12 +568,14 @@ private class GatedSaveStore : NativeAuthenticationStateStore {
  * A host store that keeps its entries in memory, serializes every call per key
  * (the store contract's ordering guarantee), and signals the save lifecycle
  * with explicit deferreds: [entered] when a save waits inside the store,
- * [release] to let it finish, and [settled] once the save call has fully
- * returned — whether its write landed or the callback was cancelled. A test
- * can therefore wait for the callback's settlement instead of guessing with a
- * fixed delay. It also records the order in which the calls settled or took
- * effect ([events]), so a test can verify the store applied them in start
- * order instead of relying on the final state alone.
+ * [release] to let it finish, [settled] once the save call has fully
+ * returned — whether its write landed or the callback was cancelled, and
+ * [deleteEntered] when a delete callback enters the store, before the
+ * per-key lock can block it. A test can therefore wait for the callback's
+ * settlement instead of guessing with a fixed delay. It also records the
+ * order in which the calls settled or took effect ([events]), so a test can
+ * verify the store applied them in start order instead of relying on the
+ * final state alone.
  */
 private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     /** Completed when a save waits inside the store for the release. */
@@ -571,6 +586,13 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
 
     /** Completed once the suspended save has fully settled, either way. */
     val settled = CompletableDeferred<Unit>()
+
+    /** Completed when a delete callback enters the store, before it can block
+     * on the per-key lock. The lock would order the delete after the save's
+     * operation even if the session dispatched it too early, hiding that from
+     * the test; the entry signal makes the early dispatch observable.
+     */
+    val deleteEntered = CompletableDeferred<Unit>()
 
     private val guard = Any()
     private val locks = mutableMapOf<String, Mutex>()
@@ -612,6 +634,10 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     }
 
     override suspend fun delete(key: String) {
+        // Observe the entry before the per-key lock can block it: a session
+        // that dispatched the delete while a save was still held becomes
+        // observable here, where the lock alone would hide it.
+        deleteEntered.complete(Unit)
         lockFor(key).withLock {
             entries.remove(key)
             record("delete")

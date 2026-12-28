@@ -317,6 +317,15 @@ final class GuideKeychainStateStore: NativeAuthenticationStateStore, @unchecked 
 
   func save(key: String, serializedState: String) async throws {
     try await gate.run {
+      // When the caller abandons a save, the bridge sets this task's
+      // cancellation flag, and the delete that follows is dispatched after the
+      // drop. Checking cancellation inside the gate, before the first Keychain
+      // mutation, keeps an abandoned save that reaches the store late from
+      // recreating the entry the delete already removed: the call takes effect
+      // nowhere, so the delete's effect stays. The check sits inside the gate
+      // on purpose — outside it, a save could pass the check, queue behind the
+      // delete, and mutate after it.
+      try Task.checkCancellation()
       // Update the existing item in place, and only add when it does not exist:
       // deleting first would lose the previous session if the write fails
       // partway through. The update dictionary carries only the value being
@@ -689,6 +698,14 @@ private func guideJSONResponse(_ status: UInt16, _ json: String) -> FfiHttpRespo
     )],
     body: Data(json.utf8)
   )
+}
+
+/// A guide-example check that failed one of its assertions: the check throws
+/// this instead of trapping, so its cleanup — releasing the barrier and
+/// removing the fixture's records — can finish. A `fatalError` trap skips the
+/// deferred cleanup and strands whatever the failed check left running.
+private struct GuideCheckFailure: Error, CustomStringConvertible {
+  let description: String
 }
 
 /// First-wins storage for the completion of a background operation, so the
@@ -1495,6 +1512,32 @@ private func checkKeychainStoreOrdering() async throws {
     SecItemDelete(query as CFDictionary)
   }
 
+  // The failure path of every bounded wait below: release the barrier so the
+  // gated save can proceed, cancel the started tasks, and let the store's
+  // calls settle before the check throws. The `defer` then removes the
+  // fixture's records after every call has finished — a `fatalError` trap
+  // skips the defer instead, strands the save inside the store's critical
+  // section, and leaves the records behind.
+  func abandon(
+    _ message: String,
+    _ tasks: [Task<Void, Never>],
+    _ outcomes: [GuideOutcome]
+  ) async throws -> Never {
+    barrier.release()
+    for task in tasks {
+      task.cancel()
+    }
+    // Let the started operations settle before the defer's record cleanup: a
+    // call that finishes after the cleanup could write its entry back. The
+    // wait is bounded like every other wait in the check; the records carry a
+    // unique service name, so even a call that never settles cannot affect
+    // another run.
+    _ = await guideWait(10) {
+      outcomes.allSatisfy { $0.value != nil }
+    }
+    throw GuideCheckFailure(description: message)
+  }
+
   // The window opens inside the save, between the failed update (the entry is
   // absent, so the update reports item-not-found) and the fallback add, and
   // stays open until the check releases the barrier.
@@ -1514,8 +1557,7 @@ private func checkKeychainStoreOrdering() async throws {
     }
   }
   guard await guideWait(10, { windowOpen.value != nil }) else {
-    saveTask.cancel()
-    fatalError("guide check: the save never reached the update window")
+    try await abandon("the save never reached the update window", [saveTask], [saved])
   }
 
   // The load starts inside the window. Starting the tasks does not establish
@@ -1532,9 +1574,11 @@ private func checkKeychainStoreOrdering() async throws {
     }
   }
   guard await guideWait(10, { store.queuedOperations == 1 }) else {
-    saveTask.cancel()
-    loadTask.cancel()
-    fatalError("guide check: the load never queued behind the save")
+    try await abandon(
+      "the load never queued behind the save",
+      [saveTask, loadTask],
+      [saved, loaded]
+    )
   }
 
   // The delete starts only after the load is queued, so the gate's queue
@@ -1549,19 +1593,21 @@ private func checkKeychainStoreOrdering() async throws {
     }
   }
   guard await guideWait(10, { store.queuedOperations == 2 }) else {
-    saveTask.cancel()
-    loadTask.cancel()
-    deleteTask.cancel()
-    fatalError("guide check: the delete never queued behind the load")
+    try await abandon(
+      "the delete never queued behind the load",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
   }
 
   // Neither contender completed early: both are queued behind the held save,
   // so the gate did not let them through while it is busy.
   guard loaded.value == nil, deleted.value == nil else {
-    saveTask.cancel()
-    loadTask.cancel()
-    deleteTask.cancel()
-    fatalError("guide check: a contender completed while the save held the gate")
+    try await abandon(
+      "a contender completed while the save held the gate",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
   }
 
   // Release the barrier: the fallback add runs, and the gate then applies the
@@ -1570,10 +1616,11 @@ private func checkKeychainStoreOrdering() async throws {
   guard await guideWait(10, {
     saved.value != nil && deleted.value != nil && loaded.value != nil
   }) else {
-    saveTask.cancel()
-    loadTask.cancel()
-    deleteTask.cancel()
-    fatalError("guide check: the save, the load, or the delete did not finish")
+    try await abandon(
+      "the save, the load, or the delete did not finish",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
   }
   guard case .success? = saved.value, case .success? = deleted.value else {
     fatalError(

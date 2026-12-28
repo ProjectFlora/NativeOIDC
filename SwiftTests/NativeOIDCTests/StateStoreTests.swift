@@ -435,6 +435,41 @@ final class StateStoreTests: XCTestCase {
         let noSession = try await restoreStoredSession(store: store, key: "account")
         XCTAssertNil(noSession)
     }
+
+    func testKeychainStoreDelayedCancelledSaveAfterDeleteWritesNothing() async throws {
+        // The bridge dispatches each store call as an independent task and,
+        // when the caller drops the save future, sets that task's
+        // cancellation flag; the delete that follows is dispatched after the
+        // drop. A save task that reaches the store only after the delete ran
+        // — the interleaving behind the intermittent conformance failure —
+        // must not recreate the deleted entry: the cancellation check inside
+        // the store's lock throws before the first Keychain mutation.
+        let store = makeKeychainStore()
+        let gate = OneShotGate()
+        let save = Task {
+            await gate.wait()
+            return try await store.save(key: "account", serializedState: "abandoned")
+        }
+        // Abandon the save the way the bridge's drop callback does: set the
+        // task's cancellation flag while the save has not reached the store.
+        save.cancel()
+
+        // The delete runs while the save task is still delayed, and it stays
+        // effective on its own.
+        try await store.delete(key: "account")
+
+        // The delayed save now reaches the store: it is cancelled, so it
+        // throws without mutating anything.
+        gate.release()
+        do {
+            _ = try await save.value
+            XCTFail("the cancelled save unexpectedly completed")
+        } catch is CancellationError {
+            // expected
+        }
+        let remaining = try await store.load(key: "account")
+        XCTAssertNil(remaining, "the delayed cancelled save recreated the deleted entry")
+    }
 #endif
 }
 
@@ -661,6 +696,16 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
 
     func save(key: String, serializedState: String) async throws {
         try withLock {
+            // When the caller abandons a save, the bridge sets this task's
+            // cancellation flag, and the delete that follows is dispatched
+            // after the drop. Checking cancellation inside the lock, before
+            // the first Keychain mutation, keeps an abandoned save that
+            // reaches the store late from recreating the entry the delete
+            // already removed — the interleaving behind the intermittent
+            // conformance failure. The check sits inside the lock on purpose:
+            // outside it, a save could pass the check, queue behind the
+            // delete, and mutate after it.
+            try Task.checkCancellation()
             var query = query(for: key)
             let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
             var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
@@ -688,6 +733,39 @@ private final class KeychainStateStore: NativeAuthenticationStateStore, @uncheck
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+}
+
+/// A one-shot gate for the delayed-save test: the save task suspends on
+/// `wait()` until `release()` runs, so the test controls when the save reaches
+/// the store. Releasing before the wait registers is safe — the latch makes the
+/// wait return at once — and the gate ignores cancellation, the way the bridge
+/// task ignores it until the store itself checks.
+private final class OneShotGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var released = false
+    private var held: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if released {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                held = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func release() {
+        lock.lock()
+        released = true
+        let held = self.held
+        self.held = nil
+        lock.unlock()
+        held?.resume()
     }
 }
 #endif
