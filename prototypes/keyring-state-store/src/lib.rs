@@ -28,8 +28,11 @@
 //! operation on the Tokio blocking pool while holding one `tokio::sync::Mutex`
 //! whose owned guard moves into the blocking task, so operations on one store
 //! take effect in the order they started, even when the caller abandons a call
-//! by dropping its future. One mutex serializes every operation; a production
-//! adapter could shard the lock per key.
+//! by dropping its future. Each store instance owns its own mutex, so the
+//! ordering is per instance: two instances addressing the same entry do not
+//! share the gate. A production adapter could shard the lock per key, and
+//! would need cross-instance coordination if it allows several instances over
+//! one entry.
 
 #![warn(missing_docs)]
 
@@ -59,9 +62,9 @@ pub const DEFAULT_SERVICE: &str = "native-oidc-prototype";
 pub struct KeyringStateStore {
     store: Arc<CredentialStore>,
     service: String,
-    /// Serializes every operation so that they take effect in the order they
-    /// started. Owned via `Arc` so the guard can move into a blocking task
-    /// (`Mutex::lock_owned`).
+    /// Serializes every operation of this instance so that they take effect in
+    /// the order they started. Owned via `Arc` so the guard can move into a
+    /// blocking task (`Mutex::lock_owned`).
     lock: Arc<Mutex<()>>,
 }
 
@@ -160,7 +163,10 @@ impl AuthenticationStateStore for KeyringStateStore {
 /// its place in the queue until it completes, even when the caller abandons
 /// the future: an abandoned save still finishes its write before a later
 /// operation on the same store can start. A future dropped before it acquires
-/// the lock never starts its operation, which the contract also allows.
+/// the lock never starts its operation, which the contract also allows. Once
+/// the work has entered the blocking task, dropping the caller cannot stop it:
+/// the write still completes and is visible to later operations. The contract
+/// allows this commit boundary.
 pub(crate) async fn run_ordered<F, R>(lock: &Arc<Mutex<()>>, work: F) -> Result<R, StoreError>
 where
     F: FnOnce() -> Result<R, StoreError> + Send + 'static,

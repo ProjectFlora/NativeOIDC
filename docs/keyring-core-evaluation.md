@@ -19,7 +19,7 @@ NativeOIDC package, and the prototype adds no dependency to any of them.
 | Item | Value |
 | --- | --- |
 | Evaluated source | `main` at the PR branch `feature/issue-493-keyring-core-evaluation` |
-| Evaluation date | 2026-12-27 |
+| Evaluation date | 2026-12-27, revised 2026-12-28 with the verified CI results and the review feedback |
 | Host | macOS 27.3.1, arm64, Rust 1.99.1, Xcode 27.3 |
 | Prototype | `prototypes/keyring-state-store/` (standalone crate, not a workspace member) |
 | Ecosystem versions | keyring-core 1.1.1, apple-native-keyring-store 1.0.3, windows-native-keyring-store 1.1.0, android-native-keyring-store 2.0.0 |
@@ -31,7 +31,8 @@ Evidence that counts here:
 - the crates' published metadata (version, license, MSRV, download counts) from
   crates.io;
 - local commands run for this evaluation, listed above;
-- CI results for the Windows runner, cited by run once available.
+- CI results for the Windows runner, cited by run (run 52170461677, head
+  `4fa3ecd`, for the results below).
 
 AI-generated text, including this document's drafting, is not evidence of
 behavior. A platform whose tests did not run on a real store is marked **not
@@ -46,10 +47,12 @@ verified**, per the issue's acceptance criteria.
 - **macOS is verified.** The prototype passes the full
   `check_state_store_conformance` suite against the real login Keychain,
   including the abandoned-save ordering check.
-- **Windows is implemented and tested in CI, result pending.** The Credential
+- **Windows is implemented and verified in CI.** The Credential
   Manager store enforces a 2560-byte per-credential limit, which a realistic
   OIDC state exceeds. Two workarounds are implemented (chunking, DPAPI file) and
-  exercised by `tests/size_limit.rs` on the `windows_core` CI job.
+  verified by `tests/size_limit.rs` on the `windows_core` CI job: the
+  conformance suite, the size-limit measurement, and both workaround round
+  trips passed on run 52170461677 (see [Windows](#windows--verified-in-ci)).
 - **iOS and Android are not verified.** No harness exists in this repository's
   CI for a Rust build on an iOS device/simulator or an Android emulator with an
   app context. The stores exist and their configuration is documented below.
@@ -111,11 +114,24 @@ delete can acquire the lock, so the entry does not resurrect. A future dropped
 before it acquires the lock never starts its operation, which the contract also
 allows.
 
-One mutex serializes every operation process-wide. A production adapter could
-shard the lock per key; the prototype records this as a design point, not a
-defect. The windows-native-keyring-store documentation independently warns that
+The guarantee has a commit boundary. While a save's write has not entered the
+blocking task, dropping the caller stops it; once it has entered, the task
+completes regardless. For `SplitStateStore` the boundary is the meta write: an
+abandoned save whose meta write started commits its generation, and a later
+load reads it. The contract allows both cases ("operations take effect in the
+order they started"). The test
+`an_abandoned_save_commits_when_its_meta_write_started` holds a save at
+metadata publication over a gated blocking inner store, abandons the caller
+there, then loads and deletes.
+
+Each store instance owns its own mutex, so the ordering is per instance: two
+instances addressing the same service and key do not share the gate, and
+nothing sequences them against each other. A production adapter could shard the
+lock per key, and would need cross-instance coordination if it allows several
+instances over one entry; the prototype records both as design points, not
+defects. The windows-native-keyring-store documentation independently warns that
 operating on one entry from different threads does not reliably sequence, which
-this design addresses.
+this design addresses within one instance.
 
 ### Error mapping
 
@@ -167,7 +183,7 @@ RequireUserPresence, and ThisDeviceOnly variants). These map to the issue's
 "accessibility settings, access groups, and entitlements" item, but were not
 exercised here (iOS is not verified).
 
-### Windows — implemented, CI result pending
+### Windows — verified in CI
 
 The Credential Manager store (`windows-native-keyring-store`) is wired into
 `KeyringStateStore::new` for `cfg(windows)`. Two tests run on the `windows_core`
@@ -178,12 +194,27 @@ CI job (the new step "Test the keyring-core state store prototype (Issue #493)")
 - `tests/size_limit.rs`: the size-limit measurement and the workaround
   comparison (below).
 
-**These results are pending the PR's CI run and are not yet verified.** The
-local environment is macOS, and a Windows cross-check could not type-check the
+**Verified on the `windows_core` job.** Run
+[52170461677](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52170461677)
+(job
+[161324233995](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52170461677/job/161324233995))
+on head `4fa3ecd` passed all 11 prototype tests: the 2 library unit tests, the
+5-test conformance suite including the Credential Manager conformance, and the
+4 size-limit tests (the limit measurement, single-entry rejection, and both
+workaround round trips).
+
+The size-limit test prints the measured secret limit, but cargo captures a
+passing test's stdout, so the run above does not record the value. The CI step
+now runs the prototype tests with `-- --nocapture`, so the measured limit
+appears in the log of the run after this change; until that run is cited here,
+the enforced value is the record: the store validates against
+`CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560 bytes) before writing, and the test
+requires the measured limit to be bounded and to reject one byte more.
+
+The local environment is macOS, and a Windows cross-check could not type-check the
 Windows-only code because the `ring` dependency (transitive from `native-oidc`)
-needs MSVC C headers that this host does not provide for the Windows target. The
-Windows code was written against the confirmed windows-sys 0.61 API and will be
-confirmed or corrected by the CI run.
+needs MSVC C headers that this host does not provide for the Windows target, so
+the Windows CI job remains the verifier of the Windows-only code.
 
 Known Credential Manager limits (from windows-sys 0.61 constants, which the
 store enforces before writing):
@@ -222,10 +253,15 @@ documented by the crate.
 
 The issue asks to test a realistic state with large access, refresh, and ID
 tokens against the Credential Manager limit, and to compare splitting the value
-with a DPAPI-protected file. A realistic serialized OIDC state with a 2 KB ID
-token exceeds the 2560-byte limit (the `realistic_state` helper in
-tests/size_limit.rs builds one and `a_realistic_state_exceeds_the_limit_as_one_credential`
-asserts a single-credential save is rejected as `ValueTooLarge`).
+with a DPAPI-protected file. The fixture is the shape the library persists: the
+serialized JSON of an `AuthenticationState`, as `StoredSession` writes it, with
+substantial access, refresh, and ID tokens (the `realistic_state` helper in
+tests/size_limit.rs builds one with the library's own serializer, and
+`the_realistic_fixture_is_the_persisted_state_shape_above_the_limit` checks the
+shape and size over the mock store on every platform). A realistic serialized
+OIDC state with three large tokens exceeds the 2560-byte limit
+(`a_realistic_state_exceeds_the_limit_as_one_credential` asserts a
+single-credential save is rejected as `ValueTooLarge`).
 
 `measure_limit` in tests/size_limit.rs finds the largest accepted secret length
 by binary search and prints it, so the CI run records the measured limit rather
@@ -246,12 +282,23 @@ Verified on macOS and in the mock tests:
 `the_split_store_keeps_the_previous_value_when_a_save_fails` confirms a failed
 save keeps the previous value. The Windows run
 (`the_split_store_stores_a_realistic_state_above_the_limit`) stores a realistic
-state above the limit across chunks and reads it back unchanged — pending CI.
+state above the limit across chunks and reads it back unchanged (run 52170461677,
+head `4fa3ecd`; the run after the fixture change to the exact persisted
+`AuthenticationState` shape re-verifies it).
 
 Costs and limits: one meta read plus one read per chunk on load, several writes
-on save; orphan chunks after a failed or abandoned save are not reclaimed except
-by a delete of the same key; the host key must not contain `#` (the generated-key
-separator). These are recorded as the workaround's trade-offs.
+on save; the host key must not contain `#` (the generated-key separator). The
+orphan chunks are the real cost. They accumulate from both directions: a failed
+or abandoned save can leave the chunks of its unfinished generation behind, and
+a successful replacement overwrites the meta entry, orphaning the previous
+generation's chunks even though the save succeeded — so ordinary replacement can
+leave older token-bearing credentials behind even after a successful sign-out.
+No load reads the orphans, and a delete of the same key removes only the
+generation the meta entry names. Reclaiming them needs the earlier generations
+retained plus a cleanup retry path, which the prototype defers; reclamation with
+a retry path is a requirement before adoption (see
+[Recommendation](#recommendation) and [Follow-up](#follow-up)). These are
+recorded as the workaround's trade-offs.
 
 ### Workaround 2: DPAPI-protected file (`DpapiFileStore`)
 
@@ -260,15 +307,15 @@ separator). These are recorded as the workaround's trade-offs.
 `%LOCALAPPDATA%` (which does not roam). The file carries no Credential Manager
 size limit, so a full state fits without splitting. A write replaces the file
 atomically (temp file, then rename), so a failed save leaves the previous value
-readable.
+readable, and a temp file left by a failed write or rename is removed.
 
 Protections and their limits: only the same user on the same machine can
 unprotect the file; it does not sync or roam; anything running as the same user
 can read it, exactly as with Credential Manager. The opaque key is hashed into
 the file name with an unkeyed hash, so the file name leaks which keys an app uses
 (the content stays protected). `the_dpapi_file_store_stores_a_realistic_state_above_the_limit`
-checks the round trip and that the file on disk does not contain the plaintext —
-pending CI.
+checks the round trip and that the file on disk does not contain the plaintext
+(run 52170461677, head `4fa3ecd`).
 
 ### Comparison
 
@@ -277,13 +324,15 @@ pending CI.
 | Size limit | Works around it (chunks ≤ limit) | Not bound by it |
 | Backend | The OS credential store | An app-data file, DPAPI-encrypted |
 | Syncs across devices | Yes (with the credential store) | No |
-| Atomicity of a whole value | Generation-tagged; orphans possible on failure | Atomic file rename |
+| Atomicity of a whole value | Generation-tagged; orphans from failed saves and from successful replacements | Atomic file rename |
 | Extra reads on load | One per chunk | One file read |
 | Key exposure | Key in the credential target name | Key hashed into the file name (unkeyed) |
 | Platform | Any (wraps any store) | Windows only |
 
-The CI run records which the measured limit is and whether both workarounds
-round-trip a realistic state; the recommendation weighs them with that evidence.
+The CI run records the measured limit (the size-limit test prints it; the step
+now runs with `-- --nocapture` so the log carries it) and whether both
+workarounds round-trip a realistic state; both did on run 52170461677 (head
+`4fa3ecd`), and the recommendation weighs them with that evidence.
 
 ## License, maintenance, MSRV, build time, binary size
 
@@ -352,16 +401,16 @@ Reasons this is conditional, not a plain adopt:
 
 - iOS and Android are not verified; an official default store must work on the
   platforms NativeOIDC targets.
-- The Windows results are pending CI.
 - Packaging across four platform channels (#64) is non-trivial.
-- A production adapter needs orphan cleanup for chunking, a per-key lock
-  decision, and a license/dependency review.
+- A production adapter must reclaim the chunking orphans — including the ones a
+  successful replacement leaves behind — with a retry path, decide the per-key
+  lock and cross-instance question, and complete a license/dependency review.
 
-If the follow-up verification (below) confirms iOS and Android and the Windows
-CI run passes, "adopt with workarounds" firms up into an implementation
-decision. If iOS or Android cannot be made to work acceptably, the recommendation
-falls back to "use another approach" (hosts keep supplying their own stores,
-which #489 already supports).
+If the follow-up verification (below) confirms iOS and Android, "adopt with
+workarounds" firms up into an implementation decision; the Windows CI results
+already support it. If iOS or Android cannot be made to work acceptably, the
+recommendation falls back to "use another approach" (hosts keep supplying their
+own stores, which #489 already supports).
 
 ## Follow-up
 
@@ -370,7 +419,9 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
 
 - Finish verification on iOS (Protected Data) and Android (Keystore) with real
   device/emulator harnesses, and record the results.
-- Decide the chunking orphan-cleanup and per-key locking design for production.
+- Reclaim the chunking orphans — failed, abandoned, and left by successful
+  replacements — with a retry path, and decide the per-key locking and
+  cross-instance design for production.
 - Decide the Windows large-value strategy (chunking vs DPAPI file) from the CI
   evidence.
 - Design the async story (the core is synchronous) for a production adapter.
@@ -383,9 +434,11 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
 
 - **iOS**: not verified (no Rust iOS harness in CI).
 - **Android**: not verified (needs an emulator and an app context).
-- **Windows**: implemented; conformance, size-limit, and workaround results
-  pending the PR's CI run. The 2560-byte limit is from the windows-sys constants
-  the store enforces; the CI `measure_limit` records the measured value.
+- **Windows measured limit**: the enforced value is `CRED_MAX_CREDENTIAL_BLOB_SIZE`
+  (2560 bytes) from the windows-sys constants; the CI `measure_limit` test
+  records the measured value, printed to the CI log by the `-- --nocapture`
+  step. The conformance, size-limit, and workaround results themselves are
+  verified (run 52170461677, head `4fa3ecd`).
 - **Build time and binary size**: coarse single-host measurements; the rlib sizes
   are not linked-binary sizes.
 - **Packaging**: an evaluation of options, not an implementation.

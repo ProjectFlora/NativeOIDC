@@ -952,6 +952,7 @@ dependencies = [
  "async-trait",
  "keyring-core",
  "native-oidc",
+ "serde_json",
  "tokio",
  "windows-native-keyring-store",
  "windows-sys 0.61.2",

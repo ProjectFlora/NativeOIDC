@@ -9,14 +9,28 @@
 //! - a failed or abandoned save leaves the previous value readable (the meta
 //!   entry still names the last completed generation);
 //! - loads read exactly one generation, never a mix;
-//! - an abandoned or failed save can leave orphan chunks behind, which no load
-//!   reads and which only a delete of the same key cleans up for its own
-//!   generation.
+//! - orphan chunks accumulate: a failed or abandoned save can leave the chunks
+//!   of its unfinished generation behind, and a successful replacement
+//!   overwrites the meta entry, orphaning the previous generation's chunks
+//!   even though the save succeeded. No load reads the orphans, and a delete
+//!   of the same key removes only the generation the meta entry names, so
+//!   reclaiming them needs the earlier generations retained plus a cleanup
+//!   retry path, which a production adapter must add before adoption.
+//!
+//! The ordering guarantee has a commit boundary. While a save's meta write has
+//! not entered the inner store, dropping the caller stops it; once it has
+//! entered, the write completes regardless, and the new generation becomes
+//! visible to a later load. The contract allows this ("operations take effect
+//! in the order they started"). The conformance test
+//! `an_abandoned_save_commits_when_its_meta_write_started` holds a save at
+//! metadata publication, abandons the caller there, then loads and deletes.
 //!
 //! The cost is one meta read plus one read per chunk on load, and several
-//! writes on save. A production adapter would need orphan cleanup and a
-//! decision about the separator (the host's key must not contain `#`, or it
-//! could collide with a generated key).
+//! writes on save. A production adapter would need orphan reclamation with a
+//! retry path and a decision about the separator (the host's key must not
+//! contain `#`, or it could collide with a generated key). The lock is
+//! instance-scoped: each `SplitStateStore` serializes only its own operations,
+//! so two stores over one inner store do not sequence against each other.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -41,8 +55,9 @@ pub const DEFAULT_CHUNK_SIZE: usize = 2048;
 pub struct SplitStateStore {
     inner: Arc<dyn AuthenticationStateStore>,
     chunk_size: usize,
-    /// Serializes operations so that a delete always sees the meta entry of
-    /// the last completed save.
+    /// Serializes this instance's operations so that a delete always sees the
+    /// meta entry of the last completed save. Instance-scoped: two
+    /// `SplitStateStore`s over one inner store do not share it.
     lock: Mutex<()>,
     /// Makes generation tags unique within a process; combined with the
     /// start time, collisions across processes do not occur in practice.

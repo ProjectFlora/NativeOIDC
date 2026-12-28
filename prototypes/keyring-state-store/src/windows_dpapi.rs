@@ -13,7 +13,8 @@
 //! - anything running as the same user can read the file, exactly as with
 //!   Credential Manager;
 //! - a write replaces the file atomically (temp file, then rename), so a
-//!   failed save leaves the previous value readable.
+//!   failed save leaves the previous value readable, and a temp file left by
+//!   a failed write or rename is removed.
 //!
 //! The host's key is hashed into the file name, because it is opaque and could
 //! contain characters no file name accepts. The hash is not keyed, so the file
@@ -157,8 +158,14 @@ impl AuthenticationStateStore for DpapiFileStore {
             let encrypted = protect(&value)?;
             let tmp = path.with_extension("bin.tmp");
             // Write the temp file first: a failed write leaves the previous
-            // file unchanged. The rename replaces it atomically.
-            std::fs::write(&tmp, &encrypted).map_err(|_| StoreError::Other)?;
+            // file unchanged. The rename replaces it atomically. A write can
+            // fail after creating the temp file (or after writing only part
+            // of the blob), so both failures remove the temp file; the error
+            // carries no stored value.
+            if std::fs::write(&tmp, &encrypted).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(StoreError::Other);
+            }
             match std::fs::rename(&tmp, &path) {
                 Ok(()) => Ok(()),
                 Err(_) => {
@@ -183,5 +190,45 @@ impl AuthenticationStateStore for DpapiFileStore {
             }
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A save whose temp write fails reports `StoreError::Other` and leaves
+    /// the previous value readable. Blocking the temp path with a directory
+    /// makes the write fail before the rename; a real partial-write failure
+    /// cannot be forced deterministically in CI, but the same cleanup removes
+    /// the partial temp file the failure would leave behind.
+    #[tokio::test]
+    async fn a_failed_temp_write_leaves_the_previous_value_readable() {
+        let dir = std::env::temp_dir().join(format!(
+            "native-oidc-dpapi-write-failure-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = DpapiFileStore::new(dir.clone()).expect("the DPAPI store constructs");
+        let key = "dpapi.write-failure";
+        store
+            .save(key, "first")
+            .await
+            .expect("the first save succeeds");
+        // Block the temp path so the next save's temp write fails.
+        let tmp = store.file_for(key).with_extension("bin.tmp");
+        std::fs::create_dir(&tmp).expect("the temp path blocks");
+        assert_eq!(store.save(key, "second").await, Err(StoreError::Other));
+        // The failed save left the previous value readable.
+        assert_eq!(
+            store.load(key).await.expect("load").as_deref(),
+            Some("first")
+        );
+        store.delete(key).await.expect("delete");
+        std::fs::remove_dir(&tmp).expect("the blocked temp path removes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
