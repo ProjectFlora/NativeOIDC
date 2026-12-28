@@ -163,10 +163,12 @@ impl AuthenticationStateStore for KeyringStateStore {
 /// its place in the queue until it completes, even when the caller abandons
 /// the future: an abandoned save still finishes its write before a later
 /// operation on the same store can start. A future dropped before it acquires
-/// the lock never starts its operation, which the contract also allows. Once
-/// the work has entered the blocking task, dropping the caller cannot stop it:
-/// the write still completes and is visible to later operations. The contract
-/// allows this commit boundary.
+/// the lock never starts its operation, which the contract also allows. The
+/// commit boundary is submission to the blocking pool: once `spawn_blocking`
+/// has queued the task, dropping the caller cannot stop the work — the task
+/// runs even when the caller was cancelled before the task started, so the
+/// write still completes and is visible to later operations. The contract
+/// allows this.
 pub(crate) async fn run_ordered<F, R>(lock: &Arc<Mutex<()>>, work: F) -> Result<R, StoreError>
 where
     F: FnOnce() -> Result<R, StoreError> + Send + 'static,

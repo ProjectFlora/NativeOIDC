@@ -31,8 +31,8 @@ Evidence that counts here:
 - the crates' published metadata (version, license, MSRV, download counts) from
   crates.io;
 - local commands run for this evaluation, listed above;
-- CI results for the Windows runner, cited by run (run 52170461677, head
-  `4fa3ecd`, for the results below).
+- CI results for the Windows runner, cited by run (run 52195333014, head
+  `0785641`, for the results below).
 
 AI-generated text, including this document's drafting, is not evidence of
 behavior. A platform whose tests did not run on a real store is marked **not
@@ -49,10 +49,11 @@ verified**, per the issue's acceptance criteria.
   including the abandoned-save ordering check.
 - **Windows is implemented and verified in CI.** The Credential
   Manager store enforces a 2560-byte per-credential limit, which a realistic
-  OIDC state exceeds. Two workarounds are implemented (chunking, DPAPI file) and
+  OIDC state exceeds; the CI measurement records the adapter accepting at
+  most 2560 bytes. Two workarounds are implemented (chunking, DPAPI file) and
   verified by `tests/size_limit.rs` on the `windows_core` CI job: the
   conformance suite, the size-limit measurement, and both workaround round
-  trips passed on run 52170461677 (see [Windows](#windows--verified-in-ci)).
+  trips passed on run 52195333014 (see [Windows](#windows--verified-in-ci)).
 - **iOS and Android are not verified.** No harness exists in this repository's
   CI for a Rust build on an iOS device/simulator or an Android emulator with an
   app context. The stores exist and their configuration is documented below.
@@ -114,15 +115,20 @@ delete can acquire the lock, so the entry does not resurrect. A future dropped
 before it acquires the lock never starts its operation, which the contract also
 allows.
 
-The guarantee has a commit boundary. While a save's write has not entered the
-blocking task, dropping the caller stops it; once it has entered, the task
-completes regardless. For `SplitStateStore` the boundary is the meta write: an
-abandoned save whose meta write started commits its generation, and a later
-load reads it. The contract allows both cases ("operations take effect in the
-order they started"). The test
-`an_abandoned_save_commits_when_its_meta_write_started` holds a save at
-metadata publication over a gated blocking inner store, abandons the caller
-there, then loads and deletes.
+The guarantee has a commit boundary at submission to the blocking pool. A
+future dropped while its write waits for the lock never submits the write. Once
+the write is submitted, the task completes regardless: `spawn_blocking` runs it
+even when the caller was cancelled before the task started, so neither a queued
+nor a running write is stopped by the caller's drop. For `SplitStateStore` the
+boundary is the meta write: an abandoned save whose meta write was submitted
+commits its generation, and a later load reads it. The contract allows both
+cases ("operations take effect in the order they started"). Two tests cover
+this over a gated blocking inner store that mirrors the adapter's ordering:
+`an_abandoned_save_commits_when_its_meta_write_started` abandons the caller at
+metadata publication, then loads and deletes the committed generation, and
+`a_followup_started_during_a_gated_meta_write_is_ordered_behind_it` starts a
+delete while the write is still gated and verifies the follow-up takes effect
+after it, so the entry does not resurrect.
 
 Each store instance owns its own mutex, so the ordering is per instance: two
 instances addressing the same service and key do not share the gate, and
@@ -195,21 +201,22 @@ CI job (the new step "Test the keyring-core state store prototype (Issue #493)")
   comparison (below).
 
 **Verified on the `windows_core` job.** Run
-[52170461677](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52170461677)
+[52195333014](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52195333014)
 (job
-[161324233995](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52170461677/job/161324233995))
-on head `4fa3ecd` passed all 11 prototype tests: the 2 library unit tests, the
-5-test conformance suite including the Credential Manager conformance, and the
-4 size-limit tests (the limit measurement, single-entry rejection, and both
-workaround round trips).
+[161416922906](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52195333014/job/161416922906))
+on head `0785641` passed all 14 prototype tests: the 3 library unit tests (the
+2 error-mapping tests and the DPAPI temp-write test), the 6-test conformance
+suite including the Credential Manager conformance, and the 5 size-limit tests
+(the limit measurement, single-entry rejection, and both workaround round
+trips).
 
-The size-limit test prints the measured secret limit, but cargo captures a
-passing test's stdout, so the run above does not record the value. The CI step
-now runs the prototype tests with `-- --nocapture`, so the measured limit
-appears in the log of the run after this change; until that run is cited here,
-the enforced value is the record: the store validates against
-`CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560 bytes) before writing, and the test
-requires the measured limit to be bounded and to reject one byte more.
+The CI step runs the prototype tests with `-- --nocapture`, so the size-limit
+test's measurement reaches the log: run 52195333014 records `measured
+Credential Manager secret limit: 2560 bytes`. That is the maximum secret the
+adapter under test accepts: the store validates against
+`CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560 bytes) before writing, so the adapter's
+own size check bounds the measurement. The test requires the measured limit to
+be bounded and to reject one byte more.
 
 The local environment is macOS, and a Windows cross-check could not type-check the
 Windows-only code because the `ring` dependency (transitive from `native-oidc`)
@@ -282,9 +289,9 @@ Verified on macOS and in the mock tests:
 `the_split_store_keeps_the_previous_value_when_a_save_fails` confirms a failed
 save keeps the previous value. The Windows run
 (`the_split_store_stores_a_realistic_state_above_the_limit`) stores a realistic
-state above the limit across chunks and reads it back unchanged (run 52170461677,
-head `4fa3ecd`; the run after the fixture change to the exact persisted
-`AuthenticationState` shape re-verifies it).
+state above the limit across chunks and reads it back unchanged (run 52195333014,
+head `0785641`, with the fixture at the exact persisted `AuthenticationState`
+shape).
 
 Costs and limits: one meta read plus one read per chunk on load, several writes
 on save; the host key must not contain `#` (the generated-key separator). The
@@ -315,7 +322,7 @@ can read it, exactly as with Credential Manager. The opaque key is hashed into
 the file name with an unkeyed hash, so the file name leaks which keys an app uses
 (the content stays protected). `the_dpapi_file_store_stores_a_realistic_state_above_the_limit`
 checks the round trip and that the file on disk does not contain the plaintext
-(run 52170461677, head `4fa3ecd`).
+(run 52195333014, head `0785641`).
 
 ### Comparison
 
@@ -329,10 +336,11 @@ checks the round trip and that the file on disk does not contain the plaintext
 | Key exposure | Key in the credential target name | Key hashed into the file name (unkeyed) |
 | Platform | Any (wraps any store) | Windows only |
 
-The CI run records the measured limit (the size-limit test prints it; the step
-now runs with `-- --nocapture` so the log carries it) and whether both
-workarounds round-trip a realistic state; both did on run 52170461677 (head
-`4fa3ecd`), and the recommendation weighs them with that evidence.
+The CI run records the measured limit (the size-limit test prints it, and the
+step runs with `-- --nocapture` so the log carries it: 2560 bytes on run
+52195333014) and whether both workarounds round-trip a realistic state; both
+did on that run (head `0785641`), and the recommendation weighs them with that
+evidence.
 
 ## License, maintenance, MSRV, build time, binary size
 
@@ -434,11 +442,13 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
 
 - **iOS**: not verified (no Rust iOS harness in CI).
 - **Android**: not verified (needs an emulator and an app context).
-- **Windows measured limit**: the enforced value is `CRED_MAX_CREDENTIAL_BLOB_SIZE`
-  (2560 bytes) from the windows-sys constants; the CI `measure_limit` test
-  records the measured value, printed to the CI log by the `-- --nocapture`
-  step. The conformance, size-limit, and workaround results themselves are
-  verified (run 52170461677, head `4fa3ecd`).
+- **Windows measured limit**: recorded. The `measure_limit` test measured the
+  largest accepted secret at 2560 bytes (run 52195333014, head `0785641`; the
+  log line is cited in [Windows](#windows--verified-in-ci)). This equals the
+  enforced `CRED_MAX_CREDENTIAL_BLOB_SIZE` — the adapter's own size check
+  bounds the measurement — and the test requires the measured limit to be
+  bounded and to reject one byte more. The conformance, size-limit, and
+  workaround results are verified on the same run.
 - **Build time and binary size**: coarse single-host measurements; the rlib sizes
   are not linked-binary sizes.
 - **Packaging**: an evaluation of options, not an implementation.

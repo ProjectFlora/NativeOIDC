@@ -21,7 +21,7 @@
 //! name itself leaks which keys an app uses; the content stays protected.
 
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -132,6 +132,34 @@ fn unprotect(data: &[u8]) -> Result<Vec<u8>, StoreError> {
     Ok(result)
 }
 
+/// Writes `encrypted` to the temp file `tmp`.
+///
+/// A write can fail after creating the temp file or after writing only part
+/// of the blob (an interrupted write, a full disk); `save` removes the temp
+/// file on either failure. In `cfg(test)` builds, a `partial-write-fail`
+/// marker file in the temp file's directory makes the write write a prefix of
+/// the blob and then fail — the partial-write failure the filesystem cannot
+/// be made to produce deterministically. The marker is per directory, so
+/// concurrent tests do not interfere; the production path is `std::fs::write`.
+fn write_temp(tmp: &Path, encrypted: &[u8]) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        if let Some(dir) = tmp.parent() {
+            if dir.join("partial-write-fail").exists() {
+                use std::io::Write;
+                let mut file = std::fs::File::create(tmp)?;
+                let prefix_len = encrypted.len() / 2;
+                file.write_all(&encrypted[..prefix_len])?;
+                // The file stays on disk with its partial content, as an
+                // interrupted writer would leave it.
+                drop(file);
+                return Err(std::io::Error::other("simulated partial write"));
+            }
+        }
+    }
+    std::fs::write(tmp, encrypted)
+}
+
 #[async_trait]
 impl AuthenticationStateStore for DpapiFileStore {
     async fn load(&self, key: &str) -> Result<Option<String>, StoreError> {
@@ -162,7 +190,7 @@ impl AuthenticationStateStore for DpapiFileStore {
             // fail after creating the temp file (or after writing only part
             // of the blob), so both failures remove the temp file; the error
             // carries no stored value.
-            if std::fs::write(&tmp, &encrypted).is_err() {
+            if write_temp(&tmp, &encrypted).is_err() {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(StoreError::Other);
             }
@@ -199,9 +227,8 @@ mod tests {
 
     /// A save whose temp write fails reports `StoreError::Other` and leaves
     /// the previous value readable. Blocking the temp path with a directory
-    /// makes the write fail before the rename; a real partial-write failure
-    /// cannot be forced deterministically in CI, but the same cleanup removes
-    /// the partial temp file the failure would leave behind.
+    /// makes the write fail before it creates a file; the test below covers
+    /// the partial-write failure that the same cleanup removes.
     #[tokio::test]
     async fn a_failed_temp_write_leaves_the_previous_value_readable() {
         let dir = std::env::temp_dir().join(format!(
@@ -229,6 +256,52 @@ mod tests {
         );
         store.delete(key).await.expect("delete");
         std::fs::remove_dir(&tmp).expect("the blocked temp path removes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save whose temp write fails after writing part of the blob removes
+    /// the partial temp file and leaves the previous value readable. The
+    /// directory-blocked test above fails before a temp file exists, so it
+    /// does not exercise the cleanup; the `write_temp` test hook (a
+    /// `partial-write-fail` marker in the store directory) makes the write
+    /// fail with a partial file on disk. Without the cleanup call this test
+    /// fails on the removed temp file.
+    #[tokio::test]
+    async fn a_partially_written_temp_file_is_removed() {
+        let dir = std::env::temp_dir().join(format!(
+            "native-oidc-dpapi-partial-write-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = DpapiFileStore::new(dir.clone()).expect("the DPAPI store constructs");
+        let key = "dpapi.partial-write";
+        store
+            .save(key, "first")
+            .await
+            .expect("the first save succeeds");
+
+        // The marker makes the next save's temp write fail after a prefix.
+        let marker = dir.join("partial-write-fail");
+        std::fs::write(&marker, b"").expect("the hook marker writes");
+        let failed = store.save(key, "second").await;
+        std::fs::remove_file(&marker).expect("the hook marker removes");
+
+        assert_eq!(failed, Err(StoreError::Other));
+        // The partial temp file is gone and the previous value is readable.
+        let tmp = store.file_for(key).with_extension("bin.tmp");
+        assert!(
+            !tmp.exists(),
+            "the partial temp file must be removed, got {:?}",
+            tmp
+        );
+        assert_eq!(
+            store.load(key).await.expect("load").as_deref(),
+            Some("first")
+        );
+        store.delete(key).await.expect("delete");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

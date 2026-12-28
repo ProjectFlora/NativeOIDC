@@ -47,9 +47,14 @@ real credential store of the account the test runs under.
 
 ## Known limits of the prototype
 
-- `SplitStateStore` can leave orphan chunks after a failed or abandoned save;
-  no load reads them, but nothing reclaims them except a delete of the same
-  key. The host's key must not contain `#`, or it could collide with a
+- `SplitStateStore` can leave orphan chunks: a failed or abandoned save leaves
+  the chunks of its unfinished generation behind, and a successful replacement
+  overwrites the meta entry, orphaning the previous generation's chunks even
+  though the save succeeded. No load reads them, and a delete of the same key
+  removes only the generation the meta entry names, so reclaiming them needs
+  the earlier generations retained plus a cleanup retry path — deferred for
+  this prototype and a requirement before adoption, as the evaluation report
+  records. The host's key must not contain `#`, or it could collide with a
   generated key.
 - `DpapiFileStore` hashes the opaque key into the file name with an unkeyed
   hash, so the file name leaks which keys an app uses (the content stays

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use keyring_core::CredentialStore;
 use keyring_state_store_prototype::{split::SplitStateStore, KeyringStateStore, DEFAULT_SERVICE};
@@ -130,10 +130,21 @@ enum GateState {
     Released,
 }
 
-/// An inner store that runs each save on a blocking task, like the prototype's
-/// adapter, and holds the second save of one key until the test releases it.
-/// It models the commit boundary of an abandoned save: once the write has
-/// entered the blocking task, dropping the caller cannot stop it.
+/// How long the gated blocking task waits for the release before proceeding
+/// anyway. The bound exists so that a test which fails before releasing still
+/// lets the task finish and the runtime tear down.
+const GATE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// An inner store that mirrors the prototype adapter's ordering and holds one
+/// write at metadata publication until the test releases it.
+///
+/// Like `run_ordered` in `src/lib.rs`, every operation acquires one ordering
+/// mutex in the async context and moves the owned guard into its blocking
+/// task: an operation keeps its place until its work finishes even when the
+/// caller drops its future, and a later operation waits behind it. The gated
+/// save's task holds the ordering mutex while it waits for the release, so
+/// the gate sits under the actual ordering path. The `waiting` counter lets a
+/// test observe an operation queued behind the gated write.
 struct GatedBlockingInner {
     entries: Arc<Mutex<HashMap<String, String>>>,
     /// The key whose second save is gated (the split store's meta entry).
@@ -142,6 +153,10 @@ struct GatedBlockingInner {
     gated_count: AtomicUsize,
     gate: Arc<Mutex<GateState>>,
     released: Arc<Condvar>,
+    /// The ordering mutex, held as the prototype adapter holds it.
+    lock: Arc<tokio::sync::Mutex<()>>,
+    /// Operations waiting for the ordering mutex.
+    waiting: AtomicUsize,
 }
 
 impl GatedBlockingInner {
@@ -152,6 +167,8 @@ impl GatedBlockingInner {
             gated_count: AtomicUsize::new(0),
             gate: Arc::new(Mutex::new(GateState::Pending)),
             released: Arc::new(Condvar::new()),
+            lock: Arc::new(tokio::sync::Mutex::new(())),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -170,23 +187,49 @@ impl GatedBlockingInner {
             .cloned()
     }
 
+    /// How many operations wait for the ordering mutex, so a test can observe
+    /// a follow-up queued behind the gated write.
+    fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
+    }
+
     /// Lets the gated blocking task finish its write.
     fn release(&self) {
         let mut gate = self.gate.lock().expect("the gate locks");
         *gate = GateState::Released;
         self.released.notify_all();
     }
+
+    /// Mirrors `run_ordered` in `src/lib.rs`: the operation acquires the
+    /// ordering mutex in the async context, the owned guard moves into the
+    /// blocking task, and the work runs there. The operation keeps its place
+    /// in the ordering until the work finishes, even when the caller drops
+    /// its future.
+    async fn ordered<R>(
+        &self,
+        work: impl FnOnce() -> Result<R, StoreError> + Send + 'static,
+    ) -> Result<R, StoreError>
+    where
+        R: Send + 'static,
+    {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let guard = Arc::clone(&self.lock).lock_owned().await;
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        let handle = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            work()
+        });
+        handle.await.map_err(|_| StoreError::Other)?
+    }
 }
 
 #[async_trait::async_trait]
 impl AuthenticationStateStore for GatedBlockingInner {
     async fn load(&self, key: &str) -> Result<Option<String>, StoreError> {
-        Ok(self
-            .entries
-            .lock()
-            .expect("the entries lock")
-            .get(key)
-            .cloned())
+        let entries = Arc::clone(&self.entries);
+        let key = key.to_owned();
+        self.ordered(move || Ok(entries.lock().expect("the entries lock").get(&key).cloned()))
+            .await
     }
     async fn save(&self, key: &str, value: &str) -> Result<(), StoreError> {
         let gated = key == self.gated_key;
@@ -194,31 +237,41 @@ impl AuthenticationStateStore for GatedBlockingInner {
         // complete normally before the test abandons the second one.
         let block = gated && self.gated_count.fetch_add(1, Ordering::SeqCst) == 1;
         let entries = Arc::clone(&self.entries);
+        let value = value.to_owned();
+        let key = key.to_owned();
         let gate = if block {
             Some((Arc::clone(&self.gate), Arc::clone(&self.released)))
         } else {
             None
         };
-        let value = value.to_owned();
-        let key = key.to_owned();
-        // Like the prototype adapter: the work runs on a blocking task, so
-        // dropping this future cannot stop the task once it started.
-        let handle = tokio::task::spawn_blocking(move || {
+        // Like the prototype adapter: the work runs on a blocking task that
+        // holds the ordering mutex, so dropping the caller cannot stop the
+        // task once it is queued, and a later operation waits behind it.
+        self.ordered(move || {
             if let Some((gate, released)) = gate {
                 let mut state = gate.lock().expect("the gate locks");
                 *state = GateState::Entered;
-                while *state != GateState::Released {
-                    state = released.wait(state).expect("the gate wait");
+                let deadline = Instant::now() + GATE_TIMEOUT;
+                while *state != GateState::Released && Instant::now() < deadline {
+                    state = released
+                        .wait_timeout(state, Duration::from_millis(50))
+                        .expect("the gate wait")
+                        .0;
                 }
             }
             entries.lock().expect("the entries lock").insert(key, value);
             Ok(())
-        });
-        handle.await.map_err(|_| StoreError::Other)?
+        })
+        .await
     }
     async fn delete(&self, key: &str) -> Result<(), StoreError> {
-        self.entries.lock().expect("the entries lock").remove(key);
-        Ok(())
+        let entries = Arc::clone(&self.entries);
+        let key = key.to_owned();
+        self.ordered(move || {
+            entries.lock().expect("the entries lock").remove(&key);
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -234,12 +287,13 @@ async fn wait_for(what: &str, mut pred: impl FnMut() -> bool) {
     }
 }
 
-/// The commit boundary of an abandoned save: once the split store's meta write
-/// has entered the inner store's blocking task, dropping the caller does not
-/// stop it — the new generation commits, a later load reads it, and a delete
-/// still removes it. The contract allows this ("operations take effect in the
-/// order they started"); a save abandoned before its meta write starts never
-/// commits, which the first-chunk failure test above covers.
+/// The commit boundary of an abandoned save: once the split store's meta
+/// write is submitted to the inner store's blocking pool, dropping the caller
+/// does not stop it — `spawn_blocking` runs the task even when the caller was
+/// cancelled, so the new generation commits, a later load reads it, and a
+/// delete still removes it. The contract allows this ("operations take effect
+/// in the order they started"); a save abandoned before its meta write is
+/// submitted never commits, which the first-chunk failure test above covers.
 #[tokio::test]
 async fn an_abandoned_save_commits_when_its_meta_write_started() {
     // The split store writes its meta entry as "state#meta".
@@ -260,7 +314,7 @@ async fn an_abandoned_save_commits_when_its_meta_write_started() {
         .expect("the first save wrote the meta entry");
 
     // Start the replacement and abandon the caller once the meta write has
-    // entered the blocking task.
+    // entered the blocking task, gated and holding the ordering mutex.
     let big = "x".repeat(5000);
     let big_for_caller = big.clone();
     let store_for_caller = Arc::clone(&store);
@@ -269,6 +323,10 @@ async fn an_abandoned_save_commits_when_its_meta_write_started() {
     });
     wait_for("the gated meta write to start", || inner.has_entered()).await;
     caller.abort();
+    let join = caller
+        .await
+        .expect_err("the aborted caller must not complete");
+    assert!(join.is_cancelled(), "the caller must be cancelled");
 
     // The abandoned write completes anyway and commits its generation: the
     // meta entry moves to the abandoned save's tag.
@@ -284,6 +342,59 @@ async fn an_abandoned_save_commits_when_its_meta_write_started() {
         Some(big.as_str())
     );
     store.delete("state").await.expect("delete");
+    assert_eq!(store.load("state").await.expect("load"), None);
+}
+
+/// A follow-up issued while an abandoned save's meta write is gated is
+/// ordered behind it: the gated task holds the ordering mutex, so the
+/// follow-up's operations wait for the write to finish before they take
+/// effect. The delete then reads the committed generation and removes it —
+/// the entry does not resurrect. Without the ordering, the delete could run
+/// against the previous generation while the gated write is still in flight,
+/// and the committed generation would survive the delete.
+#[tokio::test]
+async fn a_followup_started_during_a_gated_meta_write_is_ordered_behind_it() {
+    let inner = Arc::new(GatedBlockingInner::new("state#meta"));
+    let inner_dyn: Arc<dyn AuthenticationStateStore> = inner.clone();
+    let store = Arc::new(SplitStateStore::new(inner_dyn, 64).expect("the split store constructs"));
+
+    store
+        .save("state", "first")
+        .await
+        .expect("the first save succeeds");
+
+    // Start the replacement and abandon the caller once its meta write is
+    // gated inside the blocking task, holding the ordering mutex.
+    let store_for_caller = Arc::clone(&store);
+    let caller = tokio::spawn(async move {
+        let _ = store_for_caller.save("state", &"x".repeat(5000)).await;
+    });
+    wait_for("the gated meta write to start", || inner.has_entered()).await;
+    caller.abort();
+    let join = caller
+        .await
+        .expect_err("the aborted caller must not complete");
+    assert!(join.is_cancelled(), "the caller must be cancelled");
+
+    // Start a delete while the write is still gated, and wait until it
+    // queues behind the ordering mutex the gated task holds.
+    let store_for_followup = Arc::clone(&store);
+    let followup = tokio::spawn(async move { store_for_followup.delete("state").await });
+    wait_for("the follow-up to queue behind the gated write", || {
+        inner.waiting() >= 1
+    })
+    .await;
+
+    // Release the gate: the abandoned write commits its generation, then the
+    // follow-up's delete proceeds against the committed generation.
+    inner.release();
+    followup
+        .await
+        .expect("the follow-up task completes")
+        .expect("the follow-up delete succeeds");
+
+    // The delete removed the committed generation: the entry is gone and
+    // does not resurrect.
     assert_eq!(store.load("state").await.expect("load"), None);
 }
 

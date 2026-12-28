@@ -17,13 +17,19 @@
 //!   reclaiming them needs the earlier generations retained plus a cleanup
 //!   retry path, which a production adapter must add before adoption.
 //!
-//! The ordering guarantee has a commit boundary. While a save's meta write has
-//! not entered the inner store, dropping the caller stops it; once it has
-//! entered, the write completes regardless, and the new generation becomes
-//! visible to a later load. The contract allows this ("operations take effect
-//! in the order they started"). The conformance test
-//! `an_abandoned_save_commits_when_its_meta_write_started` holds a save at
-//! metadata publication, abandons the caller there, then loads and deletes.
+//! The ordering guarantee has a commit boundary at submission to the inner
+//! store's blocking pool. A future dropped while its meta write waits for the
+//! inner store never submits the write. Once the write is submitted, the task
+//! completes regardless — `spawn_blocking` runs it even when the caller was
+//! cancelled before the task started — and the new generation becomes visible
+//! to a later load. The contract allows this ("operations take effect in the
+//! order they started"). Two conformance tests cover this over a gated
+//! blocking inner store:
+//! `an_abandoned_save_commits_when_its_meta_write_started` abandons the caller
+//! at metadata publication, then loads and deletes the committed generation;
+//! `a_followup_started_during_a_gated_meta_write_is_ordered_behind_it` starts
+//! a delete while the write is still gated and verifies the follow-up takes
+//! effect after it.
 //!
 //! The cost is one meta read plus one read per chunk on load, and several
 //! writes on save. A production adapter would need orphan reclamation with a
