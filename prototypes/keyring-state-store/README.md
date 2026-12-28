@@ -53,9 +53,11 @@ real credential store of the account the test runs under.
   though the save succeeded. No load reads them, and a delete of the same key
   removes only the generation the meta entry names, so reclaiming them needs
   the earlier generations retained plus a cleanup retry path — deferred for
-  this prototype and a requirement before adoption, as the evaluation report
-  records. The host's key must not contain `#`, or it could collide with a
-  generated key.
+  this prototype, with the maintainer's confirmation of the deferral recorded
+  in [Issue #493](https://github.com/ProjectFlora/NativeOIDC/issues/493#issuecomment-8147982963),
+  and reclamation with a retry path a requirement before adoption, tracked in
+  [Issue #501](https://github.com/ProjectFlora/NativeOIDC/issues/501). The
+  host's key must not contain `#`, or it could collide with a generated key.
 - `DpapiFileStore` hashes the opaque key into the file name with an unkeyed
   hash, so the file name leaks which keys an app uses (the content stays
   protected). DPAPI protects per-user on one machine; the file does not sync or

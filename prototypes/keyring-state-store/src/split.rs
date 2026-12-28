@@ -23,8 +23,9 @@
 //! completes regardless — `spawn_blocking` runs it even when the caller was
 //! cancelled before the task started — and the new generation becomes visible
 //! to a later load. The contract allows this ("operations take effect in the
-//! order they started"). Two conformance tests cover this over a gated
-//! blocking inner store:
+//! order they started"). Two unit tests in the crate's `ordering_tests`
+//! module cover this over a gated inner store that runs its operations
+//! through the production ordering helper:
 //! `an_abandoned_save_commits_when_its_meta_write_started` abandons the caller
 //! at metadata publication, then loads and deletes the committed generation;
 //! `a_followup_started_during_a_gated_meta_write_is_ordered_behind_it` starts

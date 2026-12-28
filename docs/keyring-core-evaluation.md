@@ -123,7 +123,8 @@ nor a running write is stopped by the caller's drop. For `SplitStateStore` the
 boundary is the meta write: an abandoned save whose meta write was submitted
 commits its generation, and a later load reads it. The contract allows both
 cases ("operations take effect in the order they started"). Two tests cover
-this over a gated blocking inner store that mirrors the adapter's ordering:
+this over a gated inner store whose operations run through the production
+ordering helper, so a regression in the helper fails them:
 `an_abandoned_save_commits_when_its_meta_write_started` abandons the caller at
 metadata publication, then loads and deletes the committed generation, and
 `a_followup_started_during_a_gated_meta_write_is_ordered_behind_it` starts a
@@ -304,7 +305,11 @@ No load reads the orphans, and a delete of the same key removes only the
 generation the meta entry names. Reclaiming them needs the earlier generations
 retained plus a cleanup retry path, which the prototype defers; reclamation with
 a retry path is a requirement before adoption (see
-[Recommendation](#recommendation) and [Follow-up](#follow-up)). These are
+[Recommendation](#recommendation) and [Follow-up](#follow-up)). The maintainer
+confirmed the deferral for the evaluation prototype on 2026-12-28
+([Issue #493 comment](https://github.com/ProjectFlora/NativeOIDC/issues/493#issuecomment-8147982963));
+the reclamation requirement is tracked in
+[#501](https://github.com/ProjectFlora/NativeOIDC/issues/501). These are
 recorded as the workaround's trade-offs.
 
 ### Workaround 2: DPAPI-protected file (`DpapiFileStore`)
@@ -411,8 +416,9 @@ Reasons this is conditional, not a plain adopt:
   platforms NativeOIDC targets.
 - Packaging across four platform channels (#64) is non-trivial.
 - A production adapter must reclaim the chunking orphans — including the ones a
-  successful replacement leaves behind — with a retry path, decide the per-key
-  lock and cross-instance question, and complete a license/dependency review.
+  successful replacement leaves behind — with a retry path ([#501](https://github.com/ProjectFlora/NativeOIDC/issues/501)),
+  decide the per-key lock and cross-instance question, and complete a
+  license/dependency review.
 
 If the follow-up verification (below) confirms iOS and Android, "adopt with
 workarounds" firms up into an implementation decision; the Windows CI results
@@ -428,8 +434,9 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
 - Finish verification on iOS (Protected Data) and Android (Keystore) with real
   device/emulator harnesses, and record the results.
 - Reclaim the chunking orphans — failed, abandoned, and left by successful
-  replacements — with a retry path, and decide the per-key locking and
-  cross-instance design for production.
+  replacements — with a retry path (tracked in
+  [#501](https://github.com/ProjectFlora/NativeOIDC/issues/501)), and decide
+  the per-key locking and cross-instance design for production.
 - Decide the Windows large-value strategy (chunking vs DPAPI file) from the CI
   evidence.
 - Design the async story (the core is synchronous) for a production adapter.

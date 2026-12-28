@@ -43,6 +43,8 @@ use keyring_core::{CredentialStore, Entry, Error as KeyringError};
 use native_oidc::{AuthenticationStateStore, StoreError};
 use tokio::sync::Mutex;
 
+#[cfg(test)]
+mod ordering_tests;
 pub mod split;
 #[cfg(windows)]
 pub mod windows_dpapi;
