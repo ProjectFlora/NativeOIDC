@@ -386,9 +386,12 @@ class StateStoreTest {
             // A sign-out that begins while the abandoned save's callback is
             // still gated must stay effective: the session waits for the save's
             // operation, and the per-key serializing store applies the delete
-            // after the abandoned write, so the entry ends up absent. A
-            // regression that lets the abandoned write overtake the delete
-            // leaves the entry present, which the final assertion catches.
+            // after the abandoned write, so the entry ends up absent. The test
+            // observes the sign-out reach the signed-out state while the gate
+            // is still held — the callback can still write — and checks the
+            // store's event order, so a scheduling slip that runs the sign-out
+            // only after the release cannot pass: the mutex alone enforcing
+            // the final absence no longer satisfies it.
             val store = SerializingGatedSaveStore()
             val state = state()
             val session = FfiStoredSession.create(store, "account", state)
@@ -402,7 +405,8 @@ class StateStoreTest {
 
                 // Cancel the calling coroutine while the store callback is
                 // suspended, and wait for the call to finish before the
-                // sign-out: the cancellation must not strand it.
+                // sign-out: the cancellation must not strand it. The callback
+                // stays gated until the test releases it, and can still write.
                 save.cancel()
                 withTimeout(TIMEOUT_MS) { save.join() }
                 assertTrue(
@@ -418,6 +422,26 @@ class StateStoreTest {
                         signOut = runCatching { session.signOut() }
                     }
 
+                // The sign-out drops the session state at once and then waits
+                // for the save. Observe that it reaches the signed-out state
+                // while the gate is still held, with a bounded wait: only the
+                // sign-out clears the state, so observing it proves the
+                // sign-out ran while the abandoned callback could still write.
+                withTimeout(TIMEOUT_MS) {
+                    while (true) {
+                        try {
+                            session.tokenResponse()
+                        } catch (error: FfiStoredSessionException.SignedOut) {
+                            break
+                        }
+                        delay(10)
+                    }
+                }
+                assertFalse(
+                    "the save settled before the sign-out reached the signed-out state",
+                    store.settled.isCompleted,
+                )
+
                 // Release the gate and wait for the callback's settlement and
                 // the sign-out, each with a deadline.
                 store.release.complete(Unit)
@@ -428,8 +452,10 @@ class StateStoreTest {
                     signOut?.isSuccess == true,
                 )
 
-                // Both operations settled: the delete came last, so the entry
-                // is absent whether or not the abandoned write landed.
+                // The store applied the delete after the save's operation
+                // settled, and the entry ends up absent whether or not the
+                // abandoned write landed.
+                assertEquals(listOf("save", "delete"), store.recordedEvents)
                 assertNull(store.load("account"))
             } finally {
                 // Release the gate during cleanup, so a failed wait above
@@ -530,7 +556,9 @@ private class GatedSaveStore : NativeAuthenticationStateStore {
  * [release] to let it finish, and [settled] once the save call has fully
  * returned — whether its write landed or the callback was cancelled. A test
  * can therefore wait for the callback's settlement instead of guessing with a
- * fixed delay.
+ * fixed delay. It also records the order in which the calls settled or took
+ * effect ([events]), so a test can verify the store applied them in start
+ * order instead of relying on the final state alone.
  */
 private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     /** Completed when a save waits inside the store for the release. */
@@ -545,6 +573,20 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     private val guard = Any()
     private val locks = mutableMapOf<String, Mutex>()
     private val entries = mutableMapOf<String, String>()
+
+    // The order in which the calls settled or took effect, recorded under the
+    // same lock that guards the maps. A save records when its operation has
+    // settled — the write landed, or the callback was cancelled while
+    // suspended — and a delete records once it has removed the entry.
+    private val events = mutableListOf<String>()
+
+    /** The recorded store events, in order. */
+    val recordedEvents: List<String>
+        get() = synchronized(guard) { events.toList() }
+
+    private fun record(event: String) {
+        synchronized(guard) { events.add(event) }
+    }
 
     private fun lockFor(key: String): Mutex =
         synchronized(guard) { locks.getOrPut(key) { Mutex() } }
@@ -562,12 +604,16 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
                 // Settles on both outcomes: the write landed, or the callback
                 // was cancelled while suspended.
                 settled.complete(Unit)
+                record("save")
             }
         }
     }
 
     override suspend fun delete(key: String) {
-        lockFor(key).withLock { entries.remove(key) }
+        lockFor(key).withLock {
+            entries.remove(key)
+            record("delete")
+        }
     }
 }
 
