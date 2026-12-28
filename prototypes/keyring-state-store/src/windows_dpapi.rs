@@ -19,6 +19,14 @@
 //! The host's key is hashed into the file name, because it is opaque and could
 //! contain characters no file name accepts. The hash is not keyed, so the file
 //! name itself leaks which keys an app uses; the content stays protected.
+//!
+//! The store assumes exclusive ownership of its directory: the ordering lock
+//! is per instance, and the temp file path is derived from the key alone, so
+//! two instances over one directory share every temp path. One instance's
+//! rename can consume another's in-progress temp file, and its failure
+//! cleanup can remove it. A production adapter would need writer coordination
+//! over the directory and per-write unique temp paths; the prototype is used
+//! with a single instance per directory.
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -37,12 +45,21 @@ use crate::run_ordered;
 /// A state store that keeps one DPAPI-protected file per key.
 pub struct DpapiFileStore {
     directory: PathBuf,
-    /// Serializes operations so that a delete cannot race a save's rename.
+    /// Serializes this instance's operations so that a delete cannot race a
+    /// save's rename. Per instance: it does not sequence operations of other
+    /// store instances over the same directory.
     lock: Arc<Mutex<()>>,
 }
 
 impl DpapiFileStore {
     /// Creates a store rooted at `directory`, creating it when missing.
+    ///
+    /// The directory must belong to this store alone: the ordering lock is per
+    /// instance and the temp file path is derived from the key alone, so a
+    /// second instance over the same directory shares every temp path and can
+    /// rename or remove the first instance's in-progress temp file. Writer
+    /// coordination and per-write unique temp paths are requirements before
+    /// adoption (see the module documentation).
     pub fn new(directory: PathBuf) -> Result<Self, StoreError> {
         std::fs::create_dir_all(&directory).map_err(|_| StoreError::Other)?;
         Ok(Self {

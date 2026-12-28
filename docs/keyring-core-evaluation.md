@@ -325,7 +325,13 @@ Protections and their limits: only the same user on the same machine can
 unprotect the file; it does not sync or roam; anything running as the same user
 can read it, exactly as with Credential Manager. The opaque key is hashed into
 the file name with an unkeyed hash, so the file name leaks which keys an app uses
-(the content stays protected). `the_dpapi_file_store_stores_a_realistic_state_above_the_limit`
+(the content stays protected). The store also assumes a single writer per
+directory: the ordering lock is per instance and the temp file path is derived
+from the key alone, so two instances over one directory share every temp path —
+one save's rename or failure cleanup can consume or remove the other's
+in-progress temp file. Writer coordination over the directory and per-write
+unique temp paths are requirements before adoption.
+`the_dpapi_file_store_stores_a_realistic_state_above_the_limit`
 checks the round trip and that the file on disk does not contain the plaintext
 (run 52195333014, head `0785641`).
 

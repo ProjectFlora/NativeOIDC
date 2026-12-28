@@ -62,6 +62,12 @@ real credential store of the account the test runs under.
   hash, so the file name leaks which keys an app uses (the content stays
   protected). DPAPI protects per-user on one machine; the file does not sync or
   roam.
+- `DpapiFileStore` assumes a single writer per directory: its ordering lock is
+  per instance and the temp file path is derived from the key alone, so two
+  instances over one directory share every temp path — one save's rename or
+  failure cleanup can consume or remove the other's in-progress temp file.
+  Writer coordination over the directory and per-write unique temp paths are
+  requirements before adoption.
 - Android needs an initialized Android context (as the Android store crate
   documents) and could not be exercised here; the report marks it not verified.
 - iOS could not be exercised here; the report marks it not verified.

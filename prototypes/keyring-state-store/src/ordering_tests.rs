@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -34,12 +35,13 @@ enum GateState {
 /// lets the task finish and the runtime tear down.
 const GATE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long the follow-up test waits to confirm that the follow-up delete
-/// stays ordered behind the gated write. A delete that was not ordered behind
-/// the write finishes its entry removal in microseconds, so the window only
-/// needs to be long enough to catch that; on the correct path the delete
-/// cannot finish before the test releases the gate, at any speed.
-const FOLLOWUP_ORDER_WINDOW: Duration = Duration::from_millis(500);
+/// How long the follow-up test gives the delete to finish after the gate is
+/// released. The delete walks the committed generation entry by entry, and the
+/// noop waker the test polls with cannot wake a task, so the test re-polls on
+/// a short interval; the window only bounds a delete that hangs, so the test
+/// fails instead of blocking forever. On the correct path the delete finishes
+/// in well under a second.
+const FOLLOWUP_FINISH_WINDOW: Duration = Duration::from_secs(5);
 
 /// An inner store that holds one write at metadata publication until the test
 /// releases it.
@@ -226,10 +228,12 @@ async fn an_abandoned_save_commits_when_its_meta_write_started() {
 /// A follow-up issued while an abandoned save's meta write is gated is
 /// ordered behind it: the gated task holds the production ordering mutex, so
 /// the follow-up's operations wait for the write to finish before they take
-/// effect. The delete then reads the committed generation and removes it —
-/// the entry does not resurrect. Without the ordering, the delete could run
-/// against the previous generation while the gated write is still in flight,
-/// and the committed generation would survive the delete.
+/// effect. The test polls the delete future directly and observes it park at
+/// the gate, then releases the gate and drives the same future to completion:
+/// the delete reads the committed generation and removes it — the entry does
+/// not resurrect. Without the ordering, the delete could run against the
+/// previous generation while the gated write is still in flight, and the
+/// committed generation would survive the delete.
 #[tokio::test]
 async fn a_followup_started_during_a_gated_meta_write_is_ordered_behind_it() {
     let inner = Arc::new(GatedBlockingInner::new("state#meta"));
@@ -254,32 +258,46 @@ async fn a_followup_started_during_a_gated_meta_write_is_ordered_behind_it() {
         .expect_err("the aborted caller must not complete");
     assert!(join.is_cancelled(), "the caller must be cancelled");
 
-    // Start a delete while the write is still gated: through the production
-    // helper it waits behind the gated write on the same ordering mutex.
-    let store_for_followup = Arc::clone(&store);
-    let mut followup = tokio::spawn(async move { store_for_followup.delete("state").await });
+    // Start a delete while the write is still gated and poll the delete
+    // future directly, instead of spawning a task for it: the first poll must
+    // return `Pending`, which establishes that the delete reached the gate.
+    // The split store's own lock is free once the caller was cancelled, and
+    // the probe below shows the ordering mutex is held, so the only await
+    // point the delete future can park at is the ordering mutex. A delete
+    // that completed instead was never ordered behind the write.
+    let mut followup = store.delete("state");
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(
+        matches!(followup.as_mut().poll(&mut cx), Poll::Pending),
+        "the follow-up delete must wait at the gate, not complete before the release"
+    );
 
-    // Two observations confirm the ordering, both without a timing
-    // assumption on the correct path: the gated write holds the ordering
-    // mutex across the gate — an early guard release or a removed mutex would
-    // let this probe take it — and the follow-up does not finish inside the
-    // window, because a delete not ordered behind the write would complete
-    // its removal in microseconds.
+    // The gated write holds the ordering mutex across the gate: an early
+    // guard release or a removed mutex would let this probe take it.
     assert!(
         inner.lock.try_lock().is_err(),
         "the gated write must hold the ordering mutex while it is gated"
     );
-    tokio::time::timeout(FOLLOWUP_ORDER_WINDOW, &mut followup)
-        .await
-        .expect_err("the follow-up must stay ordered behind the gated write");
 
     // Release the gate: the abandoned write commits its generation, then the
-    // follow-up's delete proceeds against the committed generation.
+    // follow-up's delete proceeds against the committed generation. The noop
+    // waker cannot wake a task, so the test re-polls the same future until it
+    // completes, within the finish window.
     inner.release();
-    followup
-        .await
-        .expect("the follow-up task completes")
-        .expect("the follow-up delete succeeds");
+    let deadline = tokio::time::Instant::now() + FOLLOWUP_FINISH_WINDOW;
+    let result = loop {
+        match followup.as_mut().poll(&mut cx) {
+            Poll::Ready(result) => break result,
+            Poll::Pending => {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "the follow-up delete did not finish after the gate was released"
+                );
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+    };
+    result.expect("the follow-up delete succeeds");
 
     // The delete removed the committed generation: the entry is gone and
     // does not resurrect.
