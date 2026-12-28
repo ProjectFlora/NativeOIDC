@@ -406,6 +406,7 @@ impl AuthorizationSession {
             self.nonce.as_deref(),
             self.nonce.is_some(),
             &self.trusted_audiences,
+            None,
             &self.jwks_cache,
             transport,
             cancellation,

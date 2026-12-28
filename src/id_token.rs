@@ -46,9 +46,12 @@ pub(crate) struct IdTokenValidation<'a> {
     pub(crate) expected_nonce: Option<&'a str>,
     pub(crate) require_nonce: bool,
     pub(crate) trusted_audiences: &'a BTreeSet<String>,
+    /// Keys from [`preload_jwks`], used without consulting the cache when
+    /// they include the token's signing key.
+    pub(crate) preloaded_jwks: Option<&'a CachedJwks>,
 }
 
-struct CachedJwks {
+pub(crate) struct CachedJwks {
     expires_at: Instant,
     jwks: JwkSet,
 }
@@ -375,6 +378,9 @@ pub(crate) async fn validate_id_token(
 /// The token's `aud` must contain the client ID, and every other audience
 /// must be in `trusted_audiences` (OpenID Connect Core §3.1.3.7 item 3); a
 /// present `azp` must equal the client ID.
+///
+/// `preloaded_jwks` is the result of [`preload_jwks`] for the same
+/// `jwks_uri`, if the caller loaded the keys before the token request.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn validate_id_token_if_present(
     id_token: Option<&str>,
@@ -384,6 +390,7 @@ pub(crate) async fn validate_id_token_if_present(
     expected_nonce: Option<&str>,
     require_nonce: bool,
     trusted_audiences: &BTreeSet<String>,
+    preloaded_jwks: Option<&CachedJwks>,
     jwks_cache: &JwksCache,
     transport: &dyn HttpTransport,
     cancellation: CancellationHandle,
@@ -406,6 +413,7 @@ pub(crate) async fn validate_id_token_if_present(
             expected_nonce,
             require_nonce,
             trusted_audiences,
+            preloaded_jwks,
         },
         jwks_cache,
         transport,
@@ -461,6 +469,7 @@ async fn validate_id_token_with_clock(
         expected_nonce,
         require_nonce,
         trusted_audiences,
+        preloaded_jwks,
     } = validation;
     let header = decode_header(token)
         .map_err(|_| AuthError::InvalidIdToken("JWT header is malformed or unsupported"))?;
@@ -493,16 +502,27 @@ async fn validate_id_token_with_clock(
         }
     };
 
-    let keys = load_jwks(
-        jwks_uri,
-        jwks_cache,
-        transport,
-        cancellation,
-        header.kid.as_deref(),
-        algorithm,
-    )
-    .await?;
-    let jwk = find_jwk(&keys.jwks, header.kid.as_deref(), algorithm);
+    if cancellation.is_cancelled() {
+        return Err(AuthError::Cancelled);
+    }
+    let kid = header.kid.as_deref();
+    let loaded;
+    let keys = match preloaded_jwks.filter(|keys| may_verify(&keys.jwks, kid, algorithm)) {
+        Some(keys) => keys,
+        None => {
+            loaded = load_jwks(
+                jwks_uri,
+                jwks_cache,
+                transport,
+                cancellation,
+                kid,
+                algorithm,
+            )
+            .await?;
+            &*loaded
+        }
+    };
+    let jwk = find_jwk(&keys.jwks, kid, algorithm);
     let jwk = jwk.ok_or(AuthError::InvalidIdToken(
         "no matching trusted signing key was found",
     ))?;
@@ -619,6 +639,21 @@ async fn validate_id_token_with_clock(
     })
 }
 
+/// Loads the keys before a request that cannot be repeated, such as a refresh
+/// that consumes the refresh token, so that a JWKS failure is found first.
+///
+/// Pass the result to the validation. The cache alone does not keep it: a
+/// response may not be cacheable, and a cached set can expire meanwhile.
+pub(crate) async fn preload_jwks(
+    jwks_uri: &Url,
+    cache: &JwksCache,
+    transport: &dyn HttpTransport,
+    cancellation: CancellationHandle,
+) -> Result<Arc<CachedJwks>> {
+    // The key ID and algorithm of the coming token are not known yet.
+    load_jwks_matching(jwks_uri, cache, transport, cancellation, |_| true).await
+}
+
 async fn load_jwks(
     jwks_uri: &Url,
     cache: &JwksCache,
@@ -627,12 +662,32 @@ async fn load_jwks(
     kid: Option<&str>,
     algorithm: Algorithm,
 ) -> Result<Arc<CachedJwks>> {
+    load_jwks_matching(jwks_uri, cache, transport, cancellation, |jwks| {
+        may_verify(jwks, kid, algorithm)
+    })
+    .await
+}
+
+/// Whether to verify a token with a key set already at hand, rather than to
+/// request a newer one that may have the token's key.
+fn may_verify(jwks: &JwkSet, kid: Option<&str>, algorithm: Algorithm) -> bool {
+    kid.is_none() || find_jwk(jwks, kid, algorithm).is_some()
+}
+
+/// Returns the cached keys if they are `usable`, or requests the JWKS.
+async fn load_jwks_matching(
+    jwks_uri: &Url,
+    cache: &JwksCache,
+    transport: &dyn HttpTransport,
+    cancellation: CancellationHandle,
+    usable: impl Fn(&JwkSet) -> bool,
+) -> Result<Arc<CachedJwks>> {
     if cancellation.is_cancelled() {
         return Err(AuthError::Cancelled);
     }
     let observed = cache.get()?;
     if let Some(keys) = &observed {
-        if kid.is_none() || find_jwk(&keys.jwks, kid, algorithm).is_some() {
+        if usable(&keys.jwks) {
             return Ok(keys.clone());
         }
     }
@@ -862,7 +917,7 @@ pub(crate) mod tests {
             }
         }
 
-        fn es256(kid: &'static str) -> Self {
+        pub(crate) fn es256(kid: &'static str) -> Self {
             let rng = SystemRandom::new();
             let pkcs8 =
                 EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
@@ -1091,6 +1146,7 @@ pub(crate) mod tests {
                 expected_nonce,
                 require_nonce,
                 trusted_audiences,
+                preloaded_jwks: None,
             },
             jwks_cache,
             transport,
@@ -1117,6 +1173,7 @@ pub(crate) mod tests {
                 expected_nonce: Some("expected-nonce"),
                 require_nonce: true,
                 trusted_audiences,
+                preloaded_jwks: None,
             },
             cache,
             transport,
@@ -1248,6 +1305,7 @@ pub(crate) mod tests {
                     expected_nonce: Some("expected-nonce"),
                     require_nonce: true,
                     trusted_audiences,
+                    preloaded_jwks: None,
                 },
                 cache,
                 transport,
@@ -2119,6 +2177,52 @@ pub(crate) mod tests {
             }
             assert_eq!(transport.requests.load(Ordering::SeqCst), 2);
         }
+    }
+
+    #[tokio::test]
+    async fn preloaded_keys_are_used_after_the_cached_set_expires() {
+        let key = TestKey::es256("key");
+        let token = key.sign(claims_at(1_000_000));
+        let cache = JwksCache::default();
+        let transport =
+            ScriptedTransport::new(vec![Ok(key_response(&[&key], "max-age=300"))], false);
+        let uri = jwks_uri();
+        let preloaded = preload_jwks(&uri, &cache, &transport, CancellationHandle::new())
+            .await
+            .unwrap();
+        // The set expires between the preload and the validation.
+        *cache.0.value.lock().unwrap() = Some(Arc::new(CachedJwks {
+            expires_at: Instant::now(),
+            jwks: preloaded.jwks.clone(),
+        }));
+        assert!(cache.get().unwrap().is_none());
+
+        let trusted_audiences = BTreeSet::new();
+        let cancellation = CancellationHandle::new();
+        let validate = || {
+            validate_id_token_with_clock(
+                IdTokenValidation {
+                    token: &token,
+                    issuer: ISSUER,
+                    jwks_uri: &uri,
+                    client_id: "native-client",
+                    expected_nonce: Some("expected-nonce"),
+                    require_nonce: true,
+                    trusted_audiences: &trusted_audiences,
+                    preloaded_jwks: Some(&preloaded),
+                },
+                &cache,
+                &transport,
+                cancellation.clone(),
+                || Ok(1_000_000),
+            )
+        };
+        validate().await.unwrap();
+        assert_eq!(transport.requests.load(Ordering::SeqCst), 1);
+
+        // Cancellation applies although no request is needed.
+        cancellation.cancel();
+        assert!(matches!(validate().await, Err(AuthError::Cancelled)));
     }
 
     #[test]

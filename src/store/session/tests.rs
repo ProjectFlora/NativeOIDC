@@ -110,6 +110,8 @@ struct RotatingProvider {
     /// Requests that reached the transport, including held ones.
     arrivals: Mutex<u32>,
     id_token: Option<(String, Value)>,
+    /// How many of the next JWKS requests fail.
+    jwks_failures: Mutex<u32>,
     gated: Option<Method>,
     started: Notify,
     permits: Semaphore,
@@ -122,6 +124,7 @@ impl RotatingProvider {
             rotations: Mutex::new(0),
             arrivals: Mutex::new(0),
             id_token: None,
+            jwks_failures: Mutex::new(0),
             gated: None,
             started: Notify::new(),
             permits: Semaphore::new(0),
@@ -135,8 +138,8 @@ impl RotatingProvider {
         }
     }
 
-    /// Returns an ID Token with every refresh, and holds the JWKS request.
-    fn with_gated_jwks(key: &TestKey) -> Self {
+    /// Returns an ID Token with every refresh.
+    fn with_id_token(key: &TestKey) -> Self {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -150,8 +153,24 @@ impl RotatingProvider {
         }));
         Self {
             id_token: Some((id_token, jwks(&[key]))),
-            ..Self::gated(Method::GET)
+            ..Self::new()
         }
+    }
+
+    /// Returns an ID Token with every refresh, and holds the JWKS request.
+    fn with_gated_jwks(key: &TestKey) -> Self {
+        Self {
+            gated: Some(Method::GET),
+            ..Self::with_id_token(key)
+        }
+    }
+
+    /// State that holds this provider's ID Token, so that a refresh loads the
+    /// JWKS before the token request.
+    fn state_with_id_token(&self) -> AuthenticationState {
+        let mut response = initial_state().token_response().clone();
+        response.id_token = self.id_token.as_ref().map(|(id_token, _)| id_token.clone());
+        AuthenticationState::new(response).unwrap()
     }
 
     fn requests(&self) -> u32 {
@@ -181,6 +200,11 @@ impl HttpTransport for RotatingProvider {
             self.permits.acquire().await.unwrap().forget();
         }
         if request.method == Method::GET {
+            let mut failures = self.jwks_failures.lock().unwrap();
+            if *failures > 0 {
+                *failures -= 1;
+                return Err(AuthError::Transport);
+            }
             let (_, keys) = self.id_token.as_ref().unwrap();
             return Ok(response(StatusCode::OK, keys));
         }
@@ -225,12 +249,19 @@ fn initial_state() -> AuthenticationState {
 }
 
 async fn saved_session(store: &Arc<ScriptedStore>) -> StoredSession {
-    let session = StoredSession::create(store.clone(), KEY, initial_state()).unwrap();
+    saved_session_with(store, initial_state()).await
+}
+
+async fn saved_session_with(
+    store: &Arc<ScriptedStore>,
+    state: AuthenticationState,
+) -> StoredSession {
     store
         .inner
-        .save(KEY, &serde_json::to_string(&initial_state()).unwrap())
+        .save(KEY, &serde_json::to_string(&state).unwrap())
         .await
         .unwrap();
+    let session = StoredSession::create(store.clone(), KEY, state).unwrap();
     session.lock_state().unsaved = false;
     session
 }
@@ -436,6 +467,70 @@ async fn a_failed_refresh_changes_neither_the_state_nor_the_store() {
     ));
     assert_eq!(access_token(&session), "access-0");
     assert!(!session.has_unsaved_changes());
+    assert!(store.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_jwks_failure_before_the_token_request_does_not_consume_the_refresh_token() {
+    let store = ScriptedStore::new();
+    let provider = RotatingProvider::with_id_token(&TestKey::rs256());
+    let session = saved_session_with(&store, provider.state_with_id_token()).await;
+    *provider.jwks_failures.lock().unwrap() = 1;
+
+    assert!(matches!(
+        refresh(&session, &provider, CancellationHandle::new()).await,
+        Err(StoredSessionError::Auth(AuthError::Transport))
+    ));
+    assert_eq!(provider.requests(), 0);
+    assert_eq!(access_token(&session), "access-0");
+    assert!(!session.has_unsaved_changes());
+    assert!(store.calls().is_empty());
+
+    refresh(&session, &provider, CancellationHandle::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.saved_refresh_token().await.as_deref(),
+        Some("refresh-1")
+    );
+}
+
+#[tokio::test]
+async fn a_jwks_failure_after_the_rotation_changes_neither_the_state_nor_the_store() {
+    // Without an ID Token in the state, the JWKS is requested only after the
+    // token response. This is the documented case that loses the new tokens.
+    let store = ScriptedStore::new();
+    let session = saved_session(&store).await;
+    let provider = RotatingProvider::with_id_token(&TestKey::rs256());
+    *provider.jwks_failures.lock().unwrap() = 1;
+
+    assert!(matches!(
+        refresh(&session, &provider, CancellationHandle::new()).await,
+        Err(StoredSessionError::Auth(AuthError::Transport))
+    ));
+    assert_eq!(provider.requests(), 1);
+    assert_eq!(access_token(&session), "access-0");
+    assert!(!session.has_unsaved_changes());
+    assert!(store.calls().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_while_the_jwks_is_loaded_first_sends_no_token_request() {
+    let store = ScriptedStore::new();
+    let provider = RotatingProvider::with_gated_jwks(&TestKey::rs256());
+    let session = saved_session_with(&store, provider.state_with_id_token()).await;
+    let cancellation = CancellationHandle::new();
+    let (refreshed, ()) = tokio::join!(refresh(&session, &provider, cancellation.clone()), async {
+        provider.started.notified().await;
+        cancellation.cancel();
+    });
+
+    assert!(matches!(
+        refreshed,
+        Err(StoredSessionError::Auth(AuthError::Cancelled))
+    ));
+    assert_eq!(provider.requests(), 0);
+    assert_eq!(access_token(&session), "access-0");
     assert!(store.calls().is_empty());
 }
 
