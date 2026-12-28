@@ -280,8 +280,12 @@ than assuming the constant.
 `SplitStateStore` is platform-independent: it wraps any `AuthenticationStateStore`
 and stores one value as numbered chunks plus a small meta entry naming the
 current generation. A save writes every chunk of a fresh, unique generation
-first and updates the meta entry last, so a failed or abandoned save leaves the
-previous value readable and a load reads exactly one generation. The default
+first and updates the meta entry last, so a failed save leaves the previous
+value readable and a load reads exactly one generation. An abandoned save
+leaves the previous value readable only up to the commit boundary at submission
+of its meta write to the blocking pool: once the meta write is submitted, the
+abandoned save can still commit its generation and a later load reads it (see
+[Ordering and the async bridge](#ordering-and-the-async-bridge)). The default
 chunk size (2048 bytes) is below the Credential Manager limit.
 
 Verified on macOS and in the mock tests:

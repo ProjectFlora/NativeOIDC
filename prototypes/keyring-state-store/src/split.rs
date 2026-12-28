@@ -6,8 +6,10 @@
 //! names the current generation. A save writes every chunk of a fresh, unique
 //! generation first and updates the meta entry last, so:
 //!
-//! - a failed or abandoned save leaves the previous value readable (the meta
-//!   entry still names the last completed generation);
+//! - a failed save leaves the previous value readable (the meta entry still
+//!   names the last completed generation); an abandoned save does so only
+//!   until its meta write is submitted to the blocking pool — once submitted,
+//!   it can still commit its generation (the commit boundary below);
 //! - loads read exactly one generation, never a mix;
 //! - orphan chunks accumulate: a failed or abandoned save can leave the chunks
 //!   of its unfinished generation behind, and a successful replacement
