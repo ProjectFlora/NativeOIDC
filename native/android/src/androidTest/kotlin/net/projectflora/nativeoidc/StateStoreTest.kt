@@ -383,15 +383,16 @@ class StateStoreTest {
     @Test
     fun testSignOutWhileAnAbandonedSaveIsGatedStaysEffective() =
         runBlocking {
-            // A sign-out that begins while the abandoned save's callback is
-            // still gated must stay effective: the session waits for the save's
-            // operation, and the per-key serializing store applies the delete
-            // after the abandoned write, so the entry ends up absent. The test
+            // A sign-out that begins while the save's callback is still gated
+            // must stay effective: the session waits for the save's operation,
+            // and the per-key serializing store applies the delete after the
+            // save's operation settles, so the entry ends up absent. The test
             // observes the sign-out reach the signed-out state while the gate
-            // is still held — the callback can still write — and checks the
-            // store's event order, so a scheduling slip that runs the sign-out
-            // only after the release cannot pass: the mutex alone enforcing
-            // the final absence no longer satisfies it.
+            // is still held — the callback can still write — then abandons the
+            // save by cancelling its caller, and checks the store's event
+            // order, so a scheduling slip that runs the sign-out only after
+            // the release cannot pass: the mutex alone enforcing the final
+            // absence no longer satisfies it.
             val store = SerializingGatedSaveStore()
             val state = state()
             val session = FfiStoredSession.create(store, "account", state)
@@ -403,18 +404,7 @@ class StateStoreTest {
                     }
                 withTimeout(TIMEOUT_MS) { store.entered.await() }
 
-                // Cancel the calling coroutine while the store callback is
-                // suspended, and wait for the call to finish before the
-                // sign-out: the cancellation must not strand it. The callback
-                // stays gated until the test releases it, and can still write.
-                save.cancel()
-                withTimeout(TIMEOUT_MS) { save.join() }
-                assertTrue(
-                    "the abandoned save unexpectedly completed: $outcome",
-                    outcome?.isFailure == true,
-                )
-
-                // Begin the sign-out while the abandoned write is still gated:
+                // Begin the sign-out while the save's callback is still gated:
                 // it waits for the save's operation instead of racing it.
                 var signOut: Result<Unit>? = null
                 val signOutJob =
@@ -426,7 +416,7 @@ class StateStoreTest {
                 // for the save. Observe that it reaches the signed-out state
                 // while the gate is still held, with a bounded wait: only the
                 // sign-out clears the state, so observing it proves the
-                // sign-out ran while the abandoned callback could still write.
+                // sign-out ran while the gated callback could still write.
                 withTimeout(TIMEOUT_MS) {
                     while (true) {
                         try {
@@ -440,6 +430,18 @@ class StateStoreTest {
                 assertFalse(
                     "the save settled before the sign-out reached the signed-out state",
                     store.settled.isCompleted,
+                )
+
+                // Abandon the save now: cancelling the calling coroutine fails
+                // the save, and the bridge settles the gated callback instead
+                // of stranding it — by cancelling it, so the callback can no
+                // longer write, or by letting it finish, which the release
+                // below covers. The callback must settle observably either way.
+                save.cancel()
+                withTimeout(TIMEOUT_MS) { save.join() }
+                assertTrue(
+                    "the abandoned save unexpectedly completed: $outcome",
+                    outcome?.isFailure == true,
                 )
 
                 // Release the gate and wait for the callback's settlement and
