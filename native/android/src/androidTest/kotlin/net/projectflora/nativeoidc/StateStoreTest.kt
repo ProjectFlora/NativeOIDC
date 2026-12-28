@@ -397,6 +397,9 @@ class StateStoreTest {
             // checks it has not entered while the save is held: the mutex
             // orders the delete after the save by itself, so an early dispatch
             // by the session is only observable through that entry signal.
+            // The point-in-time check cannot cover the whole window up to the
+            // release, so the store also records any delete entry while the
+            // save is held, and the test asserts it after both calls settle.
             val store = SerializingGatedSaveStore()
             val state = state()
             val session = FfiStoredSession.create(store, "account", state)
@@ -465,6 +468,17 @@ class StateStoreTest {
                 assertTrue(
                     "sign-out failed: ${signOut?.exceptionOrNull()}",
                     signOut?.isSuccess == true,
+                )
+
+                // Both calls have settled. A delete that entered while the
+                // save was held would have been delayed by the store's lock,
+                // so the order and absence assertions below still pass with
+                // an early dispatch; the violation recorded at the store's
+                // entry catches it over the whole window, which the
+                // point-in-time check above cannot.
+                assertFalse(
+                    "the delete entered the store while the save was still held",
+                    store.deleteEnteredWhileSaveHeld,
                 )
 
                 // The store applied the delete after the save's operation
@@ -575,7 +589,11 @@ private class GatedSaveStore : NativeAuthenticationStateStore {
  * settlement instead of guessing with a fixed delay. It also records the
  * order in which the calls settled or took effect ([events]), so a test can
  * verify the store applied them in start order instead of relying on the
- * final state alone.
+ * final state alone. Because the per-key lock orders a delete after a held
+ * save by itself, an early delete dispatch is only observable at the
+ * store's entry: a delete that enters while the save is held sets
+ * [deleteEnteredWhileSaveHeld], which a test asserts after both calls
+ * settle.
  */
 private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     /** Completed when a save waits inside the store for the release. */
@@ -593,6 +611,23 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
      * the test; the entry signal makes the early dispatch observable.
      */
     val deleteEntered = CompletableDeferred<Unit>()
+
+    // Set when a delete enters the store while a save is still held: the save
+    // has entered and not settled. The per-key lock delays such a delete
+    // until the save settles, so the recorded order and the final absence
+    // still look correct; the flag is the only record of the early entry.
+    private var deleteEnteredWhileSaveHeldFlag = false
+
+    /**
+     * True once a delete entered the store while a save was still held
+     * (entered but not settled). The per-key lock orders such a delete after
+     * the save by itself, so the recorded order and the final absence still
+     * look correct; asserting this flag after both calls settle is the only
+     * way an early dispatch becomes observable over the whole window up to
+     * the release, not just at one point in time.
+     */
+    val deleteEnteredWhileSaveHeld: Boolean
+        get() = synchronized(guard) { deleteEnteredWhileSaveHeldFlag }
 
     private val guard = Any()
     private val locks = mutableMapOf<String, Mutex>()
@@ -636,7 +671,13 @@ private class SerializingGatedSaveStore : NativeAuthenticationStateStore {
     override suspend fun delete(key: String) {
         // Observe the entry before the per-key lock can block it: a session
         // that dispatched the delete while a save was still held becomes
-        // observable here, where the lock alone would hide it.
+        // observable here, where the lock alone would hide it. Record a
+        // violation for a delete that enters while the save is held (entered
+        // but not settled): the lock delays the delete until the save
+        // settles, so the order and absence assertions alone cannot see it.
+        if (entered.isCompleted && !settled.isCompleted) {
+            synchronized(guard) { deleteEnteredWhileSaveHeldFlag = true }
+        }
         deleteEntered.complete(Unit)
         lockFor(key).withLock {
             entries.remove(key)
