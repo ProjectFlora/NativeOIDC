@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import net.projectflora.nativeoidc.AndroidAuthorizationAdapter
 import net.projectflora.nativeoidc.AndroidAuthorizationAdapterException
@@ -43,16 +45,23 @@ import uniffi.native_oidc.FfiHttpResponse
 import uniffi.native_oidc.FfiParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiStoreException
+import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.NativeAuthenticationStateStore
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginAuthorization
 import uniffi.native_oidc.beginEndSession
+import uniffi.native_oidc.checkStateStoreConformance
 import uniffi.native_oidc.registerPublicClient
+import uniffi.native_oidc.restoreStoredSession
 import uniffi.native_oidc.revoke
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -173,6 +182,187 @@ class GuideExamplesTest {
 
         storage.delete()
         assertNull(storage.load())
+    }
+
+    // Guide section 4 (store contract): the Keystore example store passes the
+    // library's conformance check.
+    @Test
+    fun keystoreStateStorePassesConformance() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-conformance-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-conformance")
+        try {
+            checkStateStoreConformance(store, "conformance-")
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-conformance")
+        }
+    }
+
+    // Guide section 4 (store contract): the stored-session lifecycle runs
+    // against the Keystore example store: save after authorization, restore,
+    // refresh re-saves the rotated state, re-save, and local sign-out deletes
+    // the entry.
+    @Test
+    fun keystoreStateStoreStoredSessionLifecycle() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-lifecycle-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-lifecycle")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        val configuration = FfiServiceConfiguration(AUTHORIZE, TOKEN)
+        val cancellation = FfiCancellationHandle()
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+                assertFalse(session.hasUnsavedChanges())
+
+                // The state saved after authorization restores from the store.
+                val restored = restoreStoredSession(store, "account")
+                assertNotNull(restored)
+                assertEquals("access-0", restored!!.tokenResponse().accessToken)
+                restored!!.close()
+
+                // Refresh saves the rotated state over the same entry.
+                val rotating = ScriptedTransport(json(200, ROTATED_TOKEN_RESPONSE))
+                session.refresh(configuration, CLIENT_ID, emptyList(), rotating, cancellation)
+                val afterRefresh = restoreStoredSession(store, "account")
+                assertEquals("access-2", afterRefresh!!.tokenResponse().accessToken)
+                afterRefresh!!.close()
+
+                // A re-save stores the current state without refreshing again.
+                session.save()
+                assertFalse(session.hasUnsavedChanges())
+
+                // Local sign-out deletes the entry.
+                session.signOut()
+                assertNull(store.load("account"))
+            } finally {
+                session.close()
+                cancellation.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-lifecycle")
+        }
+    }
+
+    // Guide section 4 (store contract): opaque keys with separators or
+    // traversal segments map to safe, distinct file names: every key
+    // round-trips, distinct keys stay independent, and no file escapes the
+    // store directory.
+    @Test
+    fun keystoreStateStoreMapsOpaqueKeysToSafeDistinctFiles() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-keys-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-keys")
+        try {
+            val keys =
+                listOf(
+                    "account",
+                    "a/b",
+                    "../escape",
+                    "..",
+                    "a/../b",
+                    "b",
+                    "with space.state",
+                    "unicode-ü",
+                )
+            for (key in keys) {
+                store.save(key, "state-for:$key")
+            }
+            for (key in keys) {
+                assertEquals("state-for:$key", store.load(key))
+            }
+            // Every key has its own file inside the directory: no key shared
+            // one with another ("a/../b" and "b" would resolve to the same
+            // path if the key were used as the file name directly) and none
+            // escaped the directory.
+            assertEquals(keys.size, directory.list()!!.size)
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-keys")
+        }
+    }
+
+    // Guide section 4 (store contract): a key long enough that an encoding of
+    // it would exceed the file-name component limit still round-trips: the
+    // store maps every key to a bounded file name.
+    @Test
+    fun keystoreStateStoreMapsLongKeysToBoundedFileNames() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-longkey-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-longkey")
+        try {
+            // 200 ASCII bytes: URL-safe Base64 would need 267 characters plus
+            // the `.state` suffix, over the 255-byte component limit.
+            val longKey = "k".repeat(200)
+            store.save(longKey, "state-for-long-key")
+            assertEquals("state-for-long-key", store.load(longKey))
+
+            // The key has its own file inside the directory, and the name
+            // stays within the component limit.
+            val names = directory.list()!!
+            assertEquals(1, names.size)
+            assertTrue(
+                "file name exceeds the component limit: ${names.single()}",
+                names.single().length < 255,
+            )
+
+            store.delete(longKey)
+            assertNull(store.load(longKey))
+            assertTrue(directory.list()!!.isEmpty())
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-longkey")
+        }
+    }
+
+    // Guide section 4 (store contract): overlapping operations on one key are
+    // serialized: every save completes with one of its full values, and a save
+    // overlapping a delete leaves the entry as the full saved value or gone.
+    @Test
+    fun keystoreStateStoreSerializesOverlappingOperations() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-overlap-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-overlap")
+        try {
+            repeat(10) { round ->
+                val key = "account-$round"
+                // Overlapping saves for one key: both complete, and the entry
+                // is one of the two full values, never a mixture.
+                val first = async(Dispatchers.Default) { store.save(key, "first-state") }
+                val second = async(Dispatchers.Default) { store.save(key, "second-state") }
+                first.await()
+                second.await()
+                val stored = store.load(key)
+                assertTrue(
+                    "expected one full state, got $stored",
+                    stored == "first-state" || stored == "second-state",
+                )
+
+                // A save overlapping a delete: both complete, and the entry is
+                // the full saved value or gone — never torn, and existing only
+                // when the save ran after the delete.
+                val saver = async(Dispatchers.Default) { store.save(key, "third-state") }
+                val deleter = async(Dispatchers.Default) { store.delete(key) }
+                saver.await()
+                deleter.await()
+                val afterOverlap = store.load(key)
+                assertTrue(
+                    "expected the full state or no entry, got $afterOverlap",
+                    afterOverlap == null || afterOverlap == "third-state",
+                )
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-overlap")
+        }
     }
 
     // Guide section 5: refresh, rotation, and re-save.
@@ -505,6 +695,119 @@ class EncryptedStateStore(
 
     fun delete() {
         if (file.exists() && !file.delete()) throw IOException("Could not delete stored state")
+    }
+
+    private fun key(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(keyAlias, null) as SecretKey?)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+}
+
+/**
+ * The guide's Keystore persistence, adapted to the store contract the library
+ * calls: one AES-GCM-encrypted file per `key` under a non-exportable Android
+ * Keystore key, written to app-private storage. A missing entry is a normal
+ * `null`, and any other failure becomes [FfiStoreException.Other], so the
+ * stored value never rides in an error. The write goes to a unique temporary
+ * file and is renamed into place, so a failed save leaves the existing entry
+ * unchanged.
+ *
+ * All operations run one at a time under [lock]: two saves for one key cannot
+ * share or clobber each other's temporary data, a pending save cannot publish
+ * after a delete that started after it, and the first saves for different keys
+ * cannot race the creation of the shared Keystore key. The opaque key becomes
+ * the file name through a SHA-256 digest, so a key with path separators stays
+ * inside the store directory, the file name stays within the component limit
+ * for keys of any length, and distinct keys never resolve to the same file
+ * except for a cryptographically impractical digest collision.
+ */
+class KeystoreStateStore(
+    private val directory: File,
+    private val keyAlias: String,
+) : NativeAuthenticationStateStore {
+    private val lock = Mutex()
+
+    /**
+     * Maps a key to a safe, distinct, bounded file name: the SHA-256 hex digest
+     * of the key's UTF-8 bytes, with a `.state` suffix. The name is a fixed 70
+     * bytes, so it stays within the 255-byte file-name component limit for keys
+     * of any length — a 200-byte key would encode to 267 Base64 characters plus
+     * the suffix, over the limit. Separators or traversal segments in the key
+     * cannot reach the file name. Distinct keys map to distinct files except
+     * for a SHA-256 collision, which is cryptographically impractical.
+     */
+    private fun fileFor(key: String): File {
+        val digest =
+            MessageDigest.getInstance("SHA-256").digest(key.toByteArray(StandardCharsets.UTF_8))
+        val encoded = digest.joinToString("") { "%02x".format(it) }
+        return File(directory, "$encoded.state")
+    }
+
+    override suspend fun load(key: String): String? =
+        lock.withLock {
+            val file = fileFor(key)
+            if (!file.exists()) return@withLock null
+            try {
+                val input = ByteBuffer.wrap(file.readBytes())
+                val iv = ByteArray(input.get().toInt()).also(input::get)
+                val ciphertext = ByteArray(input.remaining()).also(input::get)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+                String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+            } catch (error: Exception) {
+                // A decryption failure must not carry the stored value.
+                throw FfiStoreException.Other()
+            }
+        }
+
+    override suspend fun save(key: String, serializedState: String) {
+        try {
+            lock.withLock {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
+                val iv = cipher.iv
+                val output =
+                    ByteBuffer.allocate(1 + iv.size + ciphertext.size)
+                        .put(iv.size.toByte())
+                        .put(iv)
+                        .put(ciphertext)
+                val file = fileFor(key)
+                // A unique temporary file per save, so no save ever writes the
+                // data of another.
+                val temporary = File.createTempFile("${file.name}.", ".tmp", directory)
+                try {
+                    temporary.writeBytes(output.array())
+                    if (!temporary.renameTo(file)) throw IOException("Could not replace stored state")
+                } finally {
+                    // After a successful rename the temporary path is gone and
+                    // this does nothing; after a failure it removes the
+                    // abandoned temporary file.
+                    temporary.delete()
+                }
+            }
+        } catch (error: Exception) {
+            // The existing entry is unchanged: the write went to a temporary
+            // file that only replaces it on a successful rename.
+            throw FfiStoreException.Other()
+        }
+    }
+
+    override suspend fun delete(key: String) {
+        lock.withLock {
+            val file = fileFor(key)
+            // Deleting a missing entry succeeds, as the contract requires.
+            if (file.exists() && !file.delete()) throw FfiStoreException.Other()
+        }
     }
 
     private fun key(): SecretKey {

@@ -109,6 +109,12 @@ func guideAuthorizationOptions() -> FfiAuthorizationOptions {
 nonisolated(unsafe) var guideKeychainService = "com.example.app"
 nonisolated(unsafe) var guideKeychainDelete: (CFDictionary) -> OSStatus = SecItemDelete
 
+// Internal seam: the store-ordering check holds open the window between a
+// save's failed update and its fallback add, to place a load and a delete
+// inside it. Production runs leave it nil, so no operation ever suspends
+// inside the store's critical section outside this check.
+nonisolated(unsafe) var guideKeychainStoreAfterUpdate: ((OSStatus) async -> Void)?
+
 /// The guide's Keychain persistence sketch.
 enum GuideStateStorageError: Error {
   case update(OSStatus)
@@ -195,6 +201,166 @@ func guidePersistState(_ state: FfiAuthenticationState) async throws -> FfiAuthe
   return try FfiAuthenticationState.fromJson(
     serialized: try guideLoadState(account: "native-oidc/state")
   )
+}
+
+/// Hands the store's critical section to one operation at a time and
+/// suspends the others, so the store contract's ordering guarantee holds:
+/// calls for one key take effect in the order they start. The Keychain calls
+/// themselves are synchronous; the test-only hook in `save` is the one
+/// suspension inside a critical section, and production runs never set it.
+private final class GuideKeychainStoreGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var busy = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func run<T>(_ body: () async throws -> T) async rethrows -> T {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      lock.lock()
+      let admitted = !busy
+      if admitted {
+        busy = true
+      } else {
+        waiters.append(continuation)
+      }
+      lock.unlock()
+      if admitted {
+        continuation.resume()
+      }
+    }
+    defer {
+      self.handOff()
+    }
+    return try await body()
+  }
+
+  // The critical section runs in this synchronous helper: NSLock is
+  // unavailable from async contexts directly. Handing the section to the
+  // next waiter keeps it occupied: a delete that started inside a save's
+  // update/add sequence waits for the save to finish instead of racing it.
+  private func handOff() {
+    lock.lock()
+    let next = waiters.isEmpty ? nil : waiters.removeFirst()
+    if next == nil {
+      busy = false
+    }
+    lock.unlock()
+    next?.resume()
+  }
+
+  /// The number of operations queued behind the critical section. The
+  /// store-ordering check reads this to establish the admission order of its
+  /// contenders by observation; production runs never read it.
+  var queuedOperations: Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return waiters.count
+  }
+}
+
+/// The guide's Keychain persistence, adapted to the store contract the
+/// library calls: one generic-password item per `key` under the store's
+/// service, an update-first write so a failed write cannot lose the previous
+/// session, a missing entry as a normal `nil`, and any other status as
+/// `.Other`, so the stored value never rides in an error.
+final class GuideKeychainStateStore: NativeAuthenticationStateStore, @unchecked Sendable {
+  let service: String
+
+  init(service: String) {
+    self.service = service
+  }
+
+  // The store contract requires calls for one key to take effect in the order
+  // they start, so the save's update/add sequence, the deletes, and the reads
+  // run one at a time under this gate: a delete that starts while the update
+  // has failed and the fallback add has not run takes effect after the add,
+  // the add cannot resurrect the deleted state, and a load cannot observe the
+  // pre-add state of a save it started after.
+  private let gate = GuideKeychainStoreGate()
+
+  // Internal seam: the store-ordering check waits for its load and delete
+  // contenders to queue on the gate before it releases the save, so the
+  // admission order is established by observation instead of task scheduling.
+  // Production runs never read this.
+  var queuedOperations: Int { gate.queuedOperations }
+
+  private func query(for key: String) -> [CFString: Any] {
+    [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+      kSecAttrAccount: key,
+    ]
+  }
+
+  func load(key: String) async throws -> String? {
+    // The read takes effect in the order it starts like every other call, so
+    // it runs under the same gate: a load that starts while a save sits
+    // between its failed update and the fallback add waits for the save
+    // instead of observing the pre-add state, and cannot read stale state
+    // ahead of a queued delete.
+    try await gate.run {
+      var query = query(for: key)
+      query[kSecReturnData] = true
+      query[kSecMatchLimit] = kSecMatchLimitOne
+      var item: CFTypeRef?
+      switch SecItemCopyMatching(query as CFDictionary, &item) {
+      case errSecSuccess:
+        guard let data = item as? Data else { throw FfiStoreError.Other }
+        return String(decoding: data, as: UTF8.self)
+      case errSecItemNotFound:
+        // An absent record is a normal result, not an error.
+        return nil
+      default:
+        throw FfiStoreError.Other
+      }
+    }
+  }
+
+  func save(key: String, serializedState: String) async throws {
+    try await gate.run {
+      // When the caller abandons a save, the bridge sets this task's
+      // cancellation flag, and the delete that follows is dispatched after the
+      // drop. Checking cancellation inside the gate, before the first Keychain
+      // mutation, keeps an abandoned save that reaches the store late from
+      // recreating the entry the delete already removed: the call takes effect
+      // nowhere, so the delete's effect stays. The check sits inside the gate
+      // on purpose — outside it, a save could pass the check, queue behind the
+      // delete, and mutate after it.
+      try Task.checkCancellation()
+      // Update the existing item in place, and only add when it does not exist:
+      // deleting first would lose the previous session if the write fails
+      // partway through. The update dictionary carries only the value being
+      // replaced, so the identifying attributes stay out of it. The whole
+      // sequence runs inside the gate, so a delete started inside it takes
+      // effect after the add instead of being resurrected by it.
+      let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+      var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
+      if let hook = guideKeychainStoreAfterUpdate {
+        // Internal seam: the ordering check holds the window between the
+        // failed update and the fallback add open.
+        await hook(status)
+      }
+      if status == errSecItemNotFound {
+        var attributes = query(for: key)
+        attributes[kSecValueData] = Data(serializedState.utf8)
+        status = SecItemAdd(attributes as CFDictionary, nil)
+      }
+      guard status == errSecSuccess else { throw FfiStoreError.Other }
+    }
+  }
+
+  func delete(key: String) async throws {
+    // Accept only the two expected outcomes — the record deleted, or already
+    // gone — and surface any other status: a failed deletion must not be
+    // reported as a completed sign-out.
+    try await gate.run {
+      switch SecItemDelete(query(for: key) as CFDictionary) {
+      case errSecSuccess, errSecItemNotFound:
+        return
+      default:
+        throw FfiStoreError.Other
+      }
+    }
+  }
 }
 
 /// The session guard the guide's refresh write and local sign-out share:
@@ -534,6 +700,14 @@ private func guideJSONResponse(_ status: UInt16, _ json: String) -> FfiHttpRespo
   )
 }
 
+/// A guide-example check that failed one of its assertions: the check throws
+/// this instead of trapping, so its cleanup — releasing the barrier and
+/// removing the fixture's records — can finish. A `fatalError` trap skips the
+/// deferred cleanup and strands whatever the failed check left running.
+private struct GuideCheckFailure: Error, CustomStringConvertible {
+  let description: String
+}
+
 /// First-wins storage for the completion of a background operation, so the
 /// checks can bound their waits the way the Swift test suite does.
 private final class GuideOutcome: @unchecked Sendable {
@@ -555,6 +729,40 @@ private final class GuideOutcome: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return _value
+  }
+}
+
+/// A one-shot release barrier for the store-ordering check: the save suspends
+/// on `wait()` inside the update/add window until `release()` runs, so the
+/// contenders queue against an explicitly held save instead of a timed
+/// window. Releasing before the save reaches the barrier is safe — the latch
+/// makes the wait return at once — and the check's cleanup releases it, so a
+/// failed wait cannot strand the save inside the store's critical section.
+private final class GuideReleaseBarrier: @unchecked Sendable {
+  private let lock = NSLock()
+  private var released = false
+  private var held: CheckedContinuation<Void, Never>?
+
+  func wait() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      lock.lock()
+      if released {
+        lock.unlock()
+        continuation.resume()
+      } else {
+        held = continuation
+        lock.unlock()
+      }
+    }
+  }
+
+  func release() {
+    lock.lock()
+    released = true
+    let held = self.held
+    self.held = nil
+    lock.unlock()
+    held?.resume()
   }
 }
 
@@ -1194,6 +1402,252 @@ private func checkAuthorizationLifecycle() async throws {
 }
 #endif
 
+/// The guide's Keychain persistence, adapted to the store contract: the
+/// conformance check and the stored-session lifecycle run against the example
+/// store under a dedicated per-run service.
+private func checkStateStoreExample() async throws {
+  let service = "com.example.app.native-oidc-state-store-check.\(UUID().uuidString)"
+  let store = GuideKeychainStateStore(service: service)
+  defer {
+    // Remove only what this run created.
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  // The conformance check the library ships for store authors.
+  try await checkStateStoreConformance(store: store, keyPrefix: "state-store-check-")
+  print("guide check ok: Keychain example store passes the conformance check")
+
+  // The stored-session lifecycle: save after authorization, restore, refresh
+  // re-saves the rotated state, and local sign-out deletes the entry.
+  let state = try FfiAuthenticationState.fromJson(serialized: guideStateJson)
+  let configuration = try FfiServiceConfiguration(
+    authorizationEndpoint: "https://idp.example/authorize",
+    tokenEndpoint: "https://idp.example/token"
+  )
+  let transport = GuideScriptedTransport()
+  transport.responses = [
+    .success(
+      guideJSONResponse(
+        200,
+        #"{"access_token":"new","token_type":"Bearer","refresh_token":"rotated"}"#
+      )
+    ),
+  ]
+
+  let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+  try await session.save()
+  guard !session.hasUnsavedChanges() else {
+    fatalError("guide check: the session still had unsaved changes after save")
+  }
+
+  // The state saved after authorization restores through the store.
+  let restored = try await restoreStoredSession(store: store, key: "account")
+  guard let restored else {
+    fatalError("guide check: the saved state did not restore")
+  }
+  guard try restored.tokenResponse().accessToken == "old" else {
+    fatalError("guide check: the restored state was not the saved state")
+  }
+
+  // Refresh saves the rotated state over the same entry.
+  try await session.refresh(
+    configuration: configuration,
+    clientId: "native-public-client",
+    additionalParameters: [],
+    transport: transport,
+    cancellation: FfiCancellationHandle()
+  )
+  let afterRefresh = try await restoreStoredSession(store: store, key: "account")
+  guard try afterRefresh?.tokenResponse().accessToken == "new" else {
+    fatalError("guide check: the refresh did not save the rotated state")
+  }
+
+  // A re-save stores the current state without refreshing again.
+  try await session.save()
+  guard !session.hasUnsavedChanges() else {
+    fatalError("guide check: the re-save left unsaved changes")
+  }
+
+  // Local sign-out deletes the entry.
+  try await session.signOut()
+  let remaining = try await store.load(key: "account")
+  guard remaining == nil else {
+    fatalError("guide check: sign-out left the stored state in place")
+  }
+  print("guide check ok: Keychain example store stored-session lifecycle")
+}
+
+/// Ordering: a delete started while a save sits between its failed update and
+/// the fallback add must stay effective — the add must not resurrect the
+/// deleted state — and a load started in the same window must observe the
+/// state the save wrote, because the gate applies the calls in start order.
+/// The hook holds that window open on an explicit release barrier; the check
+/// starts the load and waits until it queues behind the save, then starts the
+/// delete and waits until it queues behind the load, so the admission order
+/// is established by observation instead of task scheduling. It confirms
+/// neither contender completes while the save holds the gate, then releases
+/// the barrier and confirms the load sees the saved state and the entry ends
+/// up gone. Without the store's gate the load completes inside the window and
+/// reads the pre-add state (the entry does not exist yet), and the delete
+/// finishes before the fallback add runs, which the add then undoes: both
+/// assertions catch the regression.
+private func checkKeychainStoreOrdering() async throws {
+  let service = "com.example.app.native-oidc-store-ordering.\(UUID().uuidString)"
+  let store = GuideKeychainStateStore(service: service)
+  let barrier = GuideReleaseBarrier()
+  defer {
+    guideKeychainStoreAfterUpdate = nil
+    // Release the barrier during cleanup, so a failed wait cannot strand the
+    // save inside the store's critical section.
+    barrier.release()
+    // Remove only what this run created.
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  // The failure path of every bounded wait below: release the barrier so the
+  // gated save can proceed, cancel the started tasks, and let the store's
+  // calls settle before the check throws. The `defer` then removes the
+  // fixture's records after every call has finished — a `fatalError` trap
+  // skips the defer instead, strands the save inside the store's critical
+  // section, and leaves the records behind.
+  func abandon(
+    _ message: String,
+    _ tasks: [Task<Void, Never>],
+    _ outcomes: [GuideOutcome]
+  ) async throws -> Never {
+    barrier.release()
+    for task in tasks {
+      task.cancel()
+    }
+    // Let the started operations settle before the defer's record cleanup: a
+    // call that finishes after the cleanup could write its entry back. The
+    // wait is bounded like every other wait in the check; the records carry a
+    // unique service name, so even a call that never settles cannot affect
+    // another run.
+    _ = await guideWait(10) {
+      outcomes.allSatisfy { $0.value != nil }
+    }
+    throw GuideCheckFailure(description: message)
+  }
+
+  // The window opens inside the save, between the failed update (the entry is
+  // absent, so the update reports item-not-found) and the fallback add, and
+  // stays open until the check releases the barrier.
+  let windowOpen = GuideOutcome()
+  guideKeychainStoreAfterUpdate = { _ in
+    windowOpen.record(.success("window open"))
+    await barrier.wait()
+  }
+
+  let saved = GuideOutcome()
+  let saveTask = Task {
+    do {
+      try await store.save(key: "account", serializedState: "state-before-delete")
+      saved.record(.success("saved"))
+    } catch {
+      saved.record(.failure(FfiError.Internal("save failed: \(error)")))
+    }
+  }
+  guard await guideWait(10, { windowOpen.value != nil }) else {
+    try await abandon("the save never reached the update window", [saveTask], [saved])
+  }
+
+  // The load starts inside the window. Starting the tasks does not establish
+  // the admission order, so the check waits until the load queues behind the
+  // save — the load is the only operation that can queue at this point —
+  // before it starts the delete.
+  let loaded = GuideOutcome()
+  let loadTask = Task {
+    do {
+      let value = try await store.load(key: "account")
+      loaded.record(.success(value ?? "<absent>"))
+    } catch {
+      loaded.record(.failure(FfiError.Internal("load failed: \(error)")))
+    }
+  }
+  guard await guideWait(10, { store.queuedOperations == 1 }) else {
+    try await abandon(
+      "the load never queued behind the save",
+      [saveTask, loadTask],
+      [saved, loaded]
+    )
+  }
+
+  // The delete starts only after the load is queued, so the gate's queue
+  // holds the two in start order: the load first, then the delete.
+  let deleted = GuideOutcome()
+  let deleteTask = Task {
+    do {
+      try await store.delete(key: "account")
+      deleted.record(.success("deleted"))
+    } catch {
+      deleted.record(.failure(FfiError.Internal("delete failed: \(error)")))
+    }
+  }
+  guard await guideWait(10, { store.queuedOperations == 2 }) else {
+    try await abandon(
+      "the delete never queued behind the load",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
+  }
+
+  // Neither contender completed early: both are queued behind the held save,
+  // so the gate did not let them through while it is busy.
+  guard loaded.value == nil, deleted.value == nil else {
+    try await abandon(
+      "a contender completed while the save held the gate",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
+  }
+
+  // Release the barrier: the fallback add runs, and the gate then applies the
+  // queued load and delete in order.
+  barrier.release()
+  guard await guideWait(10, {
+    saved.value != nil && deleted.value != nil && loaded.value != nil
+  }) else {
+    try await abandon(
+      "the save, the load, or the delete did not finish",
+      [saveTask, loadTask, deleteTask],
+      [saved, loaded, deleted]
+    )
+  }
+  guard case .success? = saved.value, case .success? = deleted.value else {
+    fatalError(
+      "guide check: the save or the delete failed: \(String(describing: saved.value)), \(String(describing: deleted.value))"
+    )
+  }
+
+  // The load started after the save and observed the state the save wrote:
+  // the gate applied the calls in start order instead of letting the read
+  // bypass the save's update/add window.
+  guard case .success("state-before-delete")? = loaded.value else {
+    fatalError(
+      "guide check: the load inside the update/add window did not observe the saved state: \(String(describing: loaded.value))"
+    )
+  }
+
+  // The delete started after the save and stays effective: the entry ends up
+  // gone, so the fallback add did not resurrect the deleted state.
+  let remaining = try await store.load(key: "account")
+  guard remaining == nil else {
+    fatalError("guide check: the fallback add resurrected the deleted state: \(remaining!)")
+  }
+  print(
+    "guide check ok: Keychain store ordering (load observes the saved state and the delete inside the update/add window stays effective)"
+  )
+}
+
 /// Runs the representative guide-example branches; the release consumer
 /// binary calls this after the archive sanity checks.
 func runGuideExampleChecks() async {
@@ -1202,6 +1656,8 @@ func runGuideExampleChecks() async {
     try await checkCancellation()
     try await checkErrorBranches()
     try await checkRefreshSignOutInterleaving()
+    try await checkStateStoreExample()
+    try await checkKeychainStoreOrdering()
     #if os(macOS)
       try await checkAuthorizationLifecycle()
     #endif
