@@ -971,7 +971,7 @@ public static class StoreFlow
 
         // On the next launch: restore the entry. This returns null when there is
         // no entry, and it does not contact the provider.
-        using var restored = await StoredSession.RestoreAsync(store, "account")
+        var restored = await StoredSession.RestoreAsync(store, "account")
             ?? throw new InvalidOperationException("No saved state.");
 
         // Refresh saves the rotated state after every success. The request is the
@@ -988,7 +988,11 @@ public static class StoreFlow
             // the session holds the new tokens, and the stored entry may hold a
             // refresh token the provider has invalidated. error.StoreError names
             // the store failure. Retry the save when the store is usable again;
-            // the save does not refresh.
+            // the save does not refresh. If this retry throws, let it propagate
+            // and keep the session: it holds the only copy of the new tokens,
+            // and disposing it would leave the invalidated entry as the only
+            // state. The session keeps working from memory until the save
+            // succeeds; see the state store guide.
             Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
             await restored.SaveAsync();
         }
@@ -997,6 +1001,11 @@ public static class StoreFlow
         // revoke the tokens or end the provider session, read them with
         // GetState() first.
         await restored.SignOutAsync();
+
+        // Dispose once the sign-out has succeeded. Disposing releases the native
+        // memory and does not call the store, so the session must outlive every
+        // outstanding save: the failure paths above do not dispose it.
+        restored.Dispose();
     }
 }
 ```

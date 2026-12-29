@@ -577,6 +577,22 @@ final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Senda
         self.service = service
     }
 
+    // The store contract requires the calls of one key to take effect in the
+    // order they start, so every operation runs one at a time under this
+    // lock: a delete started while a save sits between its failed update and
+    // the fallback add takes effect after the add, and the add cannot
+    // resurrect the deleted state. The Keychain calls are synchronous, so the
+    // section never suspends while it holds the lock.
+    private let lock = NSLock()
+
+    // A synchronous critical section that releases the lock even when body
+    // throws, so a failed write cannot block a later operation.
+    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     private func query(for key: String) -> [CFString: Any] {
         [
             kSecClass: kSecClassGenericPassword,
@@ -586,42 +602,55 @@ final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Senda
     }
 
     func load(key: String) async throws -> String? {
-        var query = query(for: key)
-        query[kSecReturnData] = true
-        query[kSecMatchLimit] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        switch SecItemCopyMatching(query as CFDictionary, &item) {
-        case errSecSuccess:
-            guard let data = item as? Data else { throw FfiStoreError.Other }
-            return String(decoding: data, as: UTF8.self)
-        case errSecItemNotFound:
-            return nil // An absent record is a normal result, not an error.
-        default:
-            throw FfiStoreError.Other
+        // The read takes effect in the order it starts like every other call,
+        // so it runs under the same lock: it cannot read the state ahead of a
+        // save it started after, nor ahead of a delete queued behind it.
+        try withLock {
+            var query = query(for: key)
+            query[kSecReturnData] = true
+            query[kSecMatchLimit] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            switch SecItemCopyMatching(query as CFDictionary, &item) {
+            case errSecSuccess:
+                guard let data = item as? Data else { throw FfiStoreError.Other }
+                return String(decoding: data, as: UTF8.self)
+            case errSecItemNotFound:
+                return nil // An absent record is a normal result, not an error.
+            default:
+                throw FfiStoreError.Other
+            }
         }
     }
 
     func save(key: String, serializedState: String) async throws {
-        // Update the existing item in place, and only add when it does not
-        // exist: deleting first would lose the previous session if the write
-        // fails partway through.
-        try Task.checkCancellation()
-        let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
-        var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            var attributes = query(for: key)
-            attributes[kSecValueData] = Data(serializedState.utf8)
-            status = SecItemAdd(attributes as CFDictionary, nil)
+        try withLock {
+            // Check cancellation inside the section, before the first Keychain
+            // mutation: an abandoned save that reaches the store late takes
+            // effect nowhere, so the delete that followed stays effective.
+            try Task.checkCancellation()
+            // Update the existing item in place, and only add when it does not
+            // exist: deleting first would lose the previous session if the
+            // write fails partway through. The whole sequence runs inside the
+            // section, so a delete started inside it takes effect after the
+            // add instead of being resurrected by it.
+            let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+            var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
+            if status == errSecItemNotFound {
+                var attributes = query(for: key)
+                attributes[kSecValueData] = Data(serializedState.utf8)
+                status = SecItemAdd(attributes as CFDictionary, nil)
+            }
+            guard status == errSecSuccess else { throw FfiStoreError.Other }
         }
-        guard status == errSecSuccess else { throw FfiStoreError.Other }
     }
 
     func delete(key: String) async throws {
-        try Task.checkCancellation()
-        let status = SecItemDelete(query(for: key) as CFDictionary)
-        // Deleting a missing entry succeeds, as the contract requires.
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw FfiStoreError.Other
+        try withLock {
+            let status = SecItemDelete(query(for: key) as CFDictionary)
+            // Deleting a missing entry succeeds, as the contract requires.
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw FfiStoreError.Other
+            }
         }
     }
 }
@@ -629,12 +658,15 @@ final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Senda
 
 This is a sketch of the example store in
 [`GuideExamplesCommon.swift`](../native/consumer-smoke/apple/GuideExamplesCommon.swift):
-the full example runs every operation through one critical section, so the
-calls of one key take effect in the order they start even when the caller
-abandons a call, and checks cancellation inside that section, so an abandoned
-save takes effect nowhere. The sketch's update-first write and error mapping
-are the contract's core; see the
-[state store guide](state-store-guide.md#ordering) for the ordering rule.
+both run every operation through one critical section, and the save checks
+cancellation inside it, before its first mutation, so the calls of one key
+take effect in the order they start, a delete started inside a save takes
+effect after the add instead of being resurrected by it, and an abandoned
+save takes effect nowhere. The full example's gate additionally carries the
+hooks its store-ordering test needs.
+The sketch's update-first write and error mapping are the contract's core;
+see the [state store guide](state-store-guide.md#ordering) for the ordering
+rule.
 
 The stored-session lifecycle, against the store above:
 
@@ -648,26 +680,30 @@ let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
 let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
 try await session.save()
 
-// On the next launch: restore it. This returns nil when there is no entry,
-// and it does not contact the provider.
-let restored = try await restoreStoredSession(store: store, key: "account")
+// On the next launch: restore the entry instead of creating a session. This
+// returns nil when there is no entry, and it does not contact the provider;
+// nil means there is nothing to restore and the user signs in again. Use only
+// one session for one key at a time: this path runs after the previous
+// session is gone, and every call below works through the restored session.
+if let restored = try await restoreStoredSession(store: store, key: "account") {
+    // Refresh saves the rotated state after every success. A refresh that
+    // fails leaves the state and the entry unchanged. When only the save
+    // fails, the error is FfiStoredSessionError.RefreshedButNotSaved: the
+    // session holds the new tokens, and save retries without another
+    // refresh.
+    try await restored.refresh(
+        configuration: configuration,
+        clientId: "native-public-client",
+        additionalParameters: [],
+        transport: transport,
+        cancellation: FfiCancellationHandle()
+    )
 
-// Refresh saves the rotated state after every success. A refresh that fails
-// leaves the state and the entry unchanged. When only the save fails, the
-// error is FfiStoredSessionError.RefreshedButNotSaved: the session holds the
-// new tokens, and save retries without another refresh.
-try await session.refresh(
-    configuration: configuration,
-    clientId: "native-public-client",
-    additionalParameters: [],
-    transport: transport,
-    cancellation: FfiCancellationHandle()
-)
-
-// Local sign-out deletes the entry. It does not contact the provider: to
-// revoke the tokens or end the provider session, read them from the state
-// first.
-try await session.signOut()
+    // Local sign-out deletes the entry. It does not contact the provider: to
+    // revoke the tokens or end the provider session, read them from the state
+    // first.
+    try await restored.signOut()
+}
 ```
 
 Tests of the store run the conformance check the library ships:

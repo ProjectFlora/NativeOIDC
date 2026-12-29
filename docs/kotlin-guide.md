@@ -584,23 +584,28 @@ val store = KeystoreStateStore(File(context.noBackupFilesDir, "oidc-state-store"
 val session = FfiStoredSession.create(store, "account", state)
 session.save()
 
-// On the next launch: restore it. This returns null when there is no entry,
-// and it does not contact the provider.
+// On the next launch: restore the entry instead of creating a session. This
+// returns null when there is no entry, and it does not contact the provider;
+// null means there is nothing to restore and the user signs in again. Use
+// only one session for one key at a time: this path runs after the previous
+// session is gone, and every call below works through the restored session.
 val restored = restoreStoredSession(store, "account")
+if (restored != null) {
+    // Refresh saves the rotated state after every success. A refresh that
+    // fails leaves the state and the entry unchanged. When only the save
+    // fails, the error is FfiStoredSessionException.RefreshedButNotSaved:
+    // the session holds the new tokens, and save retries without another
+    // refresh.
+    restored.refresh(configuration, "client", emptyList(), transport, cancellation)
 
-// Refresh saves the rotated state after every success. A refresh that fails
-// leaves the state and the entry unchanged. When only the save fails, the
-// error is FfiStoredSessionException.RefreshedButNotSaved: the session holds
-// the new tokens, and save retries without another refresh.
-session.refresh(configuration, "client", emptyList(), transport, cancellation)
+    // A re-save stores the current state without refreshing again.
+    restored.save()
 
-// A re-save stores the current state without refreshing again.
-session.save()
-
-// Local sign-out deletes the entry. It does not contact the provider: to
-// revoke the tokens or end the provider session, read them from the state
-// first.
-session.signOut()
+    // Local sign-out deletes the entry. It does not contact the provider: to
+    // revoke the tokens or end the provider session, read them from the state
+    // first.
+    restored.signOut()
+}
 ```
 
 Tests of the store run the conformance check the library ships:

@@ -1034,25 +1034,59 @@ int32_t store_remove(void* context, const char* key_utf8) {
 The stored-session flow, against the store above:
 
 ```cpp
+// Owns a store context and its session until they are freed. store_flow
+// hands both over through it when it cannot save the rotated tokens: the
+// host retries the save when the store is usable again (the save does not
+// refresh), then signs out and calls free_retained_store, or discards the
+// tokens and calls free_retained_store right away. See the state store
+// guide for the policy of a store that cannot be repaired.
+struct RetainedStore {
+    ProtectedFileStore* context = nullptr;
+    NativeOidcWindowsStoredSession* session = nullptr;
+};
+
+// Frees the retained session and its context.
+void free_retained_store(RetainedStore* retained) {
+    if (retained->session != nullptr) {
+        native_oidc_windows_stored_session_free(retained->session);
+        retained->session = nullptr;
+    }
+    delete retained->context;
+    retained->context = nullptr;
+}
+
 // Create and save after authorization, restore on the next launch, refresh
-// (which saves the rotated state), and sign out. The context and the
-// callbacks must stay valid until the session is freed.
+// (which saves the rotated state), and sign out. On the paths that finish
+// here, the session and the context are freed and *retained stays null.
+// When the refresh rotated the tokens but the store failed to save them and
+// the save retry also fails, *retained receives them: the session holds the
+// only copy of the new tokens, and freeing it would force the user to sign
+// in again. The context and the callbacks must stay valid until the session
+// is freed.
 void store_flow(const ProviderConfig& config, const std::string& state_json,
-                const std::filesystem::path& directory) {
-    ProtectedFileStore context{directory};
-    const NativeOidcWindowsStateStore store{&context, &store_load, &store_save, &store_remove};
+                const std::filesystem::path& directory, RetainedStore* retained) {
+    retained->context = new ProtectedFileStore{directory};
+    retained->session = nullptr;
+    const NativeOidcWindowsStateStore store{retained->context, &store_load, &store_save, &store_remove};
     NativeOidcWindowsStoredSession* session = nullptr;
 
-    // Frees the session on every path, including a failed call below.
+    // Frees the session on every path, including a failed call below, except
+    // the path that hands them to the host through *retained.
     struct SessionGuard {
+        RetainedStore* retained;
         NativeOidcWindowsStoredSession** session;
         ~SessionGuard() {
             if (*session != nullptr) {
                 native_oidc_windows_stored_session_free(*session);
                 *session = nullptr;
             }
+            if (retained->session == nullptr) {
+                // The host did not take the session: free the context too.
+                delete retained->context;
+                retained->context = nullptr;
+            }
         }
-    } guard{&session};
+    } guard{retained, &session};
 
     // Reports a failed call: the status names the failure, and the store
     // status the store's error. Never logs the value.
@@ -1095,7 +1129,18 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
         // the store failure. Retry the save when the store is usable again;
         // the save does not refresh.
         native_oidc_windows_result_free(refresh);
-        require_success(native_oidc_windows_stored_session_save(session), "retry save");
+        NativeOidcWindowsResult* retry = native_oidc_windows_stored_session_save(session);
+        const int32_t retry_status = native_oidc_windows_result_status(retry);
+        native_oidc_windows_result_free(retry);
+        if (retry_status != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+            // The store is still unusable. Hand the session and its context
+            // to the host instead of freeing them: the session holds the
+            // only copy of the new tokens, and the host retries the save
+            // when the store is usable again.
+            retained->session = session;
+            session = nullptr;
+            return;
+        }
     } else {
         require_success(refresh, "refresh");
     }
