@@ -11,7 +11,7 @@ use super::{
     ServiceConfiguration,
 };
 use crate::{
-    id_token::{validate_id_token_if_present, IdTokenClaims},
+    id_token::{preload_jwks, validate_id_token_if_present, IdTokenClaims},
     AuthError, CancellationHandle, HttpTransport, Result,
 };
 
@@ -297,7 +297,8 @@ impl AuthenticationState {
     /// Refreshes explicitly and only updates this state after a successful response.
     ///
     /// No automatic refresh is performed. If the operation fails, the existing
-    /// state remains unchanged.
+    /// state remains unchanged, but its refresh token may no longer be valid:
+    /// see [`Self::refresh_with_additional_parameters`].
     pub async fn refresh(
         &mut self,
         configuration: &ServiceConfiguration,
@@ -323,6 +324,18 @@ impl AuthenticationState {
     ///
     /// No automatic refresh is performed. If the operation fails, the existing
     /// state remains unchanged.
+    ///
+    /// When this state has an ID Token and `configuration` has an issuer and a
+    /// JWKS endpoint, the signing keys are loaded before the token request. If
+    /// that fails, the refresh token has not been sent, and a retry is safe.
+    ///
+    /// A failure or cancellation after the refresh token was sent can still
+    /// lose a rotated one: the response may not arrive, and the new tokens are
+    /// dropped when the returned ID Token cannot be validated. That is the
+    /// case when the ID Token is invalid, when `configuration` has no issuer
+    /// or JWKS endpoint, or when a JWKS request fails after the token request.
+    /// Such a request is made only if this state has no ID Token, or if the
+    /// new one is signed with a key that the loaded keys do not include.
     pub async fn refresh_with_additional_parameters(
         &mut self,
         configuration: &ServiceConfiguration,
@@ -347,7 +360,8 @@ impl AuthenticationState {
     /// Requests new tokens and returns the resulting state, leaving this one
     /// unchanged.
     ///
-    /// `request_cancellation` applies until the token response is received.
+    /// `request_cancellation` applies until the token response is received,
+    /// including to the JWKS request made before the token request.
     /// From then on the provider may have rotated the refresh token, so the
     /// ID Token validation has its own `validation_cancellation`.
     pub(crate) async fn refreshed(
@@ -372,6 +386,22 @@ impl AuthenticationState {
                 "authentication state has no refresh token",
             ))?;
 
+        // The provider may rotate the refresh token when it answers, and a
+        // failed validation drops the new one. When an ID Token is likely to
+        // be returned, find a JWKS failure before the refresh token is sent.
+        let preloaded_jwks = match (&configuration.issuer, &configuration.jwks_uri) {
+            (Some(_), Some(jwks_uri)) if self.token_response.id_token.is_some() => Some(
+                preload_jwks(
+                    jwks_uri,
+                    &configuration.jwks_cache,
+                    transport,
+                    request_cancellation.clone(),
+                )
+                .await?,
+            ),
+            _ => None,
+        };
+
         let body = serialize_token_form(
             &[
                 ("grant_type", "refresh_token"),
@@ -395,6 +425,7 @@ impl AuthenticationState {
             self.oidc_nonce.as_deref(),
             false,
             &configuration.trusted_audiences,
+            preloaded_jwks.as_deref(),
             &configuration.jwks_cache,
             transport,
             validation_cancellation,
@@ -466,6 +497,9 @@ pub(super) fn parse_token_response(body: &[u8]) -> Result<TokenResponse> {
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::VecDeque, sync::Mutex};
+
+    use async_trait::async_trait;
     use http::{Method, StatusCode};
     use url::{form_urlencoded, Url};
 
@@ -473,10 +507,10 @@ mod tests {
     use crate::{
         authorization::{test_support::*, validation::RESERVED_TOKEN_PARAMETERS},
         id_token::{
-            tests::{jwks, ScriptedTransport, TestKey},
+            tests::{jwks, TestKey},
             MAX_ADDITIONAL_CLAIM_DEPTH,
         },
-        HttpResponse,
+        HttpRequest, HttpResponse,
     };
 
     fn unix_now() -> u64 {
@@ -531,28 +565,94 @@ mod tests {
         })
     }
 
-    // Returns the token response, then the JWKS when an ID Token is returned.
-    fn refresh_transport(id_token: Option<&str>, key: &TestKey) -> ScriptedTransport {
+    /// Answers token requests (POST) and JWKS requests (GET) from separate
+    /// queues, and records the order in which they arrive.
+    struct RefreshProvider {
+        token_responses: Mutex<VecDeque<Result<HttpResponse>>>,
+        jwks_responses: Mutex<VecDeque<Result<HttpResponse>>>,
+        methods: Mutex<Vec<Method>>,
+    }
+
+    impl RefreshProvider {
+        fn new(
+            token_responses: Vec<Result<HttpResponse>>,
+            jwks_responses: Vec<Result<HttpResponse>>,
+        ) -> Self {
+            Self {
+                token_responses: Mutex::new(token_responses.into()),
+                jwks_responses: Mutex::new(jwks_responses.into()),
+                methods: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn methods(&self) -> Vec<Method> {
+            self.methods.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl HttpTransport for RefreshProvider {
+        async fn execute(
+            &self,
+            request: HttpRequest,
+            _cancellation: CancellationHandle,
+        ) -> Result<HttpResponse> {
+            let responses = if request.method == Method::GET {
+                &self.jwks_responses
+            } else {
+                &self.token_responses
+            };
+            self.methods.lock().unwrap().push(request.method);
+            let response = responses.lock().unwrap().pop_front();
+            response.expect("unexpected request")
+        }
+    }
+
+    /// A token response that rotates the refresh token.
+    fn rotated_response(id_token: Option<&str>) -> Result<HttpResponse> {
+        let mut body = serde_json::json!({
+            "access_token": "new-access",
+            "token_type": "Bearer",
+            "refresh_token": "new-refresh",
+        });
+        if let Some(id_token) = id_token {
+            body["id_token"] = serde_json::json!(id_token);
+        }
+        ok_response(body)
+    }
+
+    fn jwks_response(keys: &[&TestKey], cache_control: &'static str) -> Result<HttpResponse> {
+        let mut response = ok_response(jwks(keys))?;
+        response.headers.insert(
+            http::header::CACHE_CONTROL,
+            http::HeaderValue::from_static(cache_control),
+        );
+        Ok(response)
+    }
+
+    fn refresh_token(state: &AuthenticationState) -> Option<&str> {
+        state.token_response().refresh_token.as_deref()
+    }
+
+    fn refresh_transport(id_token: Option<&str>, key: &TestKey) -> RefreshProvider {
         let mut token_response = serde_json::json!({
             "access_token": "new-access",
             "token_type": "Bearer",
         });
-        let mut responses = Vec::new();
         if let Some(id_token) = id_token {
             token_response["id_token"] = serde_json::json!(id_token);
-            responses.push(ok_response(token_response));
-            responses.push(ok_response(jwks(&[key])));
-        } else {
-            responses.push(ok_response(token_response));
         }
-        ScriptedTransport::new(responses, false)
+        RefreshProvider::new(
+            vec![ok_response(token_response)],
+            vec![ok_response(jwks(&[key]))],
+        )
     }
 
     async fn refresh_with(
         state: &mut AuthenticationState,
         issuer: &str,
         trusted_audiences: &[&str],
-        transport: &ScriptedTransport,
+        transport: &RefreshProvider,
     ) -> Result<()> {
         let configuration = oidc_configuration(issuer)
             .with_trusted_audiences(trusted_audiences.iter().copied())
@@ -1473,14 +1573,7 @@ mod tests {
                 Url::parse("https://issuer.example/keys").unwrap(),
             )
             .unwrap();
-        let transport = test_transport(
-            StatusCode::OK,
-            br#"{
-                "access_token":"new-access",
-                "token_type":"Bearer",
-                "id_token":"not.a.jwt"
-            }"#,
-        );
+        let transport = refresh_transport(Some("not.a.jwt"), &TestKey::rs256());
 
         assert!(matches!(
             state
@@ -1496,6 +1589,136 @@ mod tests {
             ))
         ));
         assert_eq!(serde_json::to_value(&state).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn refresh_does_not_send_the_refresh_token_when_the_jwks_is_unavailable() {
+        let key = TestKey::rs256();
+        let id_token = key.sign(id_token_claims("user-123", None));
+        let unavailable = HttpResponse {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            headers: http::HeaderMap::new(),
+            body: Vec::new(),
+        };
+        let provider = RefreshProvider::new(
+            vec![rotated_response(Some(&id_token))],
+            vec![
+                Err(AuthError::Transport),
+                Ok(unavailable),
+                ok_response(jwks(&[&key])),
+            ],
+        );
+        let mut state = oidc_state(Some(id_token));
+        let before = serde_json::to_value(&state).unwrap();
+        const ISSUER: &str = "https://issuer.example/";
+
+        assert!(matches!(
+            refresh_with(&mut state, ISSUER, &[], &provider).await,
+            Err(AuthError::Transport)
+        ));
+        assert!(matches!(
+            refresh_with(&mut state, ISSUER, &[], &provider).await,
+            Err(AuthError::HttpStatus(StatusCode::SERVICE_UNAVAILABLE))
+        ));
+        assert_eq!(provider.methods(), [Method::GET, Method::GET]);
+        assert_eq!(serde_json::to_value(&state).unwrap(), before);
+
+        // The refresh token was not consumed, so a retry succeeds.
+        refresh_with(&mut state, ISSUER, &[], &provider)
+            .await
+            .unwrap();
+        assert_eq!(
+            provider.methods(),
+            [Method::GET, Method::GET, Method::GET, Method::POST]
+        );
+        assert_eq!(refresh_token(&state), Some("new-refresh"));
+    }
+
+    #[tokio::test]
+    async fn refresh_validates_with_preloaded_keys_that_are_not_cacheable() {
+        let key = TestKey::rs256();
+        let id_token = key.sign(id_token_claims("user-123", None));
+        for cache_control in ["no-store", "no-cache", "max-age=0"] {
+            // A second JWKS request would find no scripted response.
+            let provider = RefreshProvider::new(
+                vec![rotated_response(Some(&id_token))],
+                vec![jwks_response(&[&key], cache_control)],
+            );
+            let mut state = oidc_state(Some(id_token.clone()));
+            refresh_with(&mut state, "https://issuer.example/", &[], &provider)
+                .await
+                .unwrap();
+            assert_eq!(
+                provider.methods(),
+                [Method::GET, Method::POST],
+                "{cache_control}"
+            );
+            assert_eq!(refresh_token(&state), Some("new-refresh"));
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_requests_the_jwks_again_for_a_key_that_was_not_preloaded() {
+        let old_key = TestKey::es256("old");
+        let new_key = TestKey::es256("new");
+        let original = old_key.sign(id_token_claims("user-123", None));
+        let rotated = new_key.sign(id_token_claims("user-123", None));
+        for cache_control in ["max-age=300", "no-store"] {
+            let provider = RefreshProvider::new(
+                vec![
+                    rotated_response(Some(&rotated)),
+                    rotated_response(Some(&rotated)),
+                ],
+                vec![
+                    jwks_response(&[&old_key], cache_control),
+                    jwks_response(&[&old_key, &new_key], cache_control),
+                    jwks_response(&[&old_key], cache_control),
+                    Err(AuthError::Transport),
+                ],
+            );
+            let mut state = oidc_state(Some(original.clone()));
+            refresh_with(&mut state, "https://issuer.example/", &[], &provider)
+                .await
+                .unwrap();
+            assert_eq!(
+                provider.methods(),
+                [Method::GET, Method::POST, Method::GET],
+                "{cache_control}"
+            );
+
+            // The documented remaining case: this failure comes after the
+            // rotation, and the new tokens are dropped.
+            let mut state = oidc_state(Some(original.clone()));
+            let before = serde_json::to_value(&state).unwrap();
+            assert!(matches!(
+                refresh_with(&mut state, "https://issuer.example/", &[], &provider).await,
+                Err(AuthError::Transport)
+            ));
+            assert_eq!(serde_json::to_value(&state).unwrap(), before);
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_does_not_preload_the_jwks_without_an_id_token_or_an_issuer() {
+        let id_token = TestKey::rs256().sign(id_token_claims("user-123", None));
+        for (stored, configuration) in [
+            (None, oidc_configuration("https://issuer.example/")),
+            (Some(id_token), service_configuration()),
+        ] {
+            let provider = RefreshProvider::new(vec![rotated_response(None)], vec![]);
+            let mut state = oidc_state(stored);
+            state
+                .refresh(
+                    &configuration,
+                    "native-client",
+                    &provider,
+                    CancellationHandle::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(provider.methods(), [Method::POST]);
+            assert_eq!(refresh_token(&state), Some("new-refresh"));
+        }
     }
 
     #[tokio::test]

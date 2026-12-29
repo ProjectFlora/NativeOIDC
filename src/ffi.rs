@@ -1646,12 +1646,12 @@ mod tests {
         let transport = Arc::new(QueuedTransport {
             bodies: Mutex::new(
                 [
+                    jwks(&[&key]),
                     serde_json::json!({
                         "access_token": "new",
                         "token_type": "Bearer",
                         "id_token": id_token("someone-else"),
                     }),
-                    jwks(&[&key]),
                 ]
                 .iter()
                 .map(|body| serde_json::to_vec(body).unwrap())

@@ -49,6 +49,15 @@ interoperability testing and support policies are still evolving. Each release r
 
 ### Fixed
 
+- A refresh no longer loses a rotated refresh token when the JWKS is
+  unavailable. If the state has an ID Token and the configuration has an
+  issuer and a JWKS endpoint, the signing keys are loaded before the refresh
+  token is sent, and the ID Token is validated with those keys even when the
+  response was not cacheable. When the JWKS request fails, the refresh now
+  fails without using the refresh token, also when the provider would have
+  returned no ID Token. The user guide lists the remaining cases in which the
+  new tokens can be lost
+  ([#499](https://github.com/ProjectFlora/NativeOIDC/issues/499)).
 - The Windows package's .NET wrapper declares `#nullable enable`, so hosts
   that compile it without a nullable annotations context — `Add-Type`, used
   by the `-InProcess` mode of the real system-browser check — no longer

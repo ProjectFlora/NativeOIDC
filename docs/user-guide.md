@@ -463,13 +463,34 @@ are still kept. If that
 state has no ID Token, the first ID Token validated on a later refresh
 becomes the one that later refreshes are compared with.
 
+When the state has an ID Token and the configuration has an issuer and a JWKS
+endpoint, refresh loads the signing keys before it sends the refresh token. If
+the JWKS request fails, refresh fails without using the refresh token, and a
+retry is safe. This also applies when the provider returns no ID Token on
+refresh. Cached keys are reused, so there is not always a JWKS request; the
+Windows refresh functions build a new configuration on each call, and so load
+the keys each time.
+
 On failure or cancellation, the local previous state is unchanged. This does
-not guarantee that the server still accepts its tokens: a refresh may reach
-the server before the response is lost. The host decides retry or
-reauthentication policy, including how to handle `invalid_grant`. Serialize
-refresh and logout at the application level so a late refresh cannot restore
-state after local logout. Protect the write to persistent storage as well as
-the in-memory update.
+not guarantee that the server still accepts its tokens. A provider that
+rotates refresh tokens may already have invalidated the old one, and the new
+tokens are dropped, when:
+
+- the refresh reaches the server but the response is lost, or the refresh is
+  cancelled before it finishes;
+- the returned ID Token is invalid;
+- the response has an ID Token but the configuration has no issuer or JWKS
+  endpoint; or
+- the JWKS request fails after the token request. Refresh makes that request
+  only when the state had no ID Token, or when the ID Token is signed with a
+  key that is not among the keys loaded before.
+
+The error does not tell these cases from a failure before the token request. If
+a later refresh fails with `invalid_grant`, the user must sign in again. The
+host decides retry or reauthentication policy, including how to handle
+`invalid_grant`. Serialize refresh and logout at the application level so a
+late refresh cannot restore state after local logout. Protect the write to
+persistent storage as well as the in-memory update.
 
 ## Logout, revocation, and local deletion
 

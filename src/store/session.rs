@@ -19,7 +19,9 @@ use crate::{
 #[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum StoredSessionError {
-    /// An input was invalid, or the refresh failed. The state is unchanged.
+    /// An input was invalid, or the refresh failed. The state is unchanged,
+    /// but the provider may have invalidated its refresh token: see
+    /// [`StoredSession::refresh`].
     #[error("{}", RedactedAuthError(.0))]
     Auth(AuthError),
     /// The store failed to load, save, or delete the state.
@@ -270,6 +272,12 @@ impl StoredSession {
     /// returned future to cancel; use `cancellation`.
     ///
     /// When the refresh itself fails, the state and the store are unchanged.
+    /// The refresh token in them may no longer be valid if the failure came
+    /// after the token request, because new tokens are dropped when the
+    /// returned ID Token cannot be validated.
+    /// [`AuthenticationState::refresh_with_additional_parameters`] describes
+    /// when this can happen.
+    ///
     /// When only saving fails, the result is
     /// [`StoredSessionError::RefreshedButNotSaved`].
     pub async fn refresh(
