@@ -132,7 +132,7 @@ failures map the same way on every platform:
 | Failure | Meaning | What the host should do |
 | --- | --- | --- |
 | `Auth` | An input was invalid, or the refresh failed. The state is unchanged | The retry or re-authorization policy is the host's, including `invalid_grant` handling. Error text leaves out what a provider or transport chose: a non-standard code prints as `unrecognized_error`, and a transport's diagnostic message is omitted |
-| `Store` | The store failed to load, save, or delete | Read the store error kind; the entry is unchanged by a failed save |
+| `Store` | The store failed to load, save, or delete | Read the store error kind; the entry is unchanged by a failed save. For a failed sign-out delete, see [When sign-out cannot delete the entry](#when-sign-out-cannot-delete-the-entry) |
 | `RefreshedButNotSaved` | The refresh succeeded, but saving the new state failed | See [When a refresh succeeds but saving fails](#when-a-refresh-succeeds-but-saving-fails) |
 | `InvalidStoredState` | The stored value is not serialized authentication state. The entry is left in the store | Decide whether to delete the entry and sign in again |
 | `SignedOut` | The session was signed out before or during the operation | Stop using the session; create a new one for the key only when the sign-out succeeded |
@@ -279,6 +279,28 @@ What to do:
 
 Do not "fix" the mismatch by writing the old state back or by re-running the
 refresh: the provider has already rotated the refresh token.
+
+## When sign-out cannot delete the entry
+
+Local sign-out drops the tokens and cancels a running refresh first, then
+deletes the entry. When the delete fails (the error is `Store`), the session
+is already signed out: it can no longer read or save the state, and calling
+`sign_out` again retries the delete, which finishes the sign-out when the
+store is usable again. The entry may still exist, and it holds the state from
+before the sign-out.
+
+What to do:
+
+1. Do not treat the failed delete as a completed sign-out: until the entry is
+   gone, its tokens are still in the store.
+2. Keep the signed-out session in host-owned state and retry the sign-out
+   when the store is usable again: the retry deletes the entry through the
+   session. The language guides' store flows hand the signed-out session back
+   with an explicit delete-retry outcome for this case.
+3. If the store cannot be repaired, decide the policy for the stale entry:
+   delete it directly through the store (the host owns the store) and sign in
+   again, or leave it — after a restart it restores, its refresh fails with
+   `invalid_grant`, and the user signs in again.
 
 ## Moving an existing host to a store
 

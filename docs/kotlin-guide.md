@@ -590,22 +590,41 @@ val store = KeystoreStateStore(File(context.noBackupFilesDir, "oidc-state-store"
 val session = FfiStoredSession.create(store, "account", state)
 session.save()
 
+// What the host should do with the session the resume path hands back. The
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+sealed interface StoredSessionRecovery {
+    // The store failed to save the rotated tokens and the save retry also
+    // failed: the session is live and holds the only copy of the new tokens.
+    // Retry save() when the store is usable again (the save does not
+    // refresh), then sign out, or discard the tokens and sign in again.
+    class SaveRetry(val session: FfiStoredSession) : StoredSessionRecovery
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry signOut() when the store is usable again (the retry deletes the
+    // entry), then drop the session.
+    class DeleteRetry(val session: FfiStoredSession) : StoredSessionRecovery
+}
+
 // On the next launch: restore the entry instead of creating a session, then
 // refresh and sign out. Use only one session for one key at a time: this
-// path runs after the previous session is gone. Returns the session when the
-// refresh rotated the tokens but the store failed to save them and the save
-// retry also failed: the host owns the session from here — retry save() when
-// the store is usable again (the save does not refresh), then sign out, or
-// discard the tokens and sign in again. It returns null when there is no
-// entry, and on the paths that finish here, where the session is signed out.
-// Restoration does not contact the provider, and null means the user signs
-// in again.
+// path runs after the previous session is gone. Returns what to do with the
+// session when the store fails twice in a row: SaveRetry when the refresh
+// rotated the tokens but neither the save nor its retry stored them (the
+// session holds the only copy of the new tokens), DeleteRetry when the
+// sign-out delete failed and its retry did too (the session is signed out
+// and the entry may remain). The host owns the session from there until it
+// retries the named operation, or discards the tokens and signs in again.
+// It returns null when there is no entry, and on the paths that finish here,
+// where the session is signed out. Restoration does not contact the provider,
+// and null means the user signs in again.
 suspend fun resumeStoredSession(
     store: KeystoreStateStore,
     configuration: FfiServiceConfiguration,
     transport: NativeHttpTransport,
     cancellation: FfiCancellationHandle,
-): FfiStoredSession? {
+): StoredSessionRecovery? {
     val restored = restoreStoredSession(store, "account") ?: return null
 
     // Refresh saves the rotated state after every success. A refresh that
@@ -623,15 +642,32 @@ suspend fun resumeStoredSession(
             // The store is still unusable. Hand the session back instead of
             // letting it go out of scope: the caller decides between
             // retrying the save later and discarding the tokens.
-            return restored
+            return StoredSessionRecovery.SaveRetry(restored)
         }
     }
 
     // Local sign-out deletes the entry. It does not contact the provider: to
     // revoke the tokens or end the provider session, read them from the state
     // first.
-    restored.signOut()
-    return null
+    try {
+        restored.signOut()
+        return null
+    } catch (error: FfiStoredSessionException) {
+        // The session is signed out, but the delete failed and the stored
+        // entry remains. Retry the delete: the session stays signed out, and
+        // calling signOut() again finishes the sign-out.
+        try {
+            restored.signOut()
+            return null
+        } catch (retryError: FfiStoredSessionException) {
+            // The store is still unusable. Hand the signed-out session back
+            // instead of letting it go out of scope: the entry still holds
+            // the stale tokens, and the caller retries signOut() when the
+            // store is usable again (the retry deletes the entry), then drops
+            // the session.
+            return StoredSessionRecovery.DeleteRetry(restored)
+        }
+    }
 }
 ```
 
@@ -1011,6 +1047,11 @@ using a scripted in-process transport (no network):
   authorization, restore, refresh re-saving the rotated state, re-save, local
   sign-out), opaque and long keys map to safe distinct bounded file names, and
   overlapping operations on one key are serialized without torn values.
+- The resume path's two persistent failure handoffs: a refresh whose save and
+  save retry both fail leaves the session holding the new tokens
+  (`RefreshedButNotSaved`), and a sign-out whose delete and delete retry both
+  fail hands back the signed-out session, whose retried sign-out deletes the
+  entry.
 - Refresh with rotation and re-save; a response without a refresh token keeps
   the old one.
 - Refresh failure (`AuthorizationServer`, `HttpStatus`, `TransportFailure`),

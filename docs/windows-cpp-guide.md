@@ -1034,16 +1034,33 @@ int32_t store_remove(void* context, const char* key_utf8) {
 The stored-session flow, against the store above:
 
 ```cpp
+// What the host should do with the retained session: the two failure
+// handoffs need different operations, and the session alone cannot tell
+// them apart.
+enum class RetainedAction {
+    // The session is live and holds the only copy of the new tokens: retry
+    // the save when the store is usable again (the save does not refresh),
+    // then free the session and its context.
+    SaveRetry,
+    // The session is signed out and the entry may still exist: retry the
+    // sign-out when the store is usable again (the retry deletes the entry),
+    // then free the session and its context.
+    DeleteRetry,
+};
+
 // Owns a store context and its session until they are freed. store_flow
-// hands both over through it when it cannot save the rotated tokens, or
-// cannot finish the sign-out: the host retries when the store is usable
-// again — the save does not refresh, and a retried sign-out deletes the
-// entry — then calls free_retained_store, or discards the tokens and calls
-// free_retained_store right away. See the state store guide for the policy
-// of a store that cannot be repaired.
+// hands both over through it, with the action to retry, when it cannot save
+// the rotated tokens, or cannot finish the sign-out: the host retries when
+// the store is usable again — the save does not refresh, and a retried
+// sign-out deletes the entry — then calls free_retained_store, or discards
+// the tokens and calls free_retained_store right away. See the state store
+// guide for the policy of a store that cannot be repaired.
 struct RetainedStore {
     ProtectedFileStore* context = nullptr;
     NativeOidcWindowsStoredSession* session = nullptr;
+    // Set at each handoff in store_flow; the host reads it only when the
+    // session is not null.
+    RetainedAction action = RetainedAction::SaveRetry;
 };
 
 // Frees the retained session and its context.
@@ -1060,13 +1077,13 @@ void free_retained_store(RetainedStore* retained) {
 // (which saves the rotated state), and sign out. On the paths that finish
 // here, the session and the context are freed and *retained stays null.
 // When the refresh rotated the tokens but the store failed to save them and
-// the save retry also fails, *retained receives them: the session holds the
-// only copy of the new tokens, and freeing it would force the user to sign
-// in again. The same happens when the sign-out delete fails and its retry
-// fails: *retained receives the signed-out session, and the host retries the
-// sign-out when the store is usable again (the retry deletes the stale
-// entry). The context and the callbacks must stay valid until the session
-// is freed.
+// the save retry also fails, *retained receives them with the SaveRetry
+// action: the session holds the only copy of the new tokens, and freeing it
+// would force the user to sign in again. The same happens when the sign-out
+// delete fails and its retry fails, with the DeleteRetry action: *retained
+// receives the signed-out session, and the host retries the sign-out when
+// the store is usable again (the retry deletes the stale entry). The context
+// and the callbacks must stay valid until the session is freed.
 void store_flow(const ProviderConfig& config, const std::string& state_json,
                 const std::filesystem::path& directory, RetainedStore* retained) {
     retained->context = new ProtectedFileStore{directory};
@@ -1141,6 +1158,7 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
             // to the host instead of freeing them: the session holds the
             // only copy of the new tokens, and the host retries the save
             // when the store is usable again.
+            retained->action = RetainedAction::SaveRetry;
             retained->session = session;
             session = nullptr;
             return;
@@ -1168,6 +1186,7 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
             // still holds the stale tokens, and the host retries the sign-out
             // when the store is usable again (the retry deletes the entry),
             // then calls free_retained_store.
+            retained->action = RetainedAction::DeleteRetry;
             retained->session = session;
             session = nullptr;
             return;

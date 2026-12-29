@@ -121,6 +121,12 @@ nonisolated(unsafe) var guideKeychainStoreAfterUpdate: ((OSStatus) async -> Void
 // Production runs leave it nil, so no save ever fails here.
 nonisolated(unsafe) var guideKeychainStoreFailSave: (() -> Bool)?
 
+// Internal seam: the restored-session delete-failure check scripts the store's
+// delete to report a failure instead of deleting it. The failure happens
+// before the Keychain mutation, like a store that is already unusable.
+// Production runs leave it nil, so no delete ever fails here.
+nonisolated(unsafe) var guideKeychainStoreFailDelete: (() -> Bool)?
+
 /// The guide's Keychain persistence sketch.
 enum GuideStateStorageError: Error {
   case update(OSStatus)
@@ -364,6 +370,11 @@ final class GuideKeychainStateStore: NativeAuthenticationStateStore, @unchecked 
     // gone — and surface any other status: a failed deletion must not be
     // reported as a completed sign-out.
     try await gate.run {
+      if let failDelete = guideKeychainStoreFailDelete, failDelete() {
+        // Internal seam: the delete-failure check scripts a store failure
+        // before the Keychain mutation.
+        throw FfiStoreError.Other
+      }
       switch SecItemDelete(query(for: key) as CFDictionary) {
       case errSecSuccess, errSecItemNotFound:
         return
@@ -1593,6 +1604,81 @@ private func checkRestoredSessionSaveFailure() async throws {
   )
 }
 
+/// The guide's resume path against the restored session, for the other
+/// persistent failure: the sign-out delete fails and its retry fails too, so
+/// the helper hands back the signed-out session with a delete-retry outcome.
+/// The session can no longer read the state, the entry remains, and the
+/// retried sign-out deletes it once the store is usable again. The
+/// save-failure check above covers the other handoff.
+private func checkRestoredSessionDeleteFailure() async throws {
+  let service = "com.example.app.native-oidc-delete-failure.\(UUID().uuidString)"
+  let store = GuideKeychainStateStore(service: service)
+  defer {
+    guideKeychainStoreFailDelete = nil
+    // Remove only what this run created.
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  // After authorization: bind the state to the entry, then save it.
+  let state = try FfiAuthenticationState.fromJson(serialized: guideStateJson)
+  let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+  try await session.save()
+
+  // On the next launch the entry restores: the resume path works through
+  // this restored session, against a store whose deletes it can make fail.
+  let restored = try await restoreStoredSession(store: store, key: "account")
+  guard let restored else {
+    fatalError("guide check: the saved state did not restore")
+  }
+
+  // The sign-out delete fails, and its retry fails too: the session is
+  // signed out, and the stored entry remains.
+  guideKeychainStoreFailDelete = { true }
+  do {
+    try await restored.signOut()
+    fatalError("guide check: sign-out reported success after a failed deletion")
+  } catch let error as FfiStoredSessionError {
+    guard case .Store = error else {
+      fatalError("guide check: unexpected sign-out error: \(error)")
+    }
+  }
+  do {
+    _ = try restored.tokenResponse()
+    fatalError("guide check: the session still reads the state after sign-out")
+  } catch let error as FfiStoredSessionError {
+    guard case .SignedOut = error else {
+      fatalError("guide check: unexpected error after sign-out: \(error)")
+    }
+  }
+  do {
+    try await restored.signOut()
+    fatalError("guide check: the sign-out retry reported success after a failed deletion")
+  } catch let error as FfiStoredSessionError {
+    guard case .Store = error else {
+      fatalError("guide check: unexpected sign-out retry error: \(error)")
+    }
+  }
+  guard try await store.load(key: "account") != nil else {
+    fatalError("guide check: the failed sign-out deletes lost the stored entry")
+  }
+
+  // When the store is usable again, the caller retries the sign-out on the
+  // session it was handed back: the retry deletes the entry.
+  guideKeychainStoreFailDelete = nil
+  try await restored.signOut()
+  let remaining = try await store.load(key: "account")
+  guard remaining == nil else {
+    fatalError("guide check: the retried sign-out left the stored state in place")
+  }
+  print(
+    "guide check ok: restored-session delete failure (the signed-out session retries and deletes the entry)"
+  )
+}
+
 /// Ordering: a delete started while a save sits between its failed update and
 /// the fallback add must stay effective — the add must not resurrect the
 /// deleted state — and a load started in the same window must observe the
@@ -1770,6 +1856,7 @@ func runGuideExampleChecks() async {
     try await checkRefreshSignOutInterleaving()
     try await checkStateStoreExample()
     try await checkRestoredSessionSaveFailure()
+    try await checkRestoredSessionDeleteFailure()
     try await checkKeychainStoreOrdering()
     #if os(macOS)
       try await checkAuthorizationLifecycle()

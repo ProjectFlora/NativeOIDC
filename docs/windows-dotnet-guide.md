@@ -956,20 +956,42 @@ public sealed class KeyedProtectedStateStore : IAuthenticationStateStore
 The stored-session flow, against the store above:
 
 ```csharp
+// What the host should do with the session the store flow hands back: the
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+public enum StoredSessionRecoveryAction
+{
+    // The store failed to save the rotated tokens and the save retry also
+    // failed: the session is live and holds the only copy of the new tokens.
+    // Retry SaveAsync when the store is usable again (the save does not
+    // refresh), then sign out and dispose; or discard the tokens and dispose.
+    SaveRetry,
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry SignOutAsync when the store is usable again (the retry deletes
+    // the entry), then dispose.
+    DeleteRetry,
+}
+
+// A session the store flow hands back, with the operation to retry on it.
+public sealed record StoredSessionRecovery(StoredSession Session, StoredSessionRecoveryAction Action);
+
 public static class StoreFlow
 {
-    // Returns the session when the refresh rotated the tokens but the store
-    // failed to save them and the save retry also failed: the session holds
-    // the only copy of the new tokens, and the caller owns it from here. The
-    // caller retries the save when the store is usable again (the save does
-    // not refresh), then signs out and disposes; or it discards the tokens
-    // and disposes right away. It also returns the session when the
-    // sign-out delete failed and its retry failed: the session is signed
-    // out, and the caller retries SignOutAsync when the store is usable
-    // again (the retry deletes the entry), then disposes. See the state store
-    // guide for the policy of a store that cannot be repaired. Returns null
-    // on the paths that finish here: the session is signed out and disposed.
-    public static async Task<StoredSession?> StoreFlowAsync(
+    // Returns the recovery when the store fails twice in a row: the session
+    // and the operation to retry on it. SaveRetry: the refresh rotated the
+    // tokens but neither the save nor its retry stored them, so the session
+    // holds the only copy of the new tokens, and the caller owns it from
+    // here — it retries the save when the store is usable again (the save
+    // does not refresh), then signs out and disposes, or discards the tokens
+    // and disposes right away. DeleteRetry: the sign-out delete failed and
+    // its retry failed, so the session is signed out and the caller retries
+    // SignOutAsync when the store is usable again (the retry deletes the
+    // entry), then disposes. See the state store guide for the policy of a
+    // store that cannot be repaired. Returns null on the paths that finish
+    // here: the session is signed out and disposed.
+    public static async Task<StoredSessionRecovery?> StoreFlowAsync(
         IAuthenticationStateStore store, ProviderConfig config, string stateJson)
     {
         // After authorization: bind the new state to the entry, then save it.
@@ -1012,7 +1034,7 @@ public static class StoreFlow
                 // tokens. Not disposing alone would not retain it either,
                 // because the session's SafeHandle finalizer frees it on
                 // garbage collection.
-                return restored;
+                return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.SaveRetry);
             }
         }
 
@@ -1042,7 +1064,7 @@ public static class StoreFlow
                 // disposes. Discarding the session would leave the stale
                 // entry with no handle that can delete it through the
                 // session.
-                return restored;
+                return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.DeleteRetry);
             }
         }
 

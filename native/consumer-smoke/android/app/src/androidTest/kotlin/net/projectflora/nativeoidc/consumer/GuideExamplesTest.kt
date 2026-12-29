@@ -273,7 +273,7 @@ class GuideExamplesTest {
                 // On the next launch the entry restores: the resume path
                 // works through this restored session, against a store whose
                 // saves it can make fail.
-                val failing = FailingSaveStore(store)
+                val failing = FailingStore(store)
                 val restored = restoreStoredSession(failing, "account")
                 assertNotNull(restored)
                 val restoredSession = restored!!
@@ -318,6 +318,72 @@ class GuideExamplesTest {
             directory.deleteRecursively()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry("nativeoidc-guide-store-save-failure")
+        }
+    }
+
+    // Guide section 4 (store contract): the guide's resume path for the other
+    // persistent failure: the sign-out delete fails and its retry fails too,
+    // so the helper hands back the signed-out session with a delete-retry
+    // outcome. The session can no longer read the state, the entry remains,
+    // and the retried sign-out deletes it once the store is usable again.
+    // The save-failure test above covers the other handoff.
+    @Test
+    fun keystoreStateStoreRestoredSessionDeleteFailure() = runBlocking {
+        val directory =
+            File(context.noBackupFilesDir, "guide-store-delete-failure-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-delete-failure")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+
+                // On the next launch the entry restores: the resume path
+                // works through this restored session, against a store whose
+                // deletes it can make fail.
+                val failing = FailingStore(store)
+                val restored = restoreStoredSession(failing, "account")
+                assertNotNull(restored)
+                val restoredSession = restored!!
+
+                // The sign-out delete fails, and its retry fails too: the
+                // session is signed out, and the stored entry remains.
+                failing.failDeletes = true
+                try {
+                    restoredSession.signOut()
+                    throw AssertionError("expected the sign-out delete to fail")
+                } catch (error: FfiStoredSessionException.Store) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                try {
+                    restoredSession.tokenResponse()
+                    throw AssertionError("expected the signed-out session to refuse the state")
+                } catch (error: FfiStoredSessionException.SignedOut) {
+                    // The session is signed out.
+                }
+                try {
+                    restoredSession.signOut()
+                    throw AssertionError("expected the sign-out retry to fail")
+                } catch (error: FfiStoredSessionException.Store) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                assertNotNull(store.load("account"))
+
+                // When the store is usable again, the caller retries the
+                // sign-out on the session it was handed back: the retry
+                // deletes the entry.
+                failing.failDeletes = false
+                restoredSession.signOut()
+                assertNull(store.load("account"))
+                restoredSession.close()
+            } finally {
+                session.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-delete-failure")
         }
     }
 
@@ -912,12 +978,14 @@ private class BlockingTransport : NativeHttpTransport {
 }
 
 /**
- * Delegates to another store but fails the saves it is told to fail: the
- * failure injection the guide's resume path handles (RefreshedButNotSaved).
+ * Delegates to another store but fails the operations it is told to fail: the
+ * failure injections the guide's resume path handles (RefreshedButNotSaved on
+ * the save, and the sign-out delete that the host retries).
  */
-private class FailingSaveStore(private val delegate: NativeAuthenticationStateStore) :
+private class FailingStore(private val delegate: NativeAuthenticationStateStore) :
     NativeAuthenticationStateStore {
     var failSaves = false
+    var failDeletes = false
 
     override suspend fun load(key: String): String? = delegate.load(key)
 
@@ -926,7 +994,10 @@ private class FailingSaveStore(private val delegate: NativeAuthenticationStateSt
         delegate.save(key, serializedState)
     }
 
-    override suspend fun delete(key: String) = delegate.delete(key)
+    override suspend fun delete(key: String) {
+        if (failDeletes) throw FfiStoreException.Unavailable()
+        delegate.delete(key)
+    }
 }
 
 /** Records requests and returns one scripted response or failure. */

@@ -710,7 +710,8 @@ rule.
 The stored-session lifecycle, against the store above. The resume half is a
 function because a failed store hands its session back to the caller: the
 session holds the only copy of the new tokens when the store stays unusable,
-and dropping it would lose them.
+and dropping it would lose them; a sign-out whose delete failed needs the
+signed-out session to delete the stale entry through it.
 
 ```swift
 let store = KeychainStateStore(service: "com.example.app")
@@ -722,21 +723,40 @@ let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
 let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
 try await session.save()
 
+// What the host should do with the session the resume path hands back. The
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+enum StoredSessionRecovery {
+    // The store failed to save the rotated tokens and the save retry also
+    // failed: the session is live and holds the only copy of the new tokens.
+    // Retry `save` when the store is usable again (the save does not
+    // refresh), then sign out, or discard the tokens and sign in again.
+    case saveRetry(FfiStoredSession)
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry `signOut` when the store is usable again (the retry deletes the
+    // entry), then drop the session.
+    case deleteRetry(FfiStoredSession)
+}
+
 // On the next launch: restore the entry instead of creating a session, then
 // refresh and sign out. Use only one session for one key at a time: this
-// path runs after the previous session is gone. Returns the session when the
-// refresh rotated the tokens but the store failed to save them and the save
-// retry also failed: the host owns the session from here — retry `save` when
-// the store is usable again (the save does not refresh), then sign out, or
-// discard the tokens and sign in again. It returns nil when there is no
-// entry, and on the paths that finish here, where the session is signed out.
-// Restoration does not contact the provider, and nil means the user signs in
-// again.
+// path runs after the previous session is gone. Returns what to do with the
+// session when the store fails twice in a row: `.saveRetry` when the refresh
+// rotated the tokens but neither the save nor its retry stored them (the
+// session holds the only copy of the new tokens), `.deleteRetry` when the
+// sign-out delete failed and its retry did too (the session is signed out
+// and the entry may remain). The host owns the session from there until it
+// retries the named operation, or discards the tokens and signs in again.
+// It returns nil when there is no entry, and on the paths that finish here,
+// where the session is signed out. Restoration does not contact the provider,
+// and nil means the user signs in again.
 func resumeStoredSession(
     store: KeychainStateStore,
     configuration: FfiServiceConfiguration,
     transport: NativeHttpTransport
-) async throws -> FfiStoredSession? {
+) async throws -> StoredSessionRecovery? {
     guard let restored = try await restoreStoredSession(store: store, key: "account") else {
         return nil
     }
@@ -763,15 +783,32 @@ func resumeStoredSession(
             // The store is still unusable. Hand the session back instead of
             // letting it go out of scope: the caller decides between
             // retrying the save later and discarding the tokens.
-            return restored
+            return .saveRetry(restored)
         }
     }
 
     // Local sign-out deletes the entry. It does not contact the provider: to
     // revoke the tokens or end the provider session, read them from the state
     // first.
-    try await restored.signOut()
-    return nil
+    do {
+        try await restored.signOut()
+        return nil
+    } catch {
+        // The session is signed out, but the delete failed and the stored
+        // entry remains. Retry the delete: the session stays signed out, and
+        // calling signOut again finishes the sign-out.
+        do {
+            try await restored.signOut()
+            return nil
+        } catch {
+            // The store is still unusable. Hand the signed-out session back
+            // instead of letting it go out of scope: the entry still holds
+            // the stale tokens, and the caller retries signOut when the store
+            // is usable again (the retry deletes the entry), then drops the
+            // session.
+            return .deleteRetry(restored)
+        }
+    }
 }
 ```
 
@@ -1339,7 +1376,12 @@ The Swift examples in this guide are exercised at the following scope:
   gate and cancellation check) passes the library's conformance check, and the
   stored-session lifecycle — save after authorization, restore, refresh
   re-saving the rotated state, and local sign-out deleting the entry — runs
-  against it under a dedicated per-run service.
+  against it under a dedicated per-run service. The resume path's two
+  persistent failure handoffs run against it the same way: a refresh whose
+  save and save retry both fail leaves the session holding the new tokens
+  (`RefreshedButNotSaved`), and a sign-out whose delete and delete retry both
+  fail hands back the signed-out session, whose retried sign-out deletes the
+  entry.
   The
   authorization, callback-exchange, and cancellation paths are additionally
   exercised by the repository's Swift test suite
