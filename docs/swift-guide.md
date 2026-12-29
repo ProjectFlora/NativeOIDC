@@ -553,6 +553,137 @@ Retain the original absolute expiry instead of recalculating it from
 `expires_in` on each launch. See
 [Save, restore, and refresh](user-guide.md#save-restore-and-refresh).
 
+### Store-backed state (optional)
+
+Instead of calling save and load yourself, implement
+`NativeAuthenticationStateStore` and let a stored session (`FfiStoredSession`)
+own the persistence: it saves the new state after every successful refresh and
+deletes the entry on local sign-out, so a refresh that outlives sign-out
+cannot write the deleted state back. The
+[state store guide](state-store-guide.md) covers the contract, the error
+mapping, the concurrency expectations, and the conformance check; the host
+chooses the store and remains responsible for its security.
+
+The store contract adapts the Keychain persistence above: one
+generic-password item per key, a missing entry as a normal `nil`, and any
+other status as `FfiStoreError.Other`, so the stored value never rides in an
+error:
+
+```swift
+final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    let service: String
+
+    init(service: String) {
+        self.service = service
+    }
+
+    private func query(for key: String) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key,
+        ]
+    }
+
+    func load(key: String) async throws -> String? {
+        var query = query(for: key)
+        query[kSecReturnData] = true
+        query[kSecMatchLimit] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let data = item as? Data else { throw FfiStoreError.Other }
+            return String(decoding: data, as: UTF8.self)
+        case errSecItemNotFound:
+            return nil // An absent record is a normal result, not an error.
+        default:
+            throw FfiStoreError.Other
+        }
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        // Update the existing item in place, and only add when it does not
+        // exist: deleting first would lose the previous session if the write
+        // fails partway through.
+        try Task.checkCancellation()
+        let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+        var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var attributes = query(for: key)
+            attributes[kSecValueData] = Data(serializedState.utf8)
+            status = SecItemAdd(attributes as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw FfiStoreError.Other }
+    }
+
+    func delete(key: String) async throws {
+        try Task.checkCancellation()
+        let status = SecItemDelete(query(for: key) as CFDictionary)
+        // Deleting a missing entry succeeds, as the contract requires.
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw FfiStoreError.Other
+        }
+    }
+}
+```
+
+This is a sketch of the example store in
+[`GuideExamplesCommon.swift`](../native/consumer-smoke/apple/GuideExamplesCommon.swift):
+the full example runs every operation through one critical section, so the
+calls of one key take effect in the order they start even when the caller
+abandons a call, and checks cancellation inside that section, so an abandoned
+save takes effect nowhere. The sketch's update-first write and error mapping
+are the contract's core; see the
+[state store guide](state-store-guide.md#ordering) for the ordering rule.
+
+The stored-session lifecycle, against the store above:
+
+```swift
+let store = KeychainStateStore(service: "com.example.app")
+
+// After authorization: bind the new state to the entry, then save it. Create
+// does not call the store; if the save fails, the session still holds the
+// tokens and the save can be retried.
+let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
+let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+try await session.save()
+
+// On the next launch: restore it. This returns nil when there is no entry,
+// and it does not contact the provider.
+let restored = try await restoreStoredSession(store: store, key: "account")
+
+// Refresh saves the rotated state after every success. A refresh that fails
+// leaves the state and the entry unchanged. When only the save fails, the
+// error is FfiStoredSessionError.RefreshedButNotSaved: the session holds the
+// new tokens, and save retries without another refresh.
+try await session.refresh(
+    configuration: configuration,
+    clientId: "native-public-client",
+    additionalParameters: [],
+    transport: transport,
+    cancellation: FfiCancellationHandle()
+)
+
+// Local sign-out deletes the entry. It does not contact the provider: to
+// revoke the tokens or end the provider session, read them from the state
+// first.
+try await session.signOut()
+```
+
+Tests of the store run the conformance check the library ships:
+
+```swift
+// Writes made-up values to two keys that start with the prefix, and deletes
+// both entries at the end. Use a prefix that no real entry uses. The checks
+// cannot show that a store persists its entries, protects them, or keeps
+// values out of logs.
+try await checkStateStoreConformance(store: store, keyPrefix: "state-store-check-")
+```
+
+Use only one session for one key at a time, and create the next session for a
+key only when its sign-out has succeeded. The `InMemoryStateStore`
+(`newInMemoryStateStore()`) is for tests: it persists and encrypts nothing.
+
 ## Refresh
 
 Refresh requires a non-empty refresh token and updates `state` in place only
@@ -1097,7 +1228,13 @@ The Swift examples in this guide are exercised at the following scope:
   hop — is accepted, the first ends cancelled, and the slot is released when
   the operation ends; a scripted success flow in which a cancellation lands as
   the task enters the final serialization still reports the serialized state,
-  because the generated `toJson()` has no task-cancellation handler).
+  because the generated `toJson()` has no task-cancellation handler). The
+  store-backed state example runs the same way: the Keychain example store
+  (the guide's sketch adapted to the store contract, with its serialization
+  gate and cancellation check) passes the library's conformance check, and the
+  stored-session lifecycle — save after authorization, restore, refresh
+  re-saving the rotated state, and local sign-out deleting the entry — runs
+  against it under a dedicated per-run service.
   The
   authorization, callback-exchange, and cancellation paths are additionally
   exercised by the repository's Swift test suite
