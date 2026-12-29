@@ -19,7 +19,7 @@ NativeOIDC package, and the prototype adds no dependency to any of them.
 | Item | Value |
 | --- | --- |
 | Evaluated source | `main` at the PR branch `feature/issue-493-keyring-core-evaluation` |
-| Evaluation date | 2026-12-27, revised 2026-12-28 with the verified CI results and the review feedback |
+| Evaluation date | 2026-12-27, revised 2026-12-28 and 2026-12-29 with the verified CI results and the review feedback |
 | Host | macOS 27.3.1, arm64, Rust 1.99.1, Xcode 27.3 |
 | Prototype | `prototypes/keyring-state-store/` (standalone crate, not a workspace member) |
 | Ecosystem versions | keyring-core 1.1.1, apple-native-keyring-store 1.0.3, windows-native-keyring-store 1.1.0, android-native-keyring-store 2.0.0 |
@@ -233,6 +233,20 @@ store enforces before writing):
 | `CRED_MAX_USERNAME_LENGTH` | 513 | The host key (mapped to the username) must fit. |
 | `CRED_MAX_GENERIC_TARGET_NAME_LENGTH` | 32767 | The generated target name (prefix + user + delimiter + service + suffix) must fit. |
 
+**Key case aliases on Windows.** The Credential Manager compares target names
+case-insensitively ([CREDENTIALW.TargetName](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw#members)),
+and the store builds the target name from the entry's `user` — the host's opaque
+`key` (`{delimiter}{user}{delimiter}{service}{delimiter}`). Two keys that differ
+only in case, such as `Account` and `account`, therefore address one credential:
+saving one replaces the other, and deleting one signs out the other. The
+prototype maps the key to `user` without encoding, and the conformance suite
+cannot detect this because its keys differ by suffix
+(`{prefix}.conformance-1` vs `{prefix}.conformance-2`), not case; the aliasing
+itself was not exercised on the real store (see
+[Unverified and uncertain](#unverified-and-uncertain)). Before adoption, the
+adapter needs a case-preserving key encoding and a two-key independence test:
+two keys differing only in case must save, load, and delete independently.
+
 The store's own warning that concurrent operations on one entry are not reliably
 sequenced is addressed by the prototype's ordering design.
 
@@ -345,7 +359,7 @@ checks the round trip and that the file on disk does not contain the plaintext
 | --- | --- | --- |
 | Size limit | Works around it (chunks ≤ limit) | Not bound by it |
 | Backend | The OS credential store | An app-data file, DPAPI-encrypted |
-| Syncs across devices | Yes (with the credential store) | No |
+| Syncs across devices | Depends on credential-store and account configuration (Windows roaming unverified) | No |
 | Atomicity of a whole value | Generation-tagged; orphans from failed saves and from successful replacements | Atomic file rename |
 | Extra reads on load | One per chunk | One file read |
 | Key exposure | Key in the credential target name | Key hashed into the file name (unkeyed) |
@@ -427,8 +441,9 @@ Reasons this is conditional, not a plain adopt:
 - Packaging across four platform channels (#64) is non-trivial.
 - A production adapter must reclaim the chunking orphans — including the ones a
   successful replacement leaves behind — with a retry path ([#501](https://github.com/ProjectFlora/NativeOIDC/issues/501)),
-  decide the per-key lock and cross-instance question, and complete a
-  license/dependency review.
+  preserve the host key's case on Windows (the Credential Manager compares target
+  names case-insensitively), decide the per-key lock and cross-instance question,
+  and complete a license/dependency review.
 
 If the follow-up verification (below) confirms iOS and Android, "adopt with
 workarounds" firms up into an implementation decision; the Windows CI results
@@ -447,6 +462,10 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
   replacements — with a retry path (tracked in
   [#501](https://github.com/ProjectFlora/NativeOIDC/issues/501)), and decide
   the per-key locking and cross-instance design for production.
+- Preserve the host key's case on Windows: a case-preserving key encoding and a
+  two-key independence test are requirements before adoption, because the
+  Credential Manager compares target names case-insensitively and the prototype
+  maps the key straight to the entry's `user`.
 - Decide the Windows large-value strategy (chunking vs DPAPI file) from the CI
   evidence.
 - Design the async story (the core is synchronous) for a production adapter.
@@ -466,6 +485,10 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
   bounds the measurement — and the test requires the measured limit to be
   bounded and to reject one byte more. The conformance, size-limit, and
   workaround results are verified on the same run.
+- **Windows key case-insensitivity**: the target-name aliasing of keys that
+  differ only in case is documented from the platform docs (see
+  [Windows](#windows--verified-in-ci)) and affects the prototype's direct
+  key-to-user mapping, but no test exercised it on the real Credential Manager.
 - **Build time and binary size**: coarse single-host measurements; the rlib sizes
   are not linked-binary sizes.
 - **Packaging**: an evaluation of options, not an implementation.
