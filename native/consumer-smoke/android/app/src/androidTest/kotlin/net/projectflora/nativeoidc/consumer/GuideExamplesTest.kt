@@ -47,6 +47,7 @@ import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
 import uniffi.native_oidc.FfiStoreException
 import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.FfiStoredSessionException
 import uniffi.native_oidc.NativeAuthenticationStateStore
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginAuthorization
@@ -246,6 +247,77 @@ class GuideExamplesTest {
             directory.deleteRecursively()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry("nativeoidc-guide-store-lifecycle")
+        }
+    }
+
+    // Guide section 4 (store contract): the guide's resume path against a
+    // restored session: a refresh whose save fails reports
+    // RefreshedButNotSaved, the session keeps the new tokens, the entry keeps
+    // the previous state, and the save retry stores the new state without
+    // refreshing again. The lifecycle test above runs only a successful
+    // refresh.
+    @Test
+    fun keystoreStateStoreRestoredSessionSaveFailure() = runBlocking {
+        val directory =
+            File(context.noBackupFilesDir, "guide-store-save-failure-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-save-failure")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        val configuration = FfiServiceConfiguration(AUTHORIZE, TOKEN)
+        val cancellation = FfiCancellationHandle()
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+
+                // On the next launch the entry restores: the resume path
+                // works through this restored session, against a store whose
+                // saves it can make fail.
+                val failing = FailingSaveStore(store)
+                val restored = restoreStoredSession(failing, "account")
+                assertNotNull(restored)
+                val restoredSession = restored!!
+                assertEquals("access-0", restoredSession.tokenResponse().accessToken)
+
+                // A refresh whose save fails: the session keeps the new
+                // tokens, and the error names the store failure.
+                failing.failSaves = true
+                val rotating = ScriptedTransport(json(200, ROTATED_TOKEN_RESPONSE))
+                try {
+                    restoredSession.refresh(
+                        configuration,
+                        CLIENT_ID,
+                        emptyList(),
+                        rotating,
+                        cancellation
+                    )
+                    throw AssertionError("expected refresh to fail on the save")
+                } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                assertEquals("access-2", restoredSession.tokenResponse().accessToken)
+                assertTrue(restoredSession.hasUnsavedChanges())
+                assertFalse(store.load("account")!!.contains("access-2"))
+
+                // The save retry stores the new state without refreshing
+                // again.
+                failing.failSaves = false
+                restoredSession.save()
+                assertFalse(restoredSession.hasUnsavedChanges())
+                assertTrue(store.load("account")!!.contains("access-2"))
+
+                // Local sign-out deletes the entry.
+                restoredSession.signOut()
+                assertNull(store.load("account"))
+                restoredSession.close()
+            } finally {
+                session.close()
+                cancellation.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-save-failure")
         }
     }
 
@@ -837,6 +909,24 @@ private class BlockingTransport : NativeHttpTransport {
         cancellation.cancelled()
         throw FfiException.Cancelled()
     }
+}
+
+/**
+ * Delegates to another store but fails the saves it is told to fail: the
+ * failure injection the guide's resume path handles (RefreshedButNotSaved).
+ */
+private class FailingSaveStore(private val delegate: NativeAuthenticationStateStore) :
+    NativeAuthenticationStateStore {
+    var failSaves = false
+
+    override suspend fun load(key: String): String? = delegate.load(key)
+
+    override suspend fun save(key: String, serializedState: String) {
+        if (failSaves) throw FfiStoreException.Unavailable()
+        delegate.save(key, serializedState)
+    }
+
+    override suspend fun delete(key: String) = delegate.delete(key)
 }
 
 /** Records requests and returns one scripted response or failure. */

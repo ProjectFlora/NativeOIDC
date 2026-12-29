@@ -141,6 +141,7 @@ bool reads_id_token_claims() {
 struct MemoryStore {
     std::map<std::string, std::string> entries;
     bool fail_next_save = false;
+    bool fail_next_delete = false;
 
     NativeOidcWindowsStateStore callbacks() {
         return NativeOidcWindowsStateStore{this, &load, &save, &remove};
@@ -175,7 +176,12 @@ struct MemoryStore {
 
     static int32_t remove(void* context, const char* key) {
         try {
-            static_cast<MemoryStore*>(context)->entries.erase(key);
+            auto* store = static_cast<MemoryStore*>(context);
+            if (store->fail_next_delete) {
+                store->fail_next_delete = false;
+                return NATIVE_OIDC_WINDOWS_STORE_STATUS_UNAVAILABLE;
+            }
+            store->entries.erase(key);
             return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
         } catch (const std::exception&) {
             return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
@@ -208,8 +214,9 @@ bool succeeds(NativeOidcWindowsResult* result, const char* operation) {
 }
 
 // Runs a session with a host-supplied store: save, restore, refresh, a failed
-// save after a refresh, the retry, and local sign-out. The refreshes must
-// match the stored-session steps of ../mock-provider/Program.cs.
+// save after a refresh, the retry, a failed sign-out delete and its retry,
+// and local sign-out. The refreshes must match the stored-session steps of
+// ../mock-provider/Program.cs.
 bool runs_a_stored_session(const std::string& base_url) {
     MemoryStore store;
     const NativeOidcWindowsStateStore callbacks = store.callbacks();
@@ -262,7 +269,15 @@ bool runs_a_stored_session(const std::string& base_url) {
                  store.saved("session-refresh-2") &&
                  succeeds(native_oidc_windows_stored_session_save(session), "save retry") &&
                  store.saved("session-refresh-3") &&
-                 succeeds(native_oidc_windows_stored_session_sign_out(session), "sign-out") &&
+                 // The first delete fails: the session is signed out, but the
+                 // entry remains, and the delete can be retried.
+                 ((store.fail_next_delete = true),
+                  returns(native_oidc_windows_stored_session_sign_out(session),
+                          NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_STORE_FAILED,
+                          NATIVE_OIDC_WINDOWS_STORE_STATUS_UNAVAILABLE,
+                          "sign-out with a failing delete")) &&
+                 !store.entries.empty() &&
+                 succeeds(native_oidc_windows_stored_session_sign_out(session), "sign-out retry") &&
                  store.entries.empty() &&
                  returns(native_oidc_windows_stored_session_state(session),
                          NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_SIGNED_OUT,

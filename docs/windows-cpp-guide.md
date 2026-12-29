@@ -1035,11 +1035,12 @@ The stored-session flow, against the store above:
 
 ```cpp
 // Owns a store context and its session until they are freed. store_flow
-// hands both over through it when it cannot save the rotated tokens: the
-// host retries the save when the store is usable again (the save does not
-// refresh), then signs out and calls free_retained_store, or discards the
-// tokens and calls free_retained_store right away. See the state store
-// guide for the policy of a store that cannot be repaired.
+// hands both over through it when it cannot save the rotated tokens, or
+// cannot finish the sign-out: the host retries when the store is usable
+// again — the save does not refresh, and a retried sign-out deletes the
+// entry — then calls free_retained_store, or discards the tokens and calls
+// free_retained_store right away. See the state store guide for the policy
+// of a store that cannot be repaired.
 struct RetainedStore {
     ProtectedFileStore* context = nullptr;
     NativeOidcWindowsStoredSession* session = nullptr;
@@ -1061,7 +1062,10 @@ void free_retained_store(RetainedStore* retained) {
 // When the refresh rotated the tokens but the store failed to save them and
 // the save retry also fails, *retained receives them: the session holds the
 // only copy of the new tokens, and freeing it would force the user to sign
-// in again. The context and the callbacks must stay valid until the session
+// in again. The same happens when the sign-out delete fails and its retry
+// fails: *retained receives the signed-out session, and the host retries the
+// sign-out when the store is usable again (the retry deletes the stale
+// entry). The context and the callbacks must stay valid until the session
 // is freed.
 void store_flow(const ProviderConfig& config, const std::string& state_json,
                 const std::filesystem::path& directory, RetainedStore* retained) {
@@ -1148,7 +1152,27 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
     // Local sign-out deletes the entry. It does not contact the provider: to
     // revoke the tokens or end the provider session, read them with
     // native_oidc_windows_stored_session_state first.
-    require_success(native_oidc_windows_stored_session_sign_out(session), "sign-out");
+    NativeOidcWindowsResult* sign_out = native_oidc_windows_stored_session_sign_out(session);
+    const int32_t sign_out_status = native_oidc_windows_result_status(sign_out);
+    native_oidc_windows_result_free(sign_out);
+    if (sign_out_status != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+        // The session is signed out, but the delete failed and the stored
+        // entry remains. Retry the delete: the session stays signed out, and
+        // calling sign-out again finishes the sign-out.
+        NativeOidcWindowsResult* retry = native_oidc_windows_stored_session_sign_out(session);
+        const int32_t retry_status = native_oidc_windows_result_status(retry);
+        native_oidc_windows_result_free(retry);
+        if (retry_status != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+            // The store is still unusable. Hand the signed-out session and
+            // its context to the host instead of freeing them: the entry
+            // still holds the stale tokens, and the host retries the sign-out
+            // when the store is usable again (the retry deletes the entry),
+            // then calls free_retained_store.
+            retained->session = session;
+            session = nullptr;
+            return;
+        }
+    }
 }
 ```
 

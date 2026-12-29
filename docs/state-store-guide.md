@@ -161,9 +161,16 @@ Per platform, what the store implementation must handle:
   error), must not free the session, and must not wait for another thread that
   uses the same session.
 
-A store that serializes its own operations (a lock, a gate, a single worker)
-satisfies the ordering rule for one key. Make sure the serialization cannot
-deadlock: never wait inside a critical section for the session that holds it.
+A store that admits the operations of one key one at a time **in the order
+they start** satisfies the ordering rule for one key: a first-in-first-out
+queue or gate, like the Swift example store's gate; a single-worker queue; or
+a fair mutex that resumes its waiters in request order, like the Kotlin
+example store's `Mutex`. A mutex that admits its waiters in no particular
+order does not satisfy the rule: `NSLock`, for example, can admit a load that
+started later ahead of a delete that started earlier, so the delete takes
+effect after the load it should have preceded. Make sure the serialization
+cannot deadlock: never wait inside a critical section for the session that
+holds it.
 
 ## Security requirements
 

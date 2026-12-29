@@ -486,7 +486,10 @@ class KeystoreStateStore(
     private val keyAlias: String,
 ) : NativeAuthenticationStateStore {
     // The contract requires the calls of one key to take effect in the order
-    // they start, so every operation runs one at a time under this lock.
+    // they start, so every operation runs one at a time under this mutex. It
+    // is fair: suspended callers are resumed in request order, so the calls
+    // take effect in the order they start. A mutex that admits its waiters in
+    // no particular order would not satisfy the contract.
     private val lock = Mutex()
 
     // Keys are opaque and can contain characters a file name cannot, so the
@@ -573,7 +576,10 @@ class KeystoreStateStore(
 }
 ```
 
-The stored-session lifecycle, against the store above:
+The stored-session lifecycle, against the store above. The resume half is a
+function because a failed store hands its session back to the caller: the
+session holds the only copy of the new tokens when the store stays unusable,
+and dropping it would lose them.
 
 ```kotlin
 val store = KeystoreStateStore(File(context.noBackupFilesDir, "oidc-state-store"), "oidc-state-key")
@@ -584,27 +590,48 @@ val store = KeystoreStateStore(File(context.noBackupFilesDir, "oidc-state-store"
 val session = FfiStoredSession.create(store, "account", state)
 session.save()
 
-// On the next launch: restore the entry instead of creating a session. This
-// returns null when there is no entry, and it does not contact the provider;
-// null means there is nothing to restore and the user signs in again. Use
-// only one session for one key at a time: this path runs after the previous
-// session is gone, and every call below works through the restored session.
-val restored = restoreStoredSession(store, "account")
-if (restored != null) {
-    // Refresh saves the rotated state after every success. A refresh that
-    // fails leaves the state and the entry unchanged. When only the save
-    // fails, the error is FfiStoredSessionException.RefreshedButNotSaved:
-    // the session holds the new tokens, and save retries without another
-    // refresh.
-    restored.refresh(configuration, "client", emptyList(), transport, cancellation)
+// On the next launch: restore the entry instead of creating a session, then
+// refresh and sign out. Use only one session for one key at a time: this
+// path runs after the previous session is gone. Returns the session when the
+// refresh rotated the tokens but the store failed to save them and the save
+// retry also failed: the host owns the session from here — retry save() when
+// the store is usable again (the save does not refresh), then sign out, or
+// discard the tokens and sign in again. It returns null when there is no
+// entry, and on the paths that finish here, where the session is signed out.
+// Restoration does not contact the provider, and null means the user signs
+// in again.
+suspend fun resumeStoredSession(
+    store: KeystoreStateStore,
+    configuration: FfiServiceConfiguration,
+    transport: NativeHttpTransport,
+    cancellation: FfiCancellationHandle,
+): FfiStoredSession? {
+    val restored = restoreStoredSession(store, "account") ?: return null
 
-    // A re-save stores the current state without refreshing again.
-    restored.save()
+    // Refresh saves the rotated state after every success. A refresh that
+    // fails leaves the state and the entry unchanged.
+    try {
+        restored.refresh(configuration, "client", emptyList(), transport, cancellation)
+    } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
+        // The refresh succeeded but the store failed to save the new state:
+        // the session holds the new tokens, and the stored entry may hold a
+        // refresh token the provider has invalidated. Retry the save; it does
+        // not refresh again.
+        try {
+            restored.save()
+        } catch (retryError: FfiStoredSessionException) {
+            // The store is still unusable. Hand the session back instead of
+            // letting it go out of scope: the caller decides between
+            // retrying the save later and discarding the tokens.
+            return restored
+        }
+    }
 
     // Local sign-out deletes the entry. It does not contact the provider: to
     // revoke the tokens or end the provider session, read them from the state
     // first.
     restored.signOut()
+    return null
 }
 ```
 

@@ -963,9 +963,12 @@ public static class StoreFlow
     // the only copy of the new tokens, and the caller owns it from here. The
     // caller retries the save when the store is usable again (the save does
     // not refresh), then signs out and disposes; or it discards the tokens
-    // and disposes right away. See the state store guide for the policy of a
-    // store that cannot be repaired. Returns null on the paths that finish
-    // here: the session is signed out and disposed.
+    // and disposes right away. It also returns the session when the
+    // sign-out delete failed and its retry failed: the session is signed
+    // out, and the caller retries SignOutAsync when the store is usable
+    // again (the retry deletes the entry), then disposes. See the state store
+    // guide for the policy of a store that cannot be repaired. Returns null
+    // on the paths that finish here: the session is signed out and disposed.
     public static async Task<StoredSession?> StoreFlowAsync(
         IAuthenticationStateStore store, ProviderConfig config, string stateJson)
     {
@@ -1016,7 +1019,32 @@ public static class StoreFlow
         // Local sign-out deletes the entry. It does not contact the provider: to
         // revoke the tokens or end the provider session, read them with
         // GetState() first.
-        await restored.SignOutAsync();
+        try
+        {
+            await restored.SignOutAsync();
+        }
+        catch (StoredSessionException)
+        {
+            // The session is signed out, but the delete failed and the stored
+            // entry remains. Retry the delete: the session stays signed out,
+            // and calling SignOutAsync again finishes the sign-out.
+            Trace.TraceWarning("Sign-out could not delete the stored entry; retrying.");
+            try
+            {
+                await restored.SignOutAsync();
+            }
+            catch (StoredSessionException)
+            {
+                // The store is still unusable. Hand the signed-out session
+                // back instead of disposing it: the entry still holds the
+                // stale tokens, and the caller retries SignOutAsync when the
+                // store is usable again (the retry deletes the entry), then
+                // disposes. Discarding the session would leave the stale
+                // entry with no handle that can delete it through the
+                // session.
+                return restored;
+            }
+        }
 
         // Dispose once the sign-out has succeeded: the entry is deleted and the
         // session is no longer needed. The failure path above returns the

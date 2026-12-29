@@ -115,6 +115,12 @@ nonisolated(unsafe) var guideKeychainDelete: (CFDictionary) -> OSStatus = SecIte
 // inside the store's critical section outside this check.
 nonisolated(unsafe) var guideKeychainStoreAfterUpdate: ((OSStatus) async -> Void)?
 
+// Internal seam: the restored-session save-failure check scripts the store's
+// save to report a failure instead of writing it. The failure happens before
+// the first Keychain mutation, like a store that is already unusable.
+// Production runs leave it nil, so no save ever fails here.
+nonisolated(unsafe) var guideKeychainStoreFailSave: (() -> Bool)?
+
 /// The guide's Keychain persistence sketch.
 enum GuideStateStorageError: Error {
   case update(OSStatus)
@@ -326,6 +332,11 @@ final class GuideKeychainStateStore: NativeAuthenticationStateStore, @unchecked 
       // on purpose — outside it, a save could pass the check, queue behind the
       // delete, and mutate after it.
       try Task.checkCancellation()
+      if let failSave = guideKeychainStoreFailSave, failSave() {
+        // Internal seam: the save-failure check scripts a store failure
+        // before the first mutation.
+        throw FfiStoreError.Other
+      }
       // Update the existing item in place, and only add when it does not exist:
       // deleting first would lose the previous session if the write fails
       // partway through. The update dictionary carries only the value being
@@ -1481,6 +1492,107 @@ private func checkStateStoreExample() async throws {
   print("guide check ok: Keychain example store stored-session lifecycle")
 }
 
+/// The guide's resume path against the restored session: a refresh whose
+/// save fails reports RefreshedButNotSaved, the session keeps the new tokens
+/// (hasUnsavedChanges is true), the entry keeps the previous state, and the
+/// save retry writes the new state without another refresh. This is the
+/// restored-session failure path the lifecycle check above does not exercise:
+/// it runs only a successful refresh, through the session it created.
+private func checkRestoredSessionSaveFailure() async throws {
+  let service = "com.example.app.native-oidc-save-failure.\(UUID().uuidString)"
+  let store = GuideKeychainStateStore(service: service)
+  defer {
+    guideKeychainStoreFailSave = nil
+    // Remove only what this run created.
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: service,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
+
+  let state = try FfiAuthenticationState.fromJson(serialized: guideStateJson)
+  let configuration = try FfiServiceConfiguration(
+    authorizationEndpoint: "https://idp.example/authorize",
+    tokenEndpoint: "https://idp.example/token"
+  )
+  let transport = GuideScriptedTransport()
+  transport.responses = [
+    .success(
+      guideJSONResponse(
+        200,
+        #"{"access_token":"after-failed-save","token_type":"Bearer","refresh_token":"after-failed-save-refresh"}"#
+      )
+    ),
+  ]
+
+  // After authorization: bind the state to the entry, then save it.
+  let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+  try await session.save()
+
+  // On the next launch the entry restores: the resume path works through
+  // this restored session.
+  let restored = try await restoreStoredSession(store: store, key: "account")
+  guard let restored else {
+    fatalError("guide check: the saved state did not restore")
+  }
+  guard try restored.tokenResponse().accessToken == "old" else {
+    fatalError("guide check: the restored state was not the saved state")
+  }
+
+  // A refresh whose save fails: the session keeps the new tokens, and the
+  // error names the store failure.
+  guideKeychainStoreFailSave = { true }
+  var refreshError: (any Error)?
+  do {
+    try await restored.refresh(
+      configuration: configuration,
+      clientId: "native-public-client",
+      additionalParameters: [],
+      transport: transport,
+      cancellation: FfiCancellationHandle()
+    )
+  } catch {
+    refreshError = error
+  }
+  guideKeychainStoreFailSave = nil
+  guard
+    let sessionError = refreshError as? FfiStoredSessionError,
+    case .RefreshedButNotSaved = sessionError
+  else {
+    fatalError(
+      "guide check: a refresh with a failing save did not report RefreshedButNotSaved: \(String(describing: refreshError))"
+    )
+  }
+  guard restored.hasUnsavedChanges() else {
+    fatalError("guide check: the session did not report unsaved changes after the failed save")
+  }
+  let kept = try await store.load(key: "account")
+  guard kept?.contains("after-failed-save") != true else {
+    fatalError("guide check: the failed save wrote the new state")
+  }
+
+  // The save retry stores the new state without refreshing again.
+  try await restored.save()
+  guard !restored.hasUnsavedChanges() else {
+    fatalError("guide check: the save retry left unsaved changes")
+  }
+  let retrySaved = try await store.load(key: "account")
+  guard retrySaved?.contains("after-failed-save") == true else {
+    fatalError("guide check: the save retry did not store the new state")
+  }
+
+  // Local sign-out deletes the entry.
+  try await restored.signOut()
+  let remaining = try await store.load(key: "account")
+  guard remaining == nil else {
+    fatalError("guide check: sign-out left the stored state in place")
+  }
+  print(
+    "guide check ok: restored-session save failure (RefreshedButNotSaved, then a save retry)"
+  )
+}
+
 /// Ordering: a delete started while a save sits between its failed update and
 /// the fallback add must stay effective — the add must not resurrect the
 /// deleted state — and a load started in the same window must observe the
@@ -1657,6 +1769,7 @@ func runGuideExampleChecks() async {
     try await checkErrorBranches()
     try await checkRefreshSignOutInterleaving()
     try await checkStateStoreExample()
+    try await checkRestoredSessionSaveFailure()
     try await checkKeychainStoreOrdering()
     #if os(macOS)
       try await checkAuthorizationLifecycle()
