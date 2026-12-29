@@ -17,6 +17,7 @@ by each language and the examples and checks available today.
 | C++: Windows | [Windows C++ user guide](windows-cpp-guide.md), [Windows usage](../native/windows/README.md), [ABI reference](windows-api.md) | — |
 | .NET: Windows | [Windows .NET user guide](windows-dotnet-guide.md), [Windows usage](../native/windows/README.md#net-interop), [wrapper contract](windows-api.md#net-wrapper) | — |
 | Rust | [Manual authorization example](../examples/manual_authorization.rs), API reference below | [Coverage matrix](api-coverage.md) |
+| Store authors: any platform | [State store guide](state-store-guide.md), [Windows store reference](windows-api.md#host-supplied-state-store) | — |
 
 Each language has a complete user guide, from installation to sign-out, with
 examples that are checked against the release packages; the guides state what
