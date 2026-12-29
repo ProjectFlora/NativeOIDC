@@ -529,6 +529,11 @@ class KeystoreStateStore(
                         .put(iv)
                         .put(ciphertext)
                 val file = fileFor(key)
+                // The store owns its directory: create it before the first
+                // save, so a fresh installation needs no setup.
+                if (!directory.isDirectory && !directory.mkdirs()) {
+                    throw IOException("Could not create ${directory.path}")
+                }
                 // A unique temporary file per save, replaced in one step, so
                 // a failed save keeps the previous entry.
                 val temporary = File.createTempFile("${file.name}.", ".tmp", directory)
