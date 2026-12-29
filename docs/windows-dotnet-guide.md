@@ -958,7 +958,15 @@ The stored-session flow, against the store above:
 ```csharp
 public static class StoreFlow
 {
-    public static async Task StoreFlowAsync(
+    // Returns the session when the refresh rotated the tokens but the store
+    // failed to save them and the save retry also failed: the session holds
+    // the only copy of the new tokens, and the caller owns it from here. The
+    // caller retries the save when the store is usable again (the save does
+    // not refresh), then signs out and disposes; or it discards the tokens
+    // and disposes right away. See the state store guide for the policy of a
+    // store that cannot be repaired. Returns null on the paths that finish
+    // here: the session is signed out and disposed.
+    public static async Task<StoredSession?> StoreFlowAsync(
         IAuthenticationStateStore store, ProviderConfig config, string stateJson)
     {
         // After authorization: bind the new state to the entry, then save it.
@@ -988,13 +996,21 @@ public static class StoreFlow
             // the session holds the new tokens, and the stored entry may hold a
             // refresh token the provider has invalidated. error.StoreError names
             // the store failure. Retry the save when the store is usable again;
-            // the save does not refresh. If this retry throws, let it propagate
-            // and keep the session: it holds the only copy of the new tokens,
-            // and disposing it would leave the invalidated entry as the only
-            // state. The session keeps working from memory until the save
-            // succeeds; see the state store guide.
+            // the save does not refresh.
             Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
-            await restored.SaveAsync();
+            try
+            {
+                await restored.SaveAsync();
+            }
+            catch (StoredSessionException)
+            {
+                // The store is still unusable. Hand the session to the caller
+                // instead of disposing it: it holds the only copy of the new
+                // tokens. Not disposing alone would not retain it either,
+                // because the session's SafeHandle finalizer frees it on
+                // garbage collection.
+                return restored;
+            }
         }
 
         // Local sign-out deletes the entry. It does not contact the provider: to
@@ -1002,10 +1018,11 @@ public static class StoreFlow
         // GetState() first.
         await restored.SignOutAsync();
 
-        // Dispose once the sign-out has succeeded. Disposing releases the native
-        // memory and does not call the store, so the session must outlive every
-        // outstanding save: the failure paths above do not dispose it.
+        // Dispose once the sign-out has succeeded: the entry is deleted and the
+        // session is no longer needed. The failure path above returns the
+        // session to the caller instead of disposing it.
         restored.Dispose();
+        return null;
     }
 }
 ```
