@@ -954,6 +954,177 @@ Restoring is reading the file: there is no separate restore call. Pass the
 loaded JSON to refresh unchanged. Restoration does not contact the provider,
 so a restored token may already have been revoked.
 
+### Store-backed state (optional)
+
+Instead of calling `ProtectedStateStore` yourself, implement the store
+callbacks of `NativeOidcWindowsStateStore` and let a stored session own the
+persistence: it saves the new state after every successful refresh and deletes
+the entry on local sign-out, so a refresh that outlives sign-out cannot write
+the deleted state back. The
+[state store guide](state-store-guide.md) covers the contract, the error
+mapping, the callback rules, and the conformance check; the host chooses the
+store and remains responsible for its security.
+
+The store below adapts the protected file store above to one entry per key.
+Keys are opaque UTF-8 text that a file name cannot always carry, so the file
+name is the hex encoding of the key's bytes: safe, distinct, and stable for
+any key. Hosts with long keys may hash the key instead:
+
+```cpp
+std::filesystem::path protected_file_path(const std::filesystem::path& directory,
+                                          std::string_view key) {
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string name;
+    name.reserve(key.size() * 2 + 4);
+    for (const char raw : key) {
+        const auto byte = static_cast<unsigned char>(raw);
+        name.push_back(digits[byte >> 4]);
+        name.push_back(digits[byte & 0x0F]);
+    }
+    return directory / (name + ".bin");
+}
+
+// The callbacks of NativeOidcWindowsStateStore. They return a
+// NativeOidcWindowsStoreStatus: no exception may leave a callback, and no
+// failure may carry the value, so every failure is reported as a status. A
+// real store maps its backend's errors to the closest status; see the store
+// reference.
+struct ProtectedFileStore {
+    std::filesystem::path directory;
+};
+
+int32_t store_load(void* context, const char* key_utf8, NativeOidcWindowsLoadedValue* loaded) {
+    auto* store = static_cast<ProtectedFileStore*>(context);
+    try {
+        const std::optional<std::string> value =
+            ProtectedStateStore(protected_file_path(store->directory, key_utf8)).load();
+        if (value) {
+            native_oidc_windows_loaded_value_set(loaded, value->c_str());
+        }
+        // A missing entry is a success with no value set.
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+    } catch (const std::exception&) {
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+    }
+}
+
+int32_t store_save(void* context, const char* key_utf8, const char* state_json_utf8) {
+    auto* store = static_cast<ProtectedFileStore*>(context);
+    try {
+        ProtectedStateStore(protected_file_path(store->directory, key_utf8)).save(state_json_utf8);
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+    } catch (const std::exception&) {
+        // The file store replaces the entry in one step, so a failed save
+        // keeps the previous entry, as the contract requires.
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+    }
+}
+
+int32_t store_remove(void* context, const char* key_utf8) {
+    auto* store = static_cast<ProtectedFileStore*>(context);
+    try {
+        ProtectedStateStore(protected_file_path(store->directory, key_utf8)).remove();
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_SUCCESS;
+    } catch (const std::exception&) {
+        return NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER;
+    }
+}
+```
+
+The stored-session flow, against the store above:
+
+```cpp
+// Create and save after authorization, restore on the next launch, refresh
+// (which saves the rotated state), and sign out. The context and the
+// callbacks must stay valid until the session is freed.
+void store_flow(const ProviderConfig& config, const std::string& state_json,
+                const std::filesystem::path& directory) {
+    ProtectedFileStore context{directory};
+    const NativeOidcWindowsStateStore store{&context, &store_load, &store_save, &store_remove};
+    NativeOidcWindowsStoredSession* session = nullptr;
+
+    // Frees the session on every path, including a failed call below.
+    struct SessionGuard {
+        NativeOidcWindowsStoredSession** session;
+        ~SessionGuard() {
+            if (*session != nullptr) {
+                native_oidc_windows_stored_session_free(*session);
+                *session = nullptr;
+            }
+        }
+    } guard{&session};
+
+    // Reports a failed call: the status names the failure, and the store
+    // status the store's error. Never logs the value.
+    auto require_success = [](NativeOidcWindowsResult* result, const char* operation) {
+        if (native_oidc_windows_result_status(result) != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+            const int32_t store_status = native_oidc_windows_result_store_status(result);
+            native_oidc_windows_result_free(result);
+            throw std::runtime_error(std::string(operation) + " failed, store status " +
+                                     std::to_string(store_status));
+        }
+        native_oidc_windows_result_free(result);
+    };
+
+    // After authorization: bind the state JSON to the entry, then save it.
+    // Create does not call the store; if the save fails, the session still
+    // holds the tokens and the save can be retried.
+    require_success(
+        native_oidc_windows_stored_session_create(
+            &store, "account", state_json.c_str(), &session),
+        "create");
+    require_success(native_oidc_windows_stored_session_save(session), "save");
+
+    // Refresh saves the rotated state after every success. The request is
+    // the refresh request without the "state" member, which the session
+    // supplies. A refresh that fails leaves the state and the entry
+    // unchanged.
+    const std::string request = to_utf8(configuration_fields(config));
+    NativeOidcWindowsCancellationHandle* cancellation =
+        native_oidc_windows_cancellation_new();
+    NativeOidcWindowsResult* refresh = native_oidc_windows_stored_session_refresh(
+        session, request.c_str(), cancellation);
+    native_oidc_windows_cancellation_free(cancellation);
+    if (native_oidc_windows_result_status(refresh) ==
+        NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_REFRESHED_BUT_NOT_SAVED) {
+        // The refresh succeeded but the store failed to save the new state:
+        // the session holds the new tokens, and the stored entry may hold a
+        // refresh token the provider has invalidated. The store status names
+        // the store failure. Retry the save when the store is usable again;
+        // the save does not refresh.
+        native_oidc_windows_result_free(refresh);
+        require_success(native_oidc_windows_stored_session_save(session), "retry save");
+    } else {
+        require_success(refresh, "refresh");
+    }
+
+    // Local sign-out deletes the entry. It does not contact the provider: to
+    // revoke the tokens or end the provider session, read them with
+    // native_oidc_windows_stored_session_state first.
+    require_success(native_oidc_windows_stored_session_sign_out(session), "sign-out");
+}
+```
+
+Tests of a store run the conformance check the library ships:
+
+```cpp
+// Writes made-up values to two keys that start with the prefix, and deletes
+// both entries at the end. Use a prefix that no real entry uses. The checks
+// cannot show that a store persists or protects its entries; the error value
+// names the check that failed.
+bool check_store_conformance(const NativeOidcWindowsStateStore* store) {
+    NativeOidcWindowsResult* result =
+        native_oidc_windows_check_state_store_conformance(store, "conformance-");
+    const bool ok =
+        native_oidc_windows_result_status(result) == NATIVE_OIDC_WINDOWS_STATUS_SUCCESS;
+    native_oidc_windows_result_free(result);
+    return ok;
+}
+```
+
+Use only one session for one key at a time, and create the next session for a
+key only when its sign-out has succeeded.
+
 ## 5. Refresh and re-save
 
 Refresh sends the stored refresh token and returns a replacement state.
@@ -1280,6 +1451,12 @@ which checks every request it receives:
   redirect, a reserved additional parameter, end-session without its
   endpoint, and refresh without a stored state. Sign-in through
   `start_sign_in` also takes this path.
+
+The store-backed examples of [section 4](#store-backed-state-optional) are
+compiled with the guide like every other `cpp` block; the guide runner does
+not execute them. The stored-session lifecycle against a callback store is
+executed by the Windows release consumer fixture; see the
+[store reference](windows-api.md#host-supplied-state-store).
 
 Run it with the other Windows consumers on a Windows host with Visual
 Studio (C++ and CMake) and the .NET SDK:
