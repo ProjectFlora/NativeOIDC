@@ -389,6 +389,15 @@ public static class Requests
         return request.ToJsonString();
     }
 
+    // The stored-session refresh request: the same fields as Refresh, without
+    // the "state" member, which the session supplies.
+    public static string StoredRefresh(ProviderConfig config)
+    {
+        var request = ConfigurationFields(config);
+        SetOptional(request, "jwks_uri", config.JwksUri);
+        return request.ToJsonString();
+    }
+
     public static string EndSession(ProviderConfig config, string? idTokenHint)
     {
         var request = ConfigurationFields(config);
@@ -968,12 +977,7 @@ public static class StoreFlow
         // Refresh saves the rotated state after every success. The request is the
         // refresh request without the "state" member, which the session supplies.
         // A refresh that fails leaves the stored state unchanged.
-        var request = new JsonObject
-        {
-            ["authorization_endpoint"] = config.AuthorizationEndpoint,
-            ["token_endpoint"] = config.TokenEndpoint,
-            ["client_id"] = config.ClientId,
-        }.ToJsonString();
+        var request = Requests.StoredRefresh(config);
         try
         {
             await restored.RefreshAsync(request);

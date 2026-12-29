@@ -1079,11 +1079,13 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
     // the refresh request without the "state" member, which the session
     // supplies. A refresh that fails leaves the state and the entry
     // unchanged.
-    const std::string request = to_utf8(configuration_fields(config));
+    const JsonObject request = configuration_fields(config);
+    set_optional(request, L"jwks_uri", config.jwks_uri);
+    const std::string request_json = to_utf8(request);
     NativeOidcWindowsCancellationHandle* cancellation =
         native_oidc_windows_cancellation_new();
     NativeOidcWindowsResult* refresh = native_oidc_windows_stored_session_refresh(
-        session, request.c_str(), cancellation);
+        session, request_json.c_str(), cancellation);
     native_oidc_windows_cancellation_free(cancellation);
     if (native_oidc_windows_result_status(refresh) ==
         NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_REFRESHED_BUT_NOT_SAVED) {
