@@ -947,62 +947,68 @@ public sealed class KeyedProtectedStateStore : IAuthenticationStateStore
 The stored-session flow, against the store above:
 
 ```csharp
-public static async Task StoreFlowAsync(
-    IAuthenticationStateStore store, ProviderConfig config, string stateJson)
+public static class StoreFlow
 {
-    // After authorization: bind the new state to the entry, then save it.
-    // Create does not call the store; if the save fails, the session still
-    // holds the tokens and the save can be retried.
-    using (var session = StoredSession.Create(store, "account", stateJson))
+    public static async Task StoreFlowAsync(
+        IAuthenticationStateStore store, ProviderConfig config, string stateJson)
     {
-        await session.SaveAsync();
-    }
+        // After authorization: bind the new state to the entry, then save it.
+        // Create does not call the store; if the save fails, the session still
+        // holds the tokens and the save can be retried.
+        using (var session = StoredSession.Create(store, "account", stateJson))
+        {
+            await session.SaveAsync();
+        }
 
-    // On the next launch: restore the entry. This returns null when there is
-    // no entry, and it does not contact the provider.
-    using var restored = await StoredSession.RestoreAsync(store, "account")
-        ?? throw new InvalidOperationException("No saved state.");
+        // On the next launch: restore the entry. This returns null when there is
+        // no entry, and it does not contact the provider.
+        using var restored = await StoredSession.RestoreAsync(store, "account")
+            ?? throw new InvalidOperationException("No saved state.");
 
-    // Refresh saves the rotated state after every success. The request is the
-    // refresh request without the "state" member, which the session supplies.
-    // A refresh that fails leaves the stored state unchanged.
-    var request = new JsonObject
-    {
-        ["authorization_endpoint"] = config.AuthorizationEndpoint,
-        ["token_endpoint"] = config.TokenEndpoint,
-        ["client_id"] = config.ClientId,
-    }.ToJsonString();
-    try
-    {
-        await restored.RefreshAsync(request);
-    }
-    catch (StoredSessionException error) when (error.Failure == StoredSessionFailure.RefreshedButNotSaved)
-    {
-        // The refresh succeeded but the store failed to save the new state:
-        // the session holds the new tokens, and the stored entry may hold a
-        // refresh token the provider has invalidated. error.StoreError names
-        // the store failure. Retry the save when the store is usable again;
-        // the save does not refresh.
-        Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
-        await restored.SaveAsync();
-    }
+        // Refresh saves the rotated state after every success. The request is the
+        // refresh request without the "state" member, which the session supplies.
+        // A refresh that fails leaves the stored state unchanged.
+        var request = new JsonObject
+        {
+            ["authorization_endpoint"] = config.AuthorizationEndpoint,
+            ["token_endpoint"] = config.TokenEndpoint,
+            ["client_id"] = config.ClientId,
+        }.ToJsonString();
+        try
+        {
+            await restored.RefreshAsync(request);
+        }
+        catch (StoredSessionException error) when (error.Failure == StoredSessionFailure.RefreshedButNotSaved)
+        {
+            // The refresh succeeded but the store failed to save the new state:
+            // the session holds the new tokens, and the stored entry may hold a
+            // refresh token the provider has invalidated. error.StoreError names
+            // the store failure. Retry the save when the store is usable again;
+            // the save does not refresh.
+            Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
+            await restored.SaveAsync();
+        }
 
-    // Local sign-out deletes the entry. It does not contact the provider: to
-    // revoke the tokens or end the provider session, read them with
-    // GetState() first.
-    await restored.SignOutAsync();
+        // Local sign-out deletes the entry. It does not contact the provider: to
+        // revoke the tokens or end the provider session, read them with
+        // GetState() first.
+        await restored.SignOutAsync();
+    }
 }
 ```
 
 Tests of the store run the conformance check the library ships:
 
 ```csharp
-// Writes made-up values to two keys that start with the prefix, and deletes
-// both entries at the end. Use a prefix that no real entry uses. The checks
-// cannot show that a store persists its entries, protects them, or keeps
-// values out of logs.
-public static Task CheckStoreAsync(IAuthenticationStateStore store) =>
-    NativeOidcWindows.CheckStateStoreConformanceAsync(store, "conformance-");
+public static class StoreChecks
+{
+    // Writes made-up values to two keys that start with the prefix, and deletes
+    // both entries at the end. Use a prefix that no real entry uses. The checks
+    // cannot show that a store persists its entries, protects them, or keeps
+    // values out of logs.
+    public static Task CheckStoreAsync(IAuthenticationStateStore store) =>
+        NativeOidcWindows.CheckStateStoreConformanceAsync(store, "conformance-");
+}
 ```
 
 Use only one session for one key at a time, and create the next session for a
