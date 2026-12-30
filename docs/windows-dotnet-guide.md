@@ -953,7 +953,11 @@ public sealed class KeyedProtectedStateStore : IAuthenticationStateStore
 }
 ```
 
-The stored-session flow, against the store above:
+The stored-session flow, against the store above, has two paths: the sign-in
+path runs after a new authorization, and the startup path runs on the next
+launch and restores the entry. A returning user with only a saved entry
+follows the startup path: running the sign-in path first would overwrite the
+stored entry — possibly with older cached JSON — before the restore reads it.
 
 ```csharp
 // What the host should do with the session the store flow hands back: the
@@ -981,110 +985,149 @@ public sealed record StoredSessionRecovery(StoredSession Session, StoredSessionR
 
 public static class StoreFlow
 {
-    // Returns the recovery when the store cannot save the state: SaveRetry
-    // when the save after authorization failed, or when the refresh rotated
-    // the tokens but neither the save nor its retry stored them — the
-    // session holds the only copy of the tokens, and the caller owns it from
-    // here, so it retries the save when the store is usable again (the save
-    // does not refresh). DeleteRetry: the sign-out delete failed and
-    // its retry failed, so the session is signed out and the caller retries
-    // SignOutAsync when the store is usable again (the retry deletes the
-    // entry), then disposes. See the state store guide for the policy of a
-    // store that cannot be repaired. Returns null on the paths that finish
-    // here: the session is signed out and disposed.
+    // The sign-in path, after authorization: bind the new state to the
+    // entry, then save it. A returning user with a saved entry does not run
+    // this path: it would overwrite the stored entry before the startup
+    // path below reads it. Create does not call the store; if the save
+    // fails, the session still holds the tokens and the save can be retried
+    // on it. Returns the recovery when the store cannot save the state:
+    // SaveRetry, the caller owns the session from there, retries SaveAsync
+    // when the store is usable again (the save does not refresh), then
+    // applies the state store guide's policy. Returns null when the save
+    // succeeded: the entry holds the new state. The session is disposed on
+    // every exit that does not hand it back, including an exception outside
+    // the recovery catch: the session's SafeHandle finalizer frees it on
+    // garbage collection only later, and the native session and its
+    // callback context wait until then.
     public static async Task<StoredSessionRecovery?> StoreFlowAsync(
-        IAuthenticationStateStore store, ProviderConfig config, string stateJson)
+        IAuthenticationStateStore store, string stateJson)
     {
-        // After authorization: bind the new state to the entry, then save it.
-        // Create does not call the store; if the save fails, the session still
-        // holds the tokens and the save can be retried on it.
         var session = StoredSession.Create(store, "account", stateJson);
+        var handedBack = false;
         try
         {
-            await session.SaveAsync();
-        }
-        catch (StoredSessionException)
-        {
-            // The store is unusable. Hand the session to the caller instead
-            // of disposing it: it holds the tokens, and the caller retries
-            // the save when the store is usable again. Not disposing alone
-            // would not retain it either, because the session's SafeHandle
-            // finalizer frees it on garbage collection.
-            return new StoredSessionRecovery(session, StoredSessionRecoveryAction.SaveRetry);
-        }
-        session.Dispose();
-
-        // On the next launch: restore the entry. This returns null when there is
-        // no entry, and it does not contact the provider.
-        var restored = await StoredSession.RestoreAsync(store, "account")
-            ?? throw new InvalidOperationException("No saved state.");
-
-        // Refresh saves the rotated state after every success. The request is the
-        // refresh request without the "state" member, which the session supplies.
-        // A refresh that fails leaves the stored state unchanged.
-        var request = Requests.StoredRefresh(config);
-        try
-        {
-            await restored.RefreshAsync(request);
-        }
-        catch (StoredSessionException error) when (error.Failure == StoredSessionFailure.RefreshedButNotSaved)
-        {
-            // The refresh succeeded but the store failed to save the new state:
-            // the session holds the new tokens, and the stored entry may hold a
-            // refresh token the provider has invalidated. error.StoreError names
-            // the store failure. Retry the save when the store is usable again;
-            // the save does not refresh.
-            Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
             try
             {
-                await restored.SaveAsync();
+                await session.SaveAsync();
             }
             catch (StoredSessionException)
             {
-                // The store is still unusable. Hand the session to the caller
-                // instead of disposing it: it holds the only copy of the new
-                // tokens. Not disposing alone would not retain it either,
-                // because the session's SafeHandle finalizer frees it on
-                // garbage collection.
-                return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.SaveRetry);
+                // The store is unusable. Hand the session to the caller
+                // instead of disposing it: it holds the tokens, and the
+                // caller retries the save when the store is usable again.
+                handedBack = true;
+                return new StoredSessionRecovery(session, StoredSessionRecoveryAction.SaveRetry);
             }
         }
+        finally
+        {
+            // Dispose unless the caller took the session over.
+            if (!handedBack) session.Dispose();
+        }
+        return null;
+    }
 
-        // Local sign-out deletes the entry. It does not contact the provider: to
-        // revoke the tokens or end the provider session, read them with
-        // GetState() first.
+    // The startup path, on the next launch: restore the entry instead of
+    // creating one, then refresh and sign out. Restoration does not contact
+    // the provider, and a missing entry is a normal result: the path
+    // returns null without writing, so the stored entry is never
+    // overwritten before it is read, and the user signs in again —
+    // StoreFlowAsync runs after the new authorization. Returns the recovery
+    // when the store fails twice in a row: SaveRetry when the refresh
+    // rotated the tokens but neither the save nor its retry stored them
+    // (the session holds the only copy of the new tokens, and the caller
+    // owns it from there), DeleteRetry when the sign-out delete failed and
+    // its retry failed too (the session is signed out, and the caller
+    // retries SignOutAsync when the store is usable again, then disposes).
+    // See the state store guide for the policy of a store that cannot be
+    // repaired. Returns null on the paths that finish here, where the
+    // session is signed out and disposed. The session is disposed on every
+    // exit that does not hand it back: the successful sign-out, an
+    // exception while the refresh request is built, and an ordinary auth,
+    // transport, or provider failure from the refresh.
+    public static async Task<StoredSessionRecovery?> ResumeStoreFlowAsync(
+        IAuthenticationStateStore store, ProviderConfig config)
+    {
+        var restored = await StoredSession.RestoreAsync(store, "account");
+        if (restored is null)
+        {
+            // No entry: nothing is written, and the user signs in again.
+            return null;
+        }
+        var handedBack = false;
         try
         {
-            await restored.SignOutAsync();
-        }
-        catch (StoredSessionException)
-        {
-            // The session is signed out, but the delete failed and the stored
-            // entry remains. Retry the delete: the session stays signed out,
-            // and calling SignOutAsync again finishes the sign-out.
-            Trace.TraceWarning("Sign-out could not delete the stored entry; retrying.");
+            // Refresh saves the rotated state after every success. The request is the
+            // refresh request without the "state" member, which the session supplies.
+            // A refresh that fails leaves the stored state unchanged.
+            var request = Requests.StoredRefresh(config);
+            try
+            {
+                await restored.RefreshAsync(request);
+            }
+            catch (StoredSessionException error) when (error.Failure == StoredSessionFailure.RefreshedButNotSaved)
+            {
+                // The refresh succeeded but the store failed to save the new state:
+                // the session holds the new tokens, and the stored entry may hold a
+                // refresh token the provider has invalidated. error.StoreError names
+                // the store failure. Retry the save when the store is usable again;
+                // the save does not refresh.
+                Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
+                try
+                {
+                    await restored.SaveAsync();
+                }
+                catch (StoredSessionException)
+                {
+                    // The store is still unusable. Hand the session to the caller
+                    // instead of disposing it: it holds the only copy of the new
+                    // tokens. Not disposing alone would not retain it either,
+                    // because the session's SafeHandle finalizer frees it on
+                    // garbage collection.
+                    handedBack = true;
+                    return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.SaveRetry);
+                }
+            }
+
+            // Local sign-out deletes the entry. It does not contact the provider: to
+            // revoke the tokens or end the provider session, read them with
+            // GetState() first.
             try
             {
                 await restored.SignOutAsync();
             }
             catch (StoredSessionException)
             {
-                // The store is still unusable. Hand the signed-out session
-                // back instead of disposing it: the entry still holds the
-                // stale tokens, and the caller retries SignOutAsync when the
-                // store is usable again (the retry deletes the entry), then
-                // disposes. Discarding the session would leave the stale
-                // entry with no handle that can delete it through the
-                // session.
-                return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.DeleteRetry);
+                // The session is signed out, but the delete failed and the stored
+                // entry remains. Retry the delete: the session stays signed out,
+                // and calling SignOutAsync again finishes the sign-out.
+                Trace.TraceWarning("Sign-out could not delete the stored entry; retrying.");
+                try
+                {
+                    await restored.SignOutAsync();
+                }
+                catch (StoredSessionException)
+                {
+                    // The store is still unusable. Hand the signed-out session
+                    // back instead of disposing it: the entry still holds the
+                    // stale tokens, and the caller retries SignOutAsync when the
+                    // store is usable again (the retry deletes the entry), then
+                    // disposes. Discarding the session would leave the stale
+                    // entry with no handle that can delete it through the
+                    // session.
+                    handedBack = true;
+                    return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.DeleteRetry);
+                }
             }
+            return null;
         }
-
-        // Dispose once the sign-out has succeeded: the entry is deleted and the
-        // session is no longer needed. The failure path above returns the
-        // session to the caller instead of disposing it.
-        restored.Dispose();
-        return null;
+        finally
+        {
+            // Dispose on every exit that does not hand the session back:
+            // without it, the native session and its callback context wait
+            // for the SafeHandle finalizer.
+            if (!handedBack) restored.Dispose();
+        }
     }
 }
 ```

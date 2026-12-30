@@ -628,7 +628,14 @@ suspend fun resumeStoredSession(
     val restored = restoreStoredSession(store, "account") ?: return null
 
     // Refresh saves the rotated state after every success. A refresh that
-    // fails leaves the state and the entry unchanged.
+    // fails leaves the state and the entry unchanged. To cancel the refresh,
+    // signal `cancellation` and await the call: once the token response has
+    // arrived the provider may have rotated the refresh token, and the
+    // library still validates the response and saves the new state, so the
+    // entry never keeps a token the provider may have invalidated. Cancelling
+    // the surrounding coroutine instead (a `withTimeout`, for example)
+    // abandons the call before that save, and the helper returns no session
+    // to retry it on.
     try {
         restored.refresh(configuration, "client", emptyList(), transport, cancellation)
     } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {

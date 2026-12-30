@@ -1031,7 +1031,11 @@ int32_t store_remove(void* context, const char* key_utf8) {
 }
 ```
 
-The stored-session flow, against the store above:
+The stored-session flow, against the store above, has two paths: the
+sign-in path runs after a new authorization, and the startup path runs on the
+next launch and restores the entry. A returning user with only a saved entry
+follows the startup path: running the sign-in path first would overwrite the
+stored entry — possibly with older cached JSON — before the restore reads it.
 
 ```cpp
 // What the host should do with the retained session: the two failure
@@ -1050,8 +1054,8 @@ enum class RetainedAction {
     DeleteRetry,
 };
 
-// Owns a store context and its session until they are freed. store_flow
-// hands both over through it, with the action to retry, when it cannot save
+// Owns a store context and its session until they are freed. The flows below
+// hand both over through it, with the action to retry, when they cannot save
 // the state — after authorization, or the tokens rotated by a refresh — or
 // cannot finish the sign-out: the host retries when the store is usable
 // again — the save does not refresh, and a retried sign-out deletes the
@@ -1061,8 +1065,8 @@ enum class RetainedAction {
 struct RetainedStore {
     ProtectedFileStore* context = nullptr;
     NativeOidcWindowsStoredSession* session = nullptr;
-    // Set at each handoff in store_flow; the host reads it only when the
-    // session is not null.
+    // Set at each handoff in the flows below; the host reads it only when
+    // the session is not null.
     RetainedAction action = RetainedAction::SaveRetry;
 };
 
@@ -1076,59 +1080,53 @@ void free_retained_store(RetainedStore* retained) {
     retained->context = nullptr;
 }
 
-// Create and save after authorization, restore on the next launch, refresh
-// (which saves the rotated state), and sign out. On the paths that finish
-// here, the session and the context are freed and *retained stays null.
-// When the save after authorization fails, *retained receives the session
-// with the SaveRetry action: it holds the tokens, and freeing it would force
-// the user to sign in again. The same happens when the store failed to save
-// the state rotated by the refresh and the save retry also fails. And when
-// the sign-out delete fails and its retry fails, *retained receives the
-// signed-out session with the DeleteRetry action, and the host retries the
-// sign-out when the store is usable again (the retry deletes the stale
-// entry). The context and the callbacks must stay valid until the session is
-// freed.
-void store_flow(const ProviderConfig& config, const std::string& state_json,
-                const std::filesystem::path& directory, RetainedStore* retained) {
+// Frees the session on every path, including a failed call, except the path
+// that hands them to the host through *retained; when the host did not take
+// the session, it frees the context too.
+struct SessionGuard {
+    RetainedStore* retained;
+    NativeOidcWindowsStoredSession** session;
+    ~SessionGuard() {
+        if (*session != nullptr) {
+            native_oidc_windows_stored_session_free(*session);
+            *session = nullptr;
+        }
+        if (retained->session == nullptr) {
+            // The host did not take the session: free the context too.
+            delete retained->context;
+            retained->context = nullptr;
+        }
+    }
+};
+
+// Reports a failed call: the status names the failure, and the store
+// status the store's error. Never logs the value.
+void require_success(NativeOidcWindowsResult* result, const char* operation) {
+    if (native_oidc_windows_result_status(result) != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+        const int32_t store_status = native_oidc_windows_result_store_status(result);
+        native_oidc_windows_result_free(result);
+        throw std::runtime_error(std::string(operation) + " failed, store status " +
+                                 std::to_string(store_status));
+    }
+    native_oidc_windows_result_free(result);
+}
+
+// The sign-in path, after authorization: bind the state JSON to the entry,
+// then save it. A returning user with a saved entry does not run this path:
+// it would overwrite the stored entry before the startup path below reads
+// it. Create does not call the store; if the save fails, the session still
+// holds the tokens: hand it to the host instead of freeing it, so the save
+// can be retried when the store is usable again. On the paths that finish
+// here, the session and the context are freed and *retained stays null. The
+// context and the callbacks must stay valid until the session is freed.
+void store_flow(const std::string& state_json, const std::filesystem::path& directory,
+                RetainedStore* retained) {
     retained->context = new ProtectedFileStore{directory};
     retained->session = nullptr;
     const NativeOidcWindowsStateStore store{retained->context, &store_load, &store_save, &store_remove};
     NativeOidcWindowsStoredSession* session = nullptr;
+    SessionGuard guard{retained, &session};
 
-    // Frees the session on every path, including a failed call below, except
-    // the path that hands them to the host through *retained.
-    struct SessionGuard {
-        RetainedStore* retained;
-        NativeOidcWindowsStoredSession** session;
-        ~SessionGuard() {
-            if (*session != nullptr) {
-                native_oidc_windows_stored_session_free(*session);
-                *session = nullptr;
-            }
-            if (retained->session == nullptr) {
-                // The host did not take the session: free the context too.
-                delete retained->context;
-                retained->context = nullptr;
-            }
-        }
-    } guard{retained, &session};
-
-    // Reports a failed call: the status names the failure, and the store
-    // status the store's error. Never logs the value.
-    auto require_success = [](NativeOidcWindowsResult* result, const char* operation) {
-        if (native_oidc_windows_result_status(result) != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
-            const int32_t store_status = native_oidc_windows_result_store_status(result);
-            native_oidc_windows_result_free(result);
-            throw std::runtime_error(std::string(operation) + " failed, store status " +
-                                     std::to_string(store_status));
-        }
-        native_oidc_windows_result_free(result);
-    };
-
-    // After authorization: bind the state JSON to the entry, then save it.
-    // Create does not call the store; if the save fails, the session still
-    // holds the tokens: hand it to the host instead of freeing it, so the
-    // save can be retried when the store is usable again.
     require_success(
         native_oidc_windows_stored_session_create(
             &store, "account", state_json.c_str(), &session),
@@ -1137,9 +1135,46 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
     const int32_t save_status = native_oidc_windows_result_status(saved);
     native_oidc_windows_result_free(saved);
     if (save_status != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+        // The store is unusable. Hand the session to the host instead of
+        // freeing it: it holds the tokens, and freeing it would force the
+        // user to sign in again. The host retries the save when the store is
+        // usable again (the save does not refresh), then frees the session
+        // and its context.
         retained->action = RetainedAction::SaveRetry;
         retained->session = session;
         session = nullptr;
+        return;
+    }
+}
+
+// The startup path, on the next launch: restore the entry instead of
+// creating one, then refresh (which saves the rotated state) and sign out.
+// Restoration does not contact the provider, and a missing entry is a normal
+// result: the restore returns a null session, and the path returns without
+// writing, so the stored entry is never overwritten before it is read. The
+// user signs in again, and store_flow runs after the new authorization. On
+// the paths that finish here, the session and the context are freed and
+// *retained stays null. When the save of the state rotated by the refresh
+// fails and its retry also fails, *retained receives the session with the
+// SaveRetry action: it holds the only copy of the new tokens. And when the
+// sign-out delete fails and its retry fails, *retained receives the
+// signed-out session with the DeleteRetry action, and the host retries the
+// sign-out when the store is usable again (the retry deletes the stale
+// entry). See the state store guide for the policy of a store that cannot
+// be repaired.
+void resume_store_flow(const ProviderConfig& config, const std::filesystem::path& directory,
+                       RetainedStore* retained) {
+    retained->context = new ProtectedFileStore{directory};
+    retained->session = nullptr;
+    const NativeOidcWindowsStateStore store{retained->context, &store_load, &store_save, &store_remove};
+    NativeOidcWindowsStoredSession* session = nullptr;
+    SessionGuard guard{retained, &session};
+
+    NativeOidcWindowsResult* restored =
+        native_oidc_windows_stored_session_restore(&store, "account", &session);
+    require_success(restored, "restore");
+    if (session == nullptr) {
+        // No entry: nothing is written, and the user signs in again.
         return;
     }
 

@@ -161,6 +161,21 @@ Per platform, what the store implementation must handle:
   error), must not free the session, and must not wait for another thread that
   uses the same session.
 
+Abandoning a store call is survivable — the ordering rule above and the
+cancellation checks keep it from taking effect — but do not abandon the
+session's refresh the same way: signal the operation's cancellation handle
+(`FfiCancellationHandle` in Rust, Swift, and Kotlin,
+`NativeOidcWindowsCancellationHandle` in the Windows C ABI) and let the call
+finish. The handle applies until the token response is received; the provider
+may have rotated the refresh token by then, so the library still validates the
+response and saves the new state after the signal, and the call returns with
+the entry saved or with `RefreshedButNotSaved`. Cancelling the surrounding
+Swift task or Kotlin coroutine, or dropping the call's future, instead unwinds
+the helper as soon as the caller stops waiting: when that happens after the
+rotation and before the save, no session is handed back for a save retry, and
+the next launch restores the pre-rotation token, which the provider may have
+invalidated.
+
 A store that admits the operations of one key one at a time **in the order
 they start** satisfies the ordering rule for one key: a first-in-first-out
 queue or gate, like the Swift example store's gate; a single-worker queue; or
