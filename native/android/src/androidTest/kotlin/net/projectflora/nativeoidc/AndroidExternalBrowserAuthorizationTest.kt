@@ -152,16 +152,33 @@ class AndroidExternalBrowserAuthorizationTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             device.executeShellCommand("pm grant com.android.chrome android.permission.POST_NOTIFICATIONS")
         }
+        // The Pixel Launcher can ANR under the boot and first-launch load, and its
+        // "isn't responding" dialog hides every other window from UI Automator
+        // until it is dismissed (#500). Suppress error dialogs up front; the
+        // dismissal in the wait below covers images that ignore the setting
+        // (older than API 30) and dialogs shown before it takes effect.
+        device.executeShellCommand("settings put global hide_error_dialogs 1")
         // Stop and disable the Play Store to prevent it from appearing on first boot and
         // covering the Chrome Custom Tab during the authorization flow (#215).
         device.executeShellCommand("am force-stop com.android.vending")
         device.executeShellCommand("pm disable-user com.android.vending")
         device.executeShellCommand("am start -a android.intent.action.VIEW -d about:blank -p com.android.chrome")
-        assertTrue(
-
-            "Chrome did not open before the authorization flow",
-            device.wait(Until.hasObject(By.pkg("com.android.chrome")), 20_000),
-        )
+        // Poll instead of one wait(): while an error dialog is on screen, Chrome's
+        // window stays hidden from UI Automator (#500), so dismiss the dialog's
+        // "Wait" button while waiting for Chrome to appear. The timeout stays at
+        // 20s: the dialog remains until dismissed, so raising it cannot help.
+        val chromeDeadline = SystemClock.uptimeMillis() + 20_000
+        var chromeOpen = false
+        while (SystemClock.uptimeMillis() < chromeDeadline && !chromeOpen) {
+            dismissErrorDialog(device)
+            chromeOpen = device.hasObject(By.pkg("com.android.chrome"))
+            if (!chromeOpen) {
+                Thread.sleep(250)
+            }
+        }
+        if (!chromeOpen) {
+            throw uiFailure(device, "Chrome did not open before the authorization flow")
+        }
 
         // Chrome spells its first-run buttons differently across versions: all caps
         // ("ACCEPT & CONTINUE") on 2019-era system images such as API 28, title case on
@@ -169,6 +186,7 @@ class AndroidExternalBrowserAuthorizationTest {
         val setupDeadline = System.currentTimeMillis() + 15_000
         val setupLabels = listOf("Accept & continue", "No thanks", "Use without an account")
         while (System.currentTimeMillis() < setupDeadline) {
+            dismissErrorDialog(device)
             setupLabels.any { label -> clickIfPresent(device, labelMatches(label)) }
             Thread.sleep(500)
         }
@@ -229,6 +247,15 @@ class AndroidExternalBrowserAuthorizationTest {
             // on the next bounded polling iteration; do not reuse the old node.
             false
         }
+
+    // Clicks the "Wait" button of an app-error dialog ("<app> isn't responding"
+    // or "… keeps stopping"), which hides every other window from UI Automator
+    // until it is dismissed and stalled the Chrome wait in #500. "Wait" keeps
+    // the app alive, unlike the dialog's "Close app" button. The id is the
+    // framework resource the dialog's buttons carry on every API level seen so
+    // far; a non-matching selector is a no-op through clickIfPresent.
+    private fun dismissErrorDialog(device: UiDevice): Boolean =
+        clickIfPresent(device, By.res("android:id/aerr_wait"))
 
     // Records what is on screen when the browser flow stalls, before the
     // scenario closes and the Custom Tab goes away.
