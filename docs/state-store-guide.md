@@ -274,8 +274,10 @@ What to do:
    and the stored copy drifts further behind.
 3. Decide the policy for a store that cannot be repaired: keep the session in
    memory for the current run, or sign out (which deletes the stale entry when
-   the store is usable again). After a restart, the stale entry restores, its
-   refresh fails with `invalid_grant`, and the user signs in again.
+   the store is usable again). If the entry survives and restores after a
+   restart, its refresh fails with `invalid_grant` only when the provider has
+   invalidated the pre-rotation token; otherwise the refresh can succeed and
+   the user is signed back in without reauthentication.
 
 Do not "fix" the mismatch by writing the old state back or by re-running the
 refresh: the provider has already rotated the refresh token.
@@ -297,10 +299,14 @@ What to do:
    when the store is usable again: the retry deletes the entry through the
    session. The language guides' store flows hand the signed-out session back
    with an explicit delete-retry outcome for this case.
-3. If the store cannot be repaired, decide the policy for the stale entry:
-   delete it directly through the store (the host owns the store) and sign in
-   again, or leave it — after a restart it restores, its refresh fails with
-   `invalid_grant`, and the user signs in again.
+3. If the store cannot be repaired, decide the policy for the stale entry.
+   Sign-out is local and never revokes the tokens, so a leftover entry does
+   not enforce reauthentication: after a restart it restores, and if the
+   provider still accepts its refresh token the refresh succeeds and the
+   user is signed back in. Only an entry whose refresh token the provider
+   has invalidated, or that has expired, fails with `invalid_grant`. When
+   the state must not come back, delete the entry directly through the
+   store (the host owns the store) and sign in again.
 
 ## Moving an existing host to a store
 
