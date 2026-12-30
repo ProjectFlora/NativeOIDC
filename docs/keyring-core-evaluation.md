@@ -19,7 +19,7 @@ NativeOIDC package, and the prototype adds no dependency to any of them.
 | Item | Value |
 | --- | --- |
 | Evaluated source | `main` at the PR branch `feature/issue-493-keyring-core-evaluation` |
-| Evaluation date | 2026-12-27, revised 2026-12-28 and 2026-12-29 with the verified CI results and the review feedback |
+| Evaluation date | 2026-12-27, revised 2026-12-28, 2026-12-29, and 2026-12-30 with the verified CI results and the review feedback |
 | Host | macOS 27.3.1, arm64, Rust 1.99.1, Xcode 27.3 |
 | Prototype | `prototypes/keyring-state-store/` (standalone crate, not a workspace member) |
 | Ecosystem versions | keyring-core 1.1.1, apple-native-keyring-store 1.0.3, windows-native-keyring-store 1.1.0, android-native-keyring-store 2.0.0 |
@@ -31,8 +31,8 @@ Evidence that counts here:
 - the crates' published metadata (version, license, MSRV, download counts) from
   crates.io;
 - local commands run for this evaluation, listed above;
-- CI results for the Windows runner, cited by run (run 52195333014, head
-  `0785641`, for the results below).
+- CI results for the Windows runner, cited by run (run 52520189283, head
+  `9182db5`, for the results below).
 
 AI-generated text, including this document's drafting, is not evidence of
 behavior. A platform whose tests did not run on a real store is marked **not
@@ -53,7 +53,8 @@ verified**, per the issue's acceptance criteria.
   most 2560 bytes. Two workarounds are implemented (chunking, DPAPI file) and
   verified by `tests/size_limit.rs` on the `windows_core` CI job: the
   conformance suite, the size-limit measurement, and both workaround round
-  trips passed on run 52195333014 (see [Windows](#windows--verified-in-ci)).
+  trips passed on run 52520189283, with all 16 prototype tests passing (see
+  [Windows](#windows--verified-in-ci)).
 - **iOS and Android are not verified.** No harness exists in this repository's
   CI for a Rust build on an iOS device/simulator or an Android emulator with an
   app context. The stores exist and their configuration is documented below.
@@ -202,17 +203,21 @@ CI job (the new step "Test the keyring-core state store prototype (Issue #493)")
   comparison (below).
 
 **Verified on the `windows_core` job.** Run
-[52195333014](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52195333014)
+[52520189283](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52520189283)
 (job
-[161416922906](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52195333014/job/161416922906))
-on head `0785641` passed all 14 prototype tests: the 3 library unit tests (the
-2 error-mapping tests and the DPAPI temp-write test), the 6-test conformance
-suite including the Credential Manager conformance, and the 5 size-limit tests
-(the limit measurement, single-entry rejection, and both workaround round
-trips).
+[162870211648](https://github.com/ProjectFlora/NativeOIDC/actions/runs/52520189283/job/162870211648))
+on head `9182db5` passed all 16 prototype tests: the 6 library unit tests (the
+2 error-mapping tests, the 2 ordering tests — the abandoned save at its commit
+boundary and the follow-up ordered behind a gated meta write — and the 2 DPAPI
+tests, the failed temp write and the partial-temp cleanup), the 5-test
+conformance suite including the Credential Manager conformance, and the 5
+size-limit tests (the fixture-shape check, the limit measurement, single-entry
+rejection, and both workaround round trips). The prototype code is unchanged
+since head `9182db5`; later revisions of this document do not alter it, so this
+run remains the exact-head evidence for the implementation above.
 
 The CI step runs the prototype tests with `-- --nocapture`, so the size-limit
-test's measurement reaches the log: run 52195333014 records `measured
+test's measurement reaches the log: run 52520189283 records `measured
 Credential Manager secret limit: 2560 bytes`. That is the maximum secret the
 adapter under test accepts: the store validates against
 `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2560 bytes) before writing, so the adapter's
@@ -308,8 +313,8 @@ Verified on macOS and in the mock tests:
 `the_split_store_keeps_the_previous_value_when_a_save_fails` confirms a failed
 save keeps the previous value. The Windows run
 (`the_split_store_stores_a_realistic_state_above_the_limit`) stores a realistic
-state above the limit across chunks and reads it back unchanged (run 52195333014,
-head `0785641`, with the fixture at the exact persisted `AuthenticationState`
+state above the limit across chunks and reads it back unchanged (run 52520189283,
+head `9182db5`, with the fixture at the exact persisted `AuthenticationState`
 shape).
 
 Costs and limits: one meta read plus one read per chunk on load, several writes
@@ -351,7 +356,7 @@ in-progress temp file. Writer coordination over the directory and per-write
 unique temp paths are requirements before adoption.
 `the_dpapi_file_store_stores_a_realistic_state_above_the_limit`
 checks the round trip and that the file on disk does not contain the plaintext
-(run 52195333014, head `0785641`).
+(run 52520189283, head `9182db5`).
 
 ### Comparison
 
@@ -367,8 +372,8 @@ checks the round trip and that the file on disk does not contain the plaintext
 
 The CI run records the measured limit (the size-limit test prints it, and the
 step runs with `-- --nocapture` so the log carries it: 2560 bytes on run
-52195333014) and whether both workarounds round-trip a realistic state; both
-did on that run (head `0785641`), and the recommendation weighs them with that
+52520189283) and whether both workarounds round-trip a realistic state; both
+did on that run (head `9182db5`), and the recommendation weighs them with that
 evidence.
 
 ## License, maintenance, MSRV, build time, binary size
@@ -479,7 +484,7 @@ Proposed follow-up issue (for the maintainer to open), titled approximately
 - **iOS**: not verified (no Rust iOS harness in CI).
 - **Android**: not verified (needs an emulator and an app context).
 - **Windows measured limit**: recorded. The `measure_limit` test measured the
-  largest accepted secret at 2560 bytes (run 52195333014, head `0785641`; the
+  largest accepted secret at 2560 bytes (run 52520189283, head `9182db5`; the
   log line is cited in [Windows](#windows--verified-in-ci)). This equals the
   enforced `CRED_MAX_CREDENTIAL_BLOB_SIZE` — the adapter's own size check
   bounds the measurement — and the test requires the measured limit to be
