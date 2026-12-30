@@ -163,9 +163,9 @@ Per platform, what the store implementation must handle:
 
 Abandoning a store call is survivable — the ordering rule above and the
 cancellation checks keep it from taking effect — but do not abandon the
-session's refresh the same way: signal the operation's cancellation handle
-(`FfiCancellationHandle` in Rust, Swift, and Kotlin,
-`NativeOidcWindowsCancellationHandle` in the Windows C ABI) and let the call
+session's refresh the same way: signal the operation's cancellation handle —
+`CancellationHandle` in Rust, `FfiCancellationHandle` in Swift and Kotlin,
+`NativeOidcWindowsCancellationHandle` in the Windows C ABI — and let the call
 finish. The handle applies until the token response is received; the provider
 may have rotated the refresh token by then, so the library still validates the
 response and saves the new state after the signal, and the call returns with
