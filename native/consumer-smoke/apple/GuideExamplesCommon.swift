@@ -1551,6 +1551,13 @@ private func checkRestoredSessionSaveFailure() async throws {
     fatalError("guide check: the restored state was not the saved state")
   }
 
+  // Capture the stored JSON before the failing save: the check below
+  // compares the entry against this exact value, so a store that removes
+  // the entry on write failure cannot pass it.
+  guard let storedBefore = try await store.load(key: "account") else {
+    fatalError("guide check: the saved state did not load before the failed save")
+  }
+
   // A refresh whose save fails: the session keeps the new tokens, and the
   // error names the store failure.
   guideKeychainStoreFailSave = { true }
@@ -1578,9 +1585,11 @@ private func checkRestoredSessionSaveFailure() async throws {
   guard restored.hasUnsavedChanges() else {
     fatalError("guide check: the session did not report unsaved changes after the failed save")
   }
+  // The failed save keeps the previous entry exactly: it neither writes the
+  // new state nor removes the entry.
   let kept = try await store.load(key: "account")
-  guard kept?.contains("after-failed-save") != true else {
-    fatalError("guide check: the failed save wrote the new state")
+  guard kept == storedBefore else {
+    fatalError("guide check: the failed save changed the stored entry")
   }
 
   // The save retry stores the new state without refreshing again.

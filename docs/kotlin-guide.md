@@ -631,11 +631,13 @@ suspend fun resumeStoredSession(
     // fails leaves the state and the entry unchanged. To cancel the refresh,
     // signal `cancellation` and await the call: once the token response has
     // arrived the provider may have rotated the refresh token, and the
-    // library still validates the response and saves the new state, so the
-    // entry never keeps a token the provider may have invalidated. Cancelling
-    // the surrounding coroutine instead (a `withTimeout`, for example)
-    // abandons the call before that save, and the helper returns no session
-    // to retry it on.
+    // library still validates the response and attempts the save even after
+    // the signal. The save can fail when the store is unavailable: the entry
+    // then keeps the previous state, including a refresh token the provider
+    // may have invalidated, and the call throws `RefreshedButNotSaved`. The
+    // recovery below handles that case. Cancelling the surrounding coroutine
+    // instead (a `withTimeout`, for example) abandons the call before that
+    // save, and the helper returns no session to retry it on.
     try {
         restored.refresh(configuration, "client", emptyList(), transport, cancellation)
     } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {

@@ -968,11 +968,27 @@ store and remains responsible for its security.
 The store below adapts the protected file store above to one entry per key.
 Keys are opaque UTF-8 text that a file name cannot always carry, so the file
 name is the hex encoding of the key's bytes: safe, distinct, and stable for
-any key. Hosts with long keys may hash the key instead:
+any key. Hex encoding doubles the byte count, and a file name component holds
+255 characters on NTFS and ReFS, so this store supports keys of at most 123
+bytes: the save's temporary name is the longest, at 2 * 123 + 8 = 254
+characters with `.bin.tmp`. A longer key cannot become a file name, so the
+mapping rejects it and the callbacks report
+`NATIVE_OIDC_WINDOWS_STORE_STATUS_OTHER`, rather than the first save failing
+on the filesystem. Hosts with longer keys can hash the key into a
+fixed-length name instead, such as a SHA-256 digest.
 
 ```cpp
+// The file name component limit is 255 characters on NTFS and ReFS. Hex
+// encoding doubles the key's bytes, and the save's temporary file name is
+// the longest at 2 * 123 + 8 = 254 characters with `.bin.tmp`, so keys of
+// at most 123 bytes keep every file name within the limit. A longer key
+// cannot become a file name: throw instead of letting the first save fail
+// on the filesystem. The callbacks report the throw as OTHER.
 std::filesystem::path protected_file_path(const std::filesystem::path& directory,
                                           std::string_view key) {
+    if (key.size() > 123) {
+        throw std::length_error("store key is too long for a file name");
+    }
     static constexpr char digits[] = "0123456789abcdef";
     std::string name;
     name.reserve(key.size() * 2 + 4);
