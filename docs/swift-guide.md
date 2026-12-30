@@ -1377,11 +1377,15 @@ The Swift examples in this guide are exercised at the following scope:
   stored-session lifecycle — save after authorization, restore, refresh
   re-saving the rotated state, and local sign-out deleting the entry — runs
   against it under a dedicated per-run service. The resume path's two
-  persistent failure handoffs run against it the same way: a refresh whose
-  save and save retry both fail leaves the session holding the new tokens
-  (`RefreshedButNotSaved`), and a sign-out whose delete and delete retry both
-  fail hands back the signed-out session, whose retried sign-out deletes the
-  entry.
+  persistent failure sequences run against it the same way, directly on the
+  session: a refresh whose save fails leaves the session holding the new
+  tokens (`RefreshedButNotSaved`) and the entry unchanged, and a save retry
+  on the usable store stores them; a sign-out whose delete and delete retry
+  both fail leaves the session signed out and the entry in place, and its
+  retried sign-out deletes the entry once the store is usable again. The
+  fixtures call the session API directly; the guide helper's handoff —
+  returning the session to the host instead of letting it go out of scope —
+  is host code the fixtures do not execute.
   The
   authorization, callback-exchange, and cancellation paths are additionally
   exercised by the repository's Swift test suite

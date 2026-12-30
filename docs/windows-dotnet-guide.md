@@ -961,10 +961,12 @@ The stored-session flow, against the store above:
 // cannot tell them apart.
 public enum StoredSessionRecoveryAction
 {
-    // The store failed to save the rotated tokens and the save retry also
-    // failed: the session is live and holds the only copy of the new tokens.
-    // Retry SaveAsync when the store is usable again (the save does not
-    // refresh), then sign out and dispose; or discard the tokens and dispose.
+    // The store could not save the state the session holds: the save after
+    // authorization failed, or the save of the rotated tokens after a refresh
+    // failed and its retry also failed. The session is live and holds the
+    // only copy of the tokens. Retry SaveAsync when the store is usable
+    // again (the save does not refresh), then apply the state store guide's
+    // policy for the session and the entry.
     SaveRetry,
 
     // Sign-out could not delete the entry and its retry also failed: the
@@ -979,13 +981,12 @@ public sealed record StoredSessionRecovery(StoredSession Session, StoredSessionR
 
 public static class StoreFlow
 {
-    // Returns the recovery when the store fails twice in a row: the session
-    // and the operation to retry on it. SaveRetry: the refresh rotated the
-    // tokens but neither the save nor its retry stored them, so the session
-    // holds the only copy of the new tokens, and the caller owns it from
-    // here — it retries the save when the store is usable again (the save
-    // does not refresh), then signs out and disposes, or discards the tokens
-    // and disposes right away. DeleteRetry: the sign-out delete failed and
+    // Returns the recovery when the store cannot save the state: SaveRetry
+    // when the save after authorization failed, or when the refresh rotated
+    // the tokens but neither the save nor its retry stored them — the
+    // session holds the only copy of the tokens, and the caller owns it from
+    // here, so it retries the save when the store is usable again (the save
+    // does not refresh). DeleteRetry: the sign-out delete failed and
     // its retry failed, so the session is signed out and the caller retries
     // SignOutAsync when the store is usable again (the retry deletes the
     // entry), then disposes. See the state store guide for the policy of a
@@ -996,11 +997,22 @@ public static class StoreFlow
     {
         // After authorization: bind the new state to the entry, then save it.
         // Create does not call the store; if the save fails, the session still
-        // holds the tokens and the save can be retried.
-        using (var session = StoredSession.Create(store, "account", stateJson))
+        // holds the tokens and the save can be retried on it.
+        var session = StoredSession.Create(store, "account", stateJson);
+        try
         {
             await session.SaveAsync();
         }
+        catch (StoredSessionException)
+        {
+            // The store is unusable. Hand the session to the caller instead
+            // of disposing it: it holds the tokens, and the caller retries
+            // the save when the store is usable again. Not disposing alone
+            // would not retain it either, because the session's SafeHandle
+            // finalizer frees it on garbage collection.
+            return new StoredSessionRecovery(session, StoredSessionRecoveryAction.SaveRetry);
+        }
+        session.Dispose();
 
         // On the next launch: restore the entry. This returns null when there is
         // no entry, and it does not contact the provider.

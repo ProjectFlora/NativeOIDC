@@ -1047,11 +1047,14 @@ using a scripted in-process transport (no network):
   authorization, restore, refresh re-saving the rotated state, re-save, local
   sign-out), opaque and long keys map to safe distinct bounded file names, and
   overlapping operations on one key are serialized without torn values.
-- The resume path's two persistent failure handoffs: a refresh whose save and
-  save retry both fail leaves the session holding the new tokens
-  (`RefreshedButNotSaved`), and a sign-out whose delete and delete retry both
-  fail hands back the signed-out session, whose retried sign-out deletes the
-  entry.
+- The resume path's two persistent failure sequences, exercised directly on
+  the session: a refresh whose save fails leaves the session holding the new
+  tokens (`RefreshedButNotSaved`) and the entry unchanged, and a save retry on
+  the usable store stores them; a sign-out whose delete and delete retry both
+  fail leaves the session signed out and the entry in place, and its retried
+  sign-out deletes the entry once the store is usable again. The fixtures call
+  the session API directly; the guide helper's handoff — returning the session
+  to the host — is host code the fixtures do not execute.
 - Refresh with rotation and re-save; a response without a refresh token keeps
   the old one.
 - Refresh failure (`AuthorizationServer`, `HttpStatus`, `TransportFailure`),

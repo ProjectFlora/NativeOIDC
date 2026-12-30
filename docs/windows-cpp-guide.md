@@ -1038,9 +1038,11 @@ The stored-session flow, against the store above:
 // handoffs need different operations, and the session alone cannot tell
 // them apart.
 enum class RetainedAction {
-    // The session is live and holds the only copy of the new tokens: retry
-    // the save when the store is usable again (the save does not refresh),
-    // then free the session and its context.
+    // The session is live and holds the only copy of the tokens: the save
+    // after authorization failed, or the save of the rotated tokens after a
+    // refresh failed and its retry also failed. Retry the save when the
+    // store is usable again (the save does not refresh), then free the
+    // session and its context.
     SaveRetry,
     // The session is signed out and the entry may still exist: retry the
     // sign-out when the store is usable again (the retry deletes the entry),
@@ -1050,11 +1052,12 @@ enum class RetainedAction {
 
 // Owns a store context and its session until they are freed. store_flow
 // hands both over through it, with the action to retry, when it cannot save
-// the rotated tokens, or cannot finish the sign-out: the host retries when
-// the store is usable again — the save does not refresh, and a retried
-// sign-out deletes the entry — then calls free_retained_store, or discards
-// the tokens and calls free_retained_store right away. See the state store
-// guide for the policy of a store that cannot be repaired.
+// the state — after authorization, or the tokens rotated by a refresh — or
+// cannot finish the sign-out: the host retries when the store is usable
+// again — the save does not refresh, and a retried sign-out deletes the
+// entry — then calls free_retained_store, or discards the tokens and calls
+// free_retained_store right away. See the state store guide for the policy
+// of a store that cannot be repaired.
 struct RetainedStore {
     ProtectedFileStore* context = nullptr;
     NativeOidcWindowsStoredSession* session = nullptr;
@@ -1076,14 +1079,15 @@ void free_retained_store(RetainedStore* retained) {
 // Create and save after authorization, restore on the next launch, refresh
 // (which saves the rotated state), and sign out. On the paths that finish
 // here, the session and the context are freed and *retained stays null.
-// When the refresh rotated the tokens but the store failed to save them and
-// the save retry also fails, *retained receives them with the SaveRetry
-// action: the session holds the only copy of the new tokens, and freeing it
-// would force the user to sign in again. The same happens when the sign-out
-// delete fails and its retry fails, with the DeleteRetry action: *retained
-// receives the signed-out session, and the host retries the sign-out when
-// the store is usable again (the retry deletes the stale entry). The context
-// and the callbacks must stay valid until the session is freed.
+// When the save after authorization fails, *retained receives the session
+// with the SaveRetry action: it holds the tokens, and freeing it would force
+// the user to sign in again. The same happens when the store failed to save
+// the state rotated by the refresh and the save retry also fails. And when
+// the sign-out delete fails and its retry fails, *retained receives the
+// signed-out session with the DeleteRetry action, and the host retries the
+// sign-out when the store is usable again (the retry deletes the stale
+// entry). The context and the callbacks must stay valid until the session is
+// freed.
 void store_flow(const ProviderConfig& config, const std::string& state_json,
                 const std::filesystem::path& directory, RetainedStore* retained) {
     retained->context = new ProtectedFileStore{directory};
@@ -1123,12 +1127,21 @@ void store_flow(const ProviderConfig& config, const std::string& state_json,
 
     // After authorization: bind the state JSON to the entry, then save it.
     // Create does not call the store; if the save fails, the session still
-    // holds the tokens and the save can be retried.
+    // holds the tokens: hand it to the host instead of freeing it, so the
+    // save can be retried when the store is usable again.
     require_success(
         native_oidc_windows_stored_session_create(
             &store, "account", state_json.c_str(), &session),
         "create");
-    require_success(native_oidc_windows_stored_session_save(session), "save");
+    NativeOidcWindowsResult* saved = native_oidc_windows_stored_session_save(session);
+    const int32_t save_status = native_oidc_windows_result_status(saved);
+    native_oidc_windows_result_free(saved);
+    if (save_status != NATIVE_OIDC_WINDOWS_STATUS_SUCCESS) {
+        retained->action = RetainedAction::SaveRetry;
+        retained->session = session;
+        session = nullptr;
+        return;
+    }
 
     // Refresh saves the rotated state after every success. The request is
     // the refresh request without the "state" member, which the session

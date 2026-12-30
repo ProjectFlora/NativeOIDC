@@ -257,8 +257,9 @@ C ABI: `NATIVE_OIDC_WINDOWS_STORED_SESSION_STATUS_REFRESHED_BUT_NOT_SAVED`).
 
 The state of the world at that point:
 
-- The session holds the new tokens, and they can be used: the access token is
-  valid, and the refresh token has rotated at the provider.
+- The session holds the new state, and it can be used: the access token is
+  valid, and the provider may have rotated the refresh token — a response
+  without a refresh token keeps the previous one.
 - The store still holds the previous state, whose refresh token the provider
   may have invalidated.
 - `has_unsaved_changes` / `HasUnsavedChanges` is true: the store does not have
@@ -270,8 +271,8 @@ What to do:
    (.NET), or `native_oidc_windows_stored_session_save` (C ABI). The save does
    not refresh again, so it writes the tokens the session already holds.
 2. If the store stays unusable, the session keeps working from memory until
-   the access token expires. The next refresh rotates the refresh token again,
-   and the stored copy drifts further behind.
+   the access token expires. The next refresh may rotate the refresh token
+   again, and the stored copy drifts further behind.
 3. Decide the policy for a store that cannot be repaired: keep the session in
    memory for the current run, or sign out (which deletes the stale entry when
    the store is usable again). If the entry survives and restores after a
@@ -280,7 +281,8 @@ What to do:
    the user is signed back in without reauthentication.
 
 Do not "fix" the mismatch by writing the old state back or by re-running the
-refresh: the provider has already rotated the refresh token.
+refresh: the session holds the current state, and the stored entry is already
+behind it.
 
 ## When sign-out cannot delete the entry
 
