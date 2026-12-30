@@ -171,9 +171,12 @@ async fn wait_for(what: &str, mut pred: impl FnMut() -> bool) {
 /// does not stop it — `spawn_blocking` runs the task even when the caller was
 /// cancelled, so the new generation commits, a later load reads it, and a
 /// delete still removes it. The contract allows this ("operations take effect
-/// in the order they started"); a save abandoned before its meta write is
-/// submitted never commits, which the first-chunk failure test in the
-/// conformance suite covers.
+/// in the order they started"). A save that ends before its meta write is
+/// submitted never commits either: the meta entry keeps naming the previous
+/// generation. The conformance suite covers that failure path — the
+/// first-chunk test fails a chunked save with `StoreError::Unavailable`
+/// before the meta write, after which the previous value stays readable —
+/// but no test exercises the abandoned variant of the same path.
 #[tokio::test]
 async fn an_abandoned_save_commits_when_its_meta_write_started() {
     // The split store writes its meta entry as "state#meta".
