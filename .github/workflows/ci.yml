@@ -353,6 +353,17 @@ jobs:
       - uses: $/.github/actions/setup-rust-toolchain
       - run: cargo build --locked --lib --target x86_64-pc-windows-msvc
       - run: cargo test --locked --lib --target x86_64-pc-windows-msvc
+      # Prototype keyring-core state store tests (Issue #493): a standalone
+      # crate, not a workspace member, so the steps above never build it. The
+      # Windows runner is the only place the Credential Manager, DPAPI, and
+      # size-limit tests execute. Blocking: a failure here is either a real
+      # prototype regression or an environment limit the evaluation records as
+      # not verified.
+      - name: Test the keyring-core state store prototype (Issue #493)
+        # --nocapture lets the size-limit test's printed measured limit reach
+        # the log: docs/keyring-core-evaluation.md cites the measured value
+        # from the run.
+        run: cargo test --locked --manifest-path prototypes/keyring-state-store/Cargo.toml -- --nocapture
       # Trial for Issue #431: cargo-llvm-cov at the pinned version (the
       # setup-cargo-tools map) over the same lib test execution this job runs
       # above, on the MSVC target. The whole trial — its llvm-tools-preview

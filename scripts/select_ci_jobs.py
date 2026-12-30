@@ -82,6 +82,11 @@ RULES = (
      "UniFFI binding generator (generates the bindings the Swift CodeQL job traces)"),
     (("tests/live-idp/**",), frozenset(), "manual live-IdP fixture, not run in CI"),
     (("tests/**", "examples/**"), RUST, "Rust tests or examples"),
+    # The keyring-core state store prototype (Issue #493). It is a standalone
+    # crate, not a workspace member, so the Rust jobs never build it; its tests
+    # run on the Windows runner, which is the only place the Credential Manager,
+    # DPAPI, and size-limit tests execute.
+    (("prototypes/**",), {"windows"}, "keyring-core state store prototype (tested on the Windows runner)"),
     # License inputs.
     (("deny.toml",), {"licenses", "test"}, "cargo-deny policy"),
     (("about.toml", "about.hbs"), {"licenses"} | PACKAGES, "third-party notice template"),
