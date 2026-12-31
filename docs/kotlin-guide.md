@@ -99,8 +99,15 @@ import uniffi.native_oidc.FfiException
 import uniffi.native_oidc.FfiParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiStoreException
+import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.FfiStoredSessionException
+import uniffi.native_oidc.NativeAuthenticationStateStore
+import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginEndSession
+import uniffi.native_oidc.checkStateStoreConformance
 import uniffi.native_oidc.registerPublicClient
+import uniffi.native_oidc.restoreStoredSession
 import uniffi.native_oidc.revoke
 ```
 
@@ -116,13 +123,19 @@ import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.browser.customtabs.CustomTabsIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
