@@ -155,8 +155,8 @@ class AndroidExternalBrowserAuthorizationTest {
         // The Pixel Launcher can ANR under the boot and first-launch load, and its
         // "isn't responding" dialog hides every other window from UI Automator
         // until it is dismissed (#500). Suppress error dialogs up front; the
-        // dismissal in the wait below covers images that ignore the setting
-        // (older than API 30) and dialogs shown before it takes effect.
+        // dismissal in the wait below stays as insurance for builds or dialogs
+        // where suppression does not take effect.
         device.executeShellCommand("settings put global hide_error_dialogs 1")
         // Stop and disable the Play Store to prevent it from appearing on first boot and
         // covering the Chrome Custom Tab during the authorization flow (#215).
