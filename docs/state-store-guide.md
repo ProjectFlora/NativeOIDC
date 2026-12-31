@@ -366,7 +366,8 @@ packages, and they are not endorsements; see below):
   [`SwiftTests/NativeOIDCTests/StateStoreTests.swift`](../SwiftTests/NativeOIDCTests/StateStoreTests.swift).
 - Kotlin: `KeystoreStateStore` in
   [`native/consumer-smoke/android/app/src/androidTest/kotlin/net/projectflora/nativeoidc/consumer/GuideExamplesTest.kt`](../native/consumer-smoke/android/app/src/androidTest/kotlin/net/projectflora/nativeoidc/consumer/GuideExamplesTest.kt)
-  (AES-GCM under a non-exportable Keystore key, one file per key).
+  (AES-GCM under a non-exportable Keystore key, one file per key, cancellation
+  check).
 - Windows .NET: `DpapiStateStore` in
   [`native/consumer-smoke/windows/nuget/DpapiStateStore.cs`](../native/consumer-smoke/windows/nuget/DpapiStateStore.cs)
   (DPAPI current-user protection, one file per key).

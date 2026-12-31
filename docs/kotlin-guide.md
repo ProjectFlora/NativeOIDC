@@ -522,6 +522,12 @@ class KeystoreStateStore(
     override suspend fun save(key: String, serializedState: String) {
         try {
             lock.withLock {
+                // Check cancellation inside the section, before the first
+                // mutation: Mutex.lock's uncontended fast path admits without
+                // checking cancellation, so an abandoned save that reaches the
+                // store late takes effect nowhere, and the delete that followed
+                // stays effective.
+                currentCoroutineContext().ensureActive()
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, key())
                 val ciphertext = cipher.doFinal(serializedState.toByteArray(Charsets.UTF_8))
@@ -547,6 +553,10 @@ class KeystoreStateStore(
                     temporary.delete()
                 }
             }
+        } catch (error: CancellationException) {
+            // Cancellation is not a store failure: the check above propagates
+            // as cancellation, not as an error the caller retries.
+            throw error
         } catch (error: Exception) {
             throw FfiStoreException.Other()
         }
@@ -1054,8 +1064,12 @@ using a scripted in-process transport (no network):
 - The `KeystoreStateStore` store contract: it passes the library's
   conformance check, the stored-session lifecycle runs against it (save after
   authorization, restore, refresh re-saving the rotated state, re-save, local
-  sign-out), opaque and long keys map to safe distinct bounded file names, and
-  overlapping operations on one key are serialized without torn values.
+  sign-out), opaque and long keys map to safe distinct bounded file names,
+  overlapping operations on one key are serialized without torn values, and a
+  save abandoned before admission takes effect nowhere — its delete stays
+  effective after the save is released. The fixture's store is the same code
+  with one test-only seam, a hook before the save enters the mutex, that
+  stages that order by observation; the sketch above has no such hook.
 - The resume path's two persistent failure sequences, exercised directly on
   the session: a refresh whose save fails leaves the session holding the new
   tokens (`RefreshedButNotSaved`) and the entry unchanged, and a save retry on

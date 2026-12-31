@@ -11,11 +11,16 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,6 +69,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -503,6 +509,66 @@ class GuideExamplesTest {
         }
     }
 
+    // Guide section 4 (store contract): a save abandoned before admission takes
+    // effect nowhere. The seam holds the save before it enters the mutex — a
+    // delay an abandoned coroutine runs through, because cancellation is only
+    // observed at suspension points and save does not suspend before the lock —
+    // then the caller cancels it, the delete runs and completes, and the save is
+    // released. Mutex.lock's uncontended fast path admits without checking
+    // cancellation, so the check inside the section is what keeps the released
+    // save from writing the deleted entry back: the entry ends up gone, as the
+    // ordering rule requires. Without the in-section check, the released save
+    // recreates the entry and the assertions below fail.
+    @Test
+    fun keystoreStateStoreAbandonedSaveBeforeAdmissionStaysDeleted() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-abandoned-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-abandoned")
+        val atSeam = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        var save: Job? = null
+        try {
+            // An entry exists, so the delete removes a real entry and the
+            // abandoned save would have to recreate it to leak.
+            store.save("account", "initial-state")
+            guideKeystoreStateStoreBeforeAdmission = {
+                atSeam.complete(Unit)
+                release.await()
+            }
+            var outcome: Result<Unit>? = null
+            val job = launch(Dispatchers.Default) {
+                outcome = runCatching { store.save("account", "abandoned-state") }
+            }
+            save = job
+            assertTrue(
+                "the save never reached the seam",
+                withTimeoutOrNull(10_000) { atSeam.await() } != null,
+            )
+
+            // The caller abandons the save; the delete starts after it and
+            // completes while the save is still delayed before the mutex.
+            job.cancel()
+            store.delete("account")
+
+            // Release the save: the mutex is free, so its fast path admits it.
+            release.countDown()
+            withTimeoutOrNull(10_000) { job.join() }
+
+            // The abandoned save did not complete, and it took effect nowhere:
+            // the delete stays effective and the entry is gone.
+            assertTrue("the abandoned save did not settle: $outcome", outcome != null)
+            assertTrue("the abandoned save unexpectedly completed: $outcome", outcome!!.isFailure)
+            assertNull(store.load("account"))
+        } finally {
+            guideKeystoreStateStoreBeforeAdmission = null
+            release.countDown()
+            withTimeoutOrNull(5_000) { save?.join() }
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-abandoned")
+        }
+    }
+
     // Guide section 5: refresh, rotation, and re-save.
     @Test
     fun refreshUpdatesStateAndKeepsUnrotatedRefreshToken() = runBlocking {
@@ -850,6 +916,15 @@ class EncryptedStateStore(
     }
 }
 
+// Internal seam: the abandoned-save check holds the save here, before it is
+// admitted to the store's mutex, so the check can cancel the save while it is
+// delayed and complete the delete before releasing it. The latch blocks the
+// save's thread without suspending — like the preemption the real store races
+// through — so cancelling the job is not observed here, only at the in-section
+// cancellation check. Production runs leave it nil, so no save is ever held,
+// and the guide's sketch has no such seam.
+var guideKeystoreStateStoreBeforeAdmission: (() -> Unit)? = null
+
 /**
  * The guide's Keystore persistence, adapted to the store contract the library
  * calls: one AES-GCM-encrypted file per `key` under a non-exportable Android
@@ -908,8 +983,17 @@ class KeystoreStateStore(
         }
 
     override suspend fun save(key: String, serializedState: String) {
+        // Internal seam (fixture only): the abandoned-save check holds the save
+        // here, before it is admitted to the mutex. See its declaration.
+        guideKeystoreStateStoreBeforeAdmission?.invoke()
         try {
             lock.withLock {
+                // Check cancellation inside the section, before the first
+                // mutation: Mutex.lock's uncontended fast path admits without
+                // checking cancellation, so an abandoned save that reaches the
+                // store late takes effect nowhere, and the delete that followed
+                // stays effective.
+                currentCoroutineContext().ensureActive()
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, key())
                 val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
@@ -933,6 +1017,10 @@ class KeystoreStateStore(
                     temporary.delete()
                 }
             }
+        } catch (error: CancellationException) {
+            // Cancellation is not a store failure: the check above propagates
+            // as cancellation, not as an error the caller retries.
+            throw error
         } catch (error: Exception) {
             // The existing entry is unchanged: the write went to a temporary
             // file that only replaces it on a successful rename.
