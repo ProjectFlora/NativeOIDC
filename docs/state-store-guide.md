@@ -170,11 +170,14 @@ finish. The handle applies until the token response is received; the provider
 may have rotated the refresh token by then, so the library still validates the
 response and saves the new state after the signal, and the call returns with
 the entry saved or with `RefreshedButNotSaved`. Cancelling the surrounding
-Swift task or Kotlin coroutine, or dropping the call's future, instead unwinds
-the helper as soon as the caller stops waiting: when that happens after the
-rotation and before the save, no session is handed back for a save retry, and
-the next launch restores the pre-rotation token, which the provider may have
-invalidated.
+Kotlin coroutine, or dropping the call's future, instead unwinds the helper as
+soon as the caller stops waiting: when that happens after the rotation and
+before the save, no session is handed back for a save retry, and the next
+launch restores the pre-rotation token, which the provider may have
+invalidated. Cancelling the surrounding Swift task does not do this: the
+shipped binding awaits the Rust refresh without observing task cancellation,
+so the helper runs to completion — the save included — and can still reach its
+local sign-out. Signal the cancellation handle on Swift instead.
 
 A store that admits the operations of one key one at a time **in the order
 they start** satisfies the ordering rule for one key: a first-in-first-out

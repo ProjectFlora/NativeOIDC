@@ -770,9 +770,9 @@ func resumeStoredSession(
     // the signal. The save can fail when the store is unavailable: the entry
     // then keeps the previous state, including a refresh token the provider
     // may have invalidated, and the call throws `RefreshedButNotSaved`. The
-    // recovery below handles that case. Cancelling the surrounding task
-    // instead abandons the call before that save, and the helper returns no
-    // session to retry it on.
+    // recovery below handles that case. Cancelling the surrounding Swift
+    // task alone does not stop this binding from awaiting the Rust refresh,
+    // so the helper can still reach local sign-out.
     do {
         try await restored.refresh(
             configuration: configuration,
