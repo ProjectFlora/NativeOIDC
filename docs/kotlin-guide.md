@@ -626,7 +626,7 @@ sealed interface StoredSessionRecovery {
     // Sign-out could not delete the entry and its retry also failed: the
     // session is signed out and the entry may still hold the stale tokens.
     // Retry signOut() when the store is usable again (the retry deletes the
-    // entry), then drop the session.
+    // entry), then close the session.
     class DeleteRetry(val session: FfiStoredSession) : StoredSessionRecovery
 }
 
@@ -638,10 +638,13 @@ sealed interface StoredSessionRecovery {
 // session holds the only copy of the new tokens), DeleteRetry when the
 // sign-out delete failed and its retry did too (the session is signed out
 // and the entry may remain). The host owns the session from there until it
-// retries the named operation, or discards the tokens and signs in again.
-// It returns null when there is no entry, and on the paths that finish here,
-// where the session is signed out. Restoration does not contact the provider,
-// and null means the user signs in again.
+// retries the named operation, or discards the tokens and signs in again;
+// close it when done with it. It returns null when there is no entry, and
+// on the paths that finish here, where the session is signed out and
+// closed. The session is closed on every exit that does not hand it back:
+// the successful sign-out, a refresh failure the save retry below does not
+// handle, and cancellation of the surrounding coroutine. Restoration does
+// not contact the provider, and null means the user signs in again.
 suspend fun resumeStoredSession(
     store: KeystoreStateStore,
     configuration: FfiServiceConfiguration,
@@ -649,56 +652,64 @@ suspend fun resumeStoredSession(
     cancellation: FfiCancellationHandle,
 ): StoredSessionRecovery? {
     val restored = restoreStoredSession(store, "account") ?: return null
-
-    // Refresh saves the rotated state after every success. A refresh that
-    // fails leaves the state and the entry unchanged. To cancel the refresh,
-    // signal `cancellation` and await the call: once the token response has
-    // arrived the provider may have rotated the refresh token, and the
-    // library still validates the response and attempts the save even after
-    // the signal. The save can fail when the store is unavailable: the entry
-    // then keeps the previous state, including a refresh token the provider
-    // may have invalidated, and the call throws `RefreshedButNotSaved`. The
-    // recovery below handles that case. Cancelling the surrounding coroutine
-    // instead (a `withTimeout`, for example) abandons the call before that
-    // save, and the helper returns no session to retry it on.
+    var handedBack = false
     try {
-        restored.refresh(configuration, "client", emptyList(), transport, cancellation)
-    } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
-        // The refresh succeeded but the store failed to save the new state:
-        // the session holds the new tokens, and the stored entry may hold a
-        // refresh token the provider has invalidated. Retry the save; it does
-        // not refresh again.
+        // Refresh saves the rotated state after every success. A refresh that
+        // fails leaves the state and the entry unchanged. To cancel the refresh,
+        // signal `cancellation` and await the call: once the token response has
+        // arrived the provider may have rotated the refresh token, and the
+        // library still validates the response and attempts the save even after
+        // the signal. The save can fail when the store is unavailable: the entry
+        // then keeps the previous state, including a refresh token the provider
+        // may have invalidated, and the call throws `RefreshedButNotSaved`. The
+        // recovery below handles that case. Cancelling the surrounding coroutine
+        // instead (a `withTimeout`, for example) abandons the call before that
+        // save, and the helper returns no session to retry it on.
         try {
-            restored.save()
-        } catch (retryError: FfiStoredSessionException) {
-            // The store is still unusable. Hand the session back instead of
-            // letting it go out of scope: the caller decides between
-            // retrying the save later and discarding the tokens.
-            return StoredSessionRecovery.SaveRetry(restored)
+            restored.refresh(configuration, "client", emptyList(), transport, cancellation)
+        } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
+            // The refresh succeeded but the store failed to save the new state:
+            // the session holds the new tokens, and the stored entry may hold a
+            // refresh token the provider has invalidated. Retry the save; it does
+            // not refresh again.
+            try {
+                restored.save()
+            } catch (retryError: FfiStoredSessionException) {
+                // The store is still unusable. Hand the session back instead of
+                // closing it: the caller decides between retrying the save later
+                // and discarding the tokens.
+                handedBack = true
+                return StoredSessionRecovery.SaveRetry(restored)
+            }
         }
-    }
 
-    // Local sign-out deletes the entry. It does not contact the provider: to
-    // revoke the tokens or end the provider session, read them from the state
-    // first.
-    try {
-        restored.signOut()
-        return null
-    } catch (error: FfiStoredSessionException) {
-        // The session is signed out, but the delete failed and the stored
-        // entry remains. Retry the delete: the session stays signed out, and
-        // calling signOut() again finishes the sign-out.
+        // Local sign-out deletes the entry. It does not contact the provider: to
+        // revoke the tokens or end the provider session, read them from the state
+        // first.
         try {
             restored.signOut()
             return null
-        } catch (retryError: FfiStoredSessionException) {
-            // The store is still unusable. Hand the signed-out session back
-            // instead of letting it go out of scope: the entry still holds
-            // the stale tokens, and the caller retries signOut() when the
-            // store is usable again (the retry deletes the entry), then drops
-            // the session.
-            return StoredSessionRecovery.DeleteRetry(restored)
+        } catch (error: FfiStoredSessionException) {
+            // The session is signed out, but the delete failed and the stored
+            // entry remains. Retry the delete: the session stays signed out, and
+            // calling signOut() again finishes the sign-out.
+            try {
+                restored.signOut()
+                return null
+            } catch (retryError: FfiStoredSessionException) {
+                // The store is still unusable. Hand the signed-out session back
+                // instead of closing it: the entry still holds the stale tokens,
+                // and the caller retries signOut() when the store is usable again
+                // (the retry deletes the entry), then closes the session.
+                handedBack = true
+                return StoredSessionRecovery.DeleteRetry(restored)
+            }
         }
+    } finally {
+        // Close the session on every exit that does not hand it back: without
+        // it, the native session and its store callback wait for the Cleaner
+        // until garbage collection frees them.
+        if (!handedBack) restored.close()
     }
 }
 ```
