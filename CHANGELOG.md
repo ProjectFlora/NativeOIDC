@@ -6,6 +6,19 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+A minor release that adds an optional store interface for the authentication
+state on every public surface, publishes the Windows .NET wrapper to NuGet,
+and makes a refresh load the JWKS before it sends the refresh token.
+Existing callers need no source change: no public name, signature, or error
+type is removed or renamed over v1.1.0, the Windows C ABI only gains functions
+and types, and authentication-state JSON saved by v1.1.0 loads without
+migration.
+One behavior changes: when the state has an ID Token and the configuration has
+an issuer and a JWKS endpoint, a refresh loads the JWKS before it sends the
+refresh token, and fails if the JWKS is unavailable (see Fixed).
+
 ### Added
 
 - An optional store interface for the authentication state in the Rust core
@@ -38,20 +51,6 @@ interoperability testing and support policies are still evolving. Each release r
   must meet), and a store-backed alternative next to the manual persistence
   code in the Swift, Kotlin, Windows .NET, and Windows C++ guides
   ([#492](https://github.com/ProjectFlora/NativeOIDC/issues/492)).
-- The Windows .NET wrapper is published to NuGet as
-  [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
-  release from the release's own Windows binaries: the package carries the
-  compiled wrapper and the matching `native_oidc.dll` for `win-x64` and
-  `win-arm64` as NuGet runtime assets, so for .NET consumers a
-  `PackageReference` replaces the ZIP download and NuGet copies the native
-  library for the project's runtime identifier. The release workflow builds
-  the package from the release ZIPs, validates it on both architectures with
-  an independent .NET consumer, and publishes it to nuget.org through
-  Trusted Publishing behind the `nuget` environment's required reviewer.
-  The GitHub Release ZIPs remain the channel for C and C++ consumers. The
-  channel starts at the first release published through it; the one-time
-  nuget.org setup is a documented lead-time item of the release procedure
-  ([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469)).
 
 ### Fixed
 
@@ -71,6 +70,54 @@ interoperability testing and support policies are still evolving. Each release r
   without the directive from v0.10.0 through v1.1.0, so `-InProcess` failed
   at its first step on every release in that range
   ([#465](https://github.com/ProjectFlora/NativeOIDC/issues/465)).
+
+### Distribution
+
+- Published as a regular GitHub Release, with the Apple XCFramework, Android
+  AAR, the Windows DLL/C ABI packages (x64 and ARM64), the documentation set,
+  and SHA-256 checksums. The Android library is published to Maven Central as
+  `net.project-flora.nativeoidc:native-oidc-android:1.2.0`.
+- The Windows .NET wrapper is published to NuGet as
+  [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
+  release from the release's own Windows binaries: the package carries the
+  compiled wrapper and the matching `native_oidc.dll` for `win-x64` and
+  `win-arm64` as NuGet runtime assets, so for .NET consumers a
+  `PackageReference` replaces the ZIP download and NuGet copies the native
+  library for the project's runtime identifier. The release workflow builds
+  the package from the release ZIPs, validates it on both architectures with
+  an independent .NET consumer, and publishes it to nuget.org through
+  Trusted Publishing behind the `nuget` environment's required reviewer.
+  The GitHub Release ZIPs remain the channel for C and C++ consumers.
+  v1.2.0 is the first release that the workflow publishes there; earlier
+  versions are not backfilled
+  ([#469](https://github.com/ProjectFlora/NativeOIDC/issues/469)).
+
+### Known limitations
+
+- Live identity-provider interoperability is verified only for the
+  combinations marked as passed in
+  [the interoperability matrix](docs/live-idp-interoperability.md#interoperability-matrix):
+  Keycloak and Microsoft Entra ID on macOS and Windows, with the v1.1.0
+  packages. Mobile platforms and token revocation have not been validated
+  against a live provider.
+- Desktop sign-in with Auth0 does not complete, because Auth0 rejects the
+  dynamic loopback ports that the adapters use
+  ([#484](https://github.com/ProjectFlora/NativeOIDC/issues/484)).
+- A refresh that fails or is cancelled after the refresh token was sent can
+  still lose a rotated refresh token. The
+  [user guide](docs/user-guide.md#save-restore-and-refresh) lists the remaining cases.
+- macOS and Windows CI does not open a real system browser. The real
+  system-browser flow is checked by the manual
+  [real system-browser verification](docs/real-browser-verification.md), and
+  its result is recorded for each release.
+- The guide examples run against local mock providers or scripted
+  transports, not a real identity provider, and not on physical devices.
+- SPM is supported only through release tags; depending on the `main`
+  branch is not supported.
+- The Windows ARM64 binaries, in the ZIP and in the NuGet package, are
+  validated on hosted `windows-11-arm` runners, not physical devices, and
+  have no coverage instrumentation
+  ([#431](https://github.com/ProjectFlora/NativeOIDC/issues/431)).
 
 ## [1.1.0] - 2026-12-20
 

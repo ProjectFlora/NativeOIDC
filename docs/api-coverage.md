@@ -10,7 +10,7 @@ specification differences. The table below describes v0.12.0: v0.10.0 added
 the validated ID Token claims, trusted audiences, and the public renames,
 v0.11.0 added `max_age` and the explicit `iss` requirement, and v0.12.0 adds
 the 60-second deadline of the supplied HTTP transports. The store rows
-describe the unreleased v1.2.0
+describe v1.2.0
 ([#489](https://github.com/ProjectFlora/NativeOIDC/issues/489),
 [#491](https://github.com/ProjectFlora/NativeOIDC/issues/491)); Swift and
 Kotlin tests of host stores belong to

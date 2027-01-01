@@ -14,7 +14,7 @@ on:
       version:
         description: Release version (MAJOR.MINOR.PATCH)
         required: true
-        default: 1.1.0
+        default: 1.2.0
         type: string
       publish:
         description: Create the release commit, tag and GitHub Release, and publish to Maven Central
