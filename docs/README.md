@@ -83,7 +83,7 @@ includes the Windows Rust module.
 Repository documentation describes the source revision being read. Use the
 matching tag when installing a published release: current main's OS minimums,
 API additions, and packaging fixes may postdate that release. See the
-[support matrix](support-matrix.md) and [release downloads](../README.md#download-and-verify-v110).
+[support matrix](support-matrix.md) and [release downloads](../README.md#download-and-verify-v120).
 Swift Package Manager is available from v0.5.0
 ([#82](https://github.com/ProjectFlora/NativeOIDC/issues/82)). Maven Central
 is available from v0.7.0

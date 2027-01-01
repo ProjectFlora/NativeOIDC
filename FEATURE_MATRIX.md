@@ -123,8 +123,12 @@ is a patch after it. The
 [v1.1.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.1.0)
 adds the `logout_hint` and `ui_locales` end-session parameters, IPv6
 loopback redirects on macOS and Windows, and a native ARM64 Windows package.
+The
+[v1.2.0 release](https://github.com/ProjectFlora/NativeOIDC/releases/tag/v1.2.0)
+adds the optional state store interface and is the first release that the
+workflow publishes to NuGet, for the Windows .NET wrapper.
 See
-[Download and verify v1.1.0](README.md#download-and-verify-v110) for exact asset
+[Download and verify v1.2.0](README.md#download-and-verify-v120) for exact asset
 names, download links, and checksum verification using the same release's
 `SHA256SUMS`. The XCFramework contains the generated Swift API and Rust
 library; the AAR contains the generated Kotlin API and Android Rust libraries;
