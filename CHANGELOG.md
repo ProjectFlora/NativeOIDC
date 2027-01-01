@@ -10,10 +10,11 @@ interoperability testing and support policies are still evolving. Each release r
 
 A minor release that adds an optional store interface for the authentication
 state on every public surface, publishes the Windows .NET wrapper to NuGet,
-and keeps a rotated refresh token when the JWKS is unavailable. Existing
-callers need no source change: no public name, signature, or error type is
-removed or renamed over v1.1.0, the Windows C ABI only gains functions and
-types, and authentication-state JSON saved by v1.1.0 loads without migration.
+and makes a refresh load the JWKS before it sends the refresh token.
+Existing callers need no source change: no public name, signature, or error
+type is removed or renamed over v1.1.0, the Windows C ABI only gains functions
+and types, and authentication-state JSON saved by v1.1.0 loads without
+migration.
 One behavior changes: when the state has an ID Token and the configuration has
 an issuer and a JWKS endpoint, a refresh loads the JWKS before it sends the
 refresh token, and fails if the JWKS is unavailable (see Fixed).

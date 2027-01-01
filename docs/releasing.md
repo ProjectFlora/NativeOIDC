@@ -46,8 +46,10 @@ the commit it dispatches from.
 In a pull request to `main`:
 
 - Set `version` in `Cargo.toml` to the release version and update
-  `Cargo.lock` (`cargo update -p native-oidc`). The workflow rejects any
-  version that does not match the crate version.
+  `Cargo.lock` (`cargo update -p native-oidc`). Set the same version in the
+  `native-oidc` entry of `prototypes/keyring-state-store/Cargo.lock`, which
+  CI also builds with `--locked`. The workflow rejects any version that does
+  not match the crate version.
 - Move the `CHANGELOG.md` `[Unreleased]` entries under the new version.
 - Update README's download section, the SPM installation version (the
   `from:` version and Xcode dependency rule), the Maven Central
