@@ -553,6 +553,289 @@ Retain the original absolute expiry instead of recalculating it from
 `expires_in` on each launch. See
 [Save, restore, and refresh](user-guide.md#save-restore-and-refresh).
 
+### Store-backed state (optional)
+
+Instead of calling save and load yourself, implement
+`NativeAuthenticationStateStore` and let a stored session (`FfiStoredSession`)
+own the persistence: it saves the new state after every successful refresh and
+deletes the entry on local sign-out, so a refresh that outlives sign-out
+cannot write the deleted state back. The
+[state store guide](state-store-guide.md) covers the contract, the error
+mapping, the concurrency expectations, and the conformance check; the host
+chooses the store and remains responsible for its security.
+
+The store contract adapts the Keychain persistence above: one
+generic-password item per key, a missing entry as a normal `nil`, and any
+other status as `FfiStoreError.Other`, so the stored value never rides in an
+error:
+
+```swift
+/// Hands the store's critical section to one operation at a time, in the
+/// order the operations started, and suspends the others until their turn.
+/// The store contract's ordering guarantee needs that order: a plain lock
+/// provides mutual exclusion but admits its waiters in no particular order,
+/// so a delete that started before a load could take effect after it.
+final class StoreGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var busy = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func run<T>(_ body: () async throws -> T) async rethrows -> T {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            let admitted = !busy
+            if admitted {
+                busy = true
+            } else {
+                // Queue behind the operations that started before this one.
+                waiters.append(continuation)
+            }
+            lock.unlock()
+            if admitted {
+                continuation.resume()
+            }
+        }
+        defer { handOff() }
+        return try await body()
+    }
+
+    // Admits the next waiter in start order, and keeps the section occupied
+    // until then: an operation that starts inside a running one — a delete
+    // inside a save's update/add sequence — waits for it instead of racing
+    // it. The lock cannot be held across the suspension, so the handoff runs
+    // here, synchronously.
+    private func handOff() {
+        lock.lock()
+        let next = waiters.isEmpty ? nil : waiters.removeFirst()
+        if next == nil {
+            busy = false
+        }
+        lock.unlock()
+        next?.resume()
+    }
+}
+
+final class KeychainStateStore: NativeAuthenticationStateStore, @unchecked Sendable {
+    let service: String
+
+    init(service: String) {
+        self.service = service
+    }
+
+    // The store contract requires the calls of one key to take effect in the
+    // order they start, so every operation runs one at a time under this
+    // gate, in start order: a delete started while a save sits between its
+    // failed update and the fallback add takes effect after the add, and the
+    // add cannot resurrect the deleted state.
+    private let gate = StoreGate()
+
+    private func query(for key: String) -> [CFString: Any] {
+        [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: key,
+        ]
+    }
+
+    func load(key: String) async throws -> String? {
+        // The read takes effect in the order it starts like every other call,
+        // so it runs under the same gate: it cannot read the state ahead of a
+        // save it started after, nor ahead of a delete queued behind it.
+        try await gate.run {
+            var query = query(for: key)
+            query[kSecReturnData] = true
+            query[kSecMatchLimit] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            switch SecItemCopyMatching(query as CFDictionary, &item) {
+            case errSecSuccess:
+                guard let data = item as? Data else { throw FfiStoreError.Other }
+                return String(decoding: data, as: UTF8.self)
+            case errSecItemNotFound:
+                return nil // An absent record is a normal result, not an error.
+            default:
+                throw FfiStoreError.Other
+            }
+        }
+    }
+
+    func save(key: String, serializedState: String) async throws {
+        try await gate.run {
+            // Check cancellation inside the section, before the first Keychain
+            // mutation: an abandoned save that reaches the store late takes
+            // effect nowhere, so the delete that followed stays effective.
+            try Task.checkCancellation()
+            // Update the existing item in place, and only add when it does not
+            // exist: deleting first would lose the previous session if the
+            // write fails partway through. The whole sequence runs inside the
+            // section, so a delete started inside it takes effect after the
+            // add instead of being resurrected by it.
+            let update: [CFString: Any] = [kSecValueData: Data(serializedState.utf8)]
+            var status = SecItemUpdate(query(for: key) as CFDictionary, update as CFDictionary)
+            if status == errSecItemNotFound {
+                var attributes = query(for: key)
+                attributes[kSecValueData] = Data(serializedState.utf8)
+                status = SecItemAdd(attributes as CFDictionary, nil)
+            }
+            guard status == errSecSuccess else { throw FfiStoreError.Other }
+        }
+    }
+
+    func delete(key: String) async throws {
+        try await gate.run {
+            let status = SecItemDelete(query(for: key) as CFDictionary)
+            // Deleting a missing entry succeeds, as the contract requires.
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw FfiStoreError.Other
+            }
+        }
+    }
+}
+```
+
+This is a sketch of the example store in
+[`GuideExamplesCommon.swift`](../native/consumer-smoke/apple/GuideExamplesCommon.swift):
+both admit the operations of one key through the same ordered gate, and the
+save checks cancellation inside the section, before its first mutation, so
+the calls of one key take effect in the order they start, a delete started
+inside a save takes effect after the add instead of being resurrected by it,
+and an abandoned save takes effect nowhere. The example store is the same
+code with the hooks its store-ordering test needs: that test runs the store
+with controlled waiters — a load and a delete queued inside a save's
+update/add window, in a start order established by observation — and
+confirms the gate applies them in that order.
+The sketch's update-first write and error mapping are the contract's core;
+see the [state store guide](state-store-guide.md#ordering) for the ordering
+rule.
+
+The stored-session lifecycle, against the store above. The resume half is a
+function because a failed store hands its session back to the caller: the
+session holds the only copy of the new tokens when the store stays unusable,
+and dropping it would lose them; a sign-out whose delete failed needs the
+signed-out session to delete the stale entry through it.
+
+```swift
+let store = KeychainStateStore(service: "com.example.app")
+
+// After authorization: bind the new state to the entry, then save it. Create
+// does not call the store; if the save fails, the session still holds the
+// tokens and the save can be retried.
+let state = try FfiAuthenticationState.fromJson(serialized: stateJson)
+let session = try await FfiStoredSession.create(store: store, key: "account", state: state)
+try await session.save()
+
+// What the host should do with the session the resume path hands back. The
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+enum StoredSessionRecovery {
+    // The store failed to save the rotated tokens and the save retry also
+    // failed: the session is live and holds the only copy of the new tokens.
+    // Retry `save` when the store is usable again (the save does not
+    // refresh), then sign out, or discard the tokens and sign in again.
+    case saveRetry(FfiStoredSession)
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry `signOut` when the store is usable again (the retry deletes the
+    // entry), then drop the session.
+    case deleteRetry(FfiStoredSession)
+}
+
+// On the next launch: restore the entry instead of creating a session, then
+// refresh and sign out. Use only one session for one key at a time: this
+// path runs after the previous session is gone. Returns what to do with the
+// session when the store fails twice in a row: `.saveRetry` when the refresh
+// rotated the tokens but neither the save nor its retry stored them (the
+// session holds the only copy of the new tokens), `.deleteRetry` when the
+// sign-out delete failed and its retry did too (the session is signed out
+// and the entry may remain). The host owns the session from there until it
+// retries the named operation, or discards the tokens and signs in again.
+// It returns nil when there is no entry, and on the paths that finish here,
+// where the session is signed out. Restoration does not contact the provider,
+// and nil means the user signs in again.
+func resumeStoredSession(
+    store: KeychainStateStore,
+    configuration: FfiServiceConfiguration,
+    transport: NativeHttpTransport,
+    cancellation: FfiCancellationHandle
+) async throws -> StoredSessionRecovery? {
+    guard let restored = try await restoreStoredSession(store: store, key: "account") else {
+        return nil
+    }
+
+    // Refresh saves the rotated state after every success. A refresh that
+    // fails leaves the state and the entry unchanged. To cancel the refresh,
+    // signal `cancellation` and await the call: once the token response has
+    // arrived the provider may have rotated the refresh token, and the
+    // library still validates the response and attempts the save even after
+    // the signal. The save can fail when the store is unavailable: the entry
+    // then keeps the previous state, including a refresh token the provider
+    // may have invalidated, and the call throws `RefreshedButNotSaved`. The
+    // recovery below handles that case. Cancelling the surrounding Swift
+    // task alone does not stop this binding from awaiting the Rust refresh,
+    // so the helper can still reach local sign-out.
+    do {
+        try await restored.refresh(
+            configuration: configuration,
+            clientId: "native-public-client",
+            additionalParameters: [],
+            transport: transport,
+            cancellation: cancellation
+        )
+    } catch let error as FfiStoredSessionError {
+        guard case .RefreshedButNotSaved = error else { throw error }
+        // The refresh succeeded but the store failed to save the new state:
+        // the session holds the new tokens, and the stored entry may hold a
+        // refresh token the provider has invalidated. Retry the save; it
+        // does not refresh again.
+        do {
+            try await restored.save()
+        } catch {
+            // The store is still unusable. Hand the session back instead of
+            // letting it go out of scope: the caller decides between
+            // retrying the save later and discarding the tokens.
+            return .saveRetry(restored)
+        }
+    }
+
+    // Local sign-out deletes the entry. It does not contact the provider: to
+    // revoke the tokens or end the provider session, read them from the state
+    // first.
+    do {
+        try await restored.signOut()
+        return nil
+    } catch {
+        // The session is signed out, but the delete failed and the stored
+        // entry remains. Retry the delete: the session stays signed out, and
+        // calling signOut again finishes the sign-out.
+        do {
+            try await restored.signOut()
+            return nil
+        } catch {
+            // The store is still unusable. Hand the signed-out session back
+            // instead of letting it go out of scope: the entry still holds
+            // the stale tokens, and the caller retries signOut when the store
+            // is usable again (the retry deletes the entry), then drops the
+            // session.
+            return .deleteRetry(restored)
+        }
+    }
+}
+```
+
+Tests of the store run the conformance check the library ships:
+
+```swift
+// Writes made-up values to two keys that start with the prefix, and deletes
+// both entries at the end. Use a prefix that no real entry uses. The checks
+// cannot show that a store persists its entries, protects them, or keeps
+// values out of logs.
+try await checkStateStoreConformance(store: store, keyPrefix: "state-store-check-")
+```
+
+Use only one session for one key at a time, and create the next session for a
+key only when its sign-out has succeeded. The `InMemoryStateStore`
+(`newInMemoryStateStore()`) is for tests: it persists and encrypts nothing.
+
 ## Refresh
 
 Refresh requires a non-empty refresh token and updates `state` in place only
@@ -1097,7 +1380,22 @@ The Swift examples in this guide are exercised at the following scope:
   hop — is accepted, the first ends cancelled, and the slot is released when
   the operation ends; a scripted success flow in which a cancellation lands as
   the task enters the final serialization still reports the serialized state,
-  because the generated `toJson()` has no task-cancellation handler).
+  because the generated `toJson()` has no task-cancellation handler). The
+  store-backed state example runs the same way: the Keychain example store
+  (the guide's sketch adapted to the store contract, with its serialization
+  gate and cancellation check) passes the library's conformance check, and the
+  stored-session lifecycle — save after authorization, restore, refresh
+  re-saving the rotated state, and local sign-out deleting the entry — runs
+  against it under a dedicated per-run service. The resume path's two
+  persistent failure sequences run against it the same way, directly on the
+  session: a refresh whose save fails leaves the session holding the new
+  tokens (`RefreshedButNotSaved`) and the entry unchanged, and a save retry
+  on the usable store stores them; a sign-out whose delete and delete retry
+  both fail leaves the session signed out and the entry in place, and its
+  retried sign-out deletes the entry once the store is usable again. The
+  fixtures call the session API directly; the guide helper's handoff —
+  returning the session to the host instead of letting it go out of scope —
+  is host code the fixtures do not execute.
   The
   authorization, callback-exchange, and cancellation paths are additionally
   exercised by the repository's Swift test suite

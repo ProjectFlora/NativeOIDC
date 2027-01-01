@@ -32,6 +32,12 @@ interoperability testing and support policies are still evolving. Each release r
   `native_oidc_windows_check_state_store_conformance` test an implementation.
   Existing functions, statuses, and wrapper methods are unchanged
   ([#491](https://github.com/ProjectFlora/NativeOIDC/issues/491)).
+- Documentation for the optional state store: a platform-neutral guide for
+  store authors (the contract, the error mapping, the concurrency
+  expectations, the conformance check, and the security requirements a store
+  must meet), and a store-backed alternative next to the manual persistence
+  code in the Swift, Kotlin, Windows .NET, and Windows C++ guides
+  ([#492](https://github.com/ProjectFlora/NativeOIDC/issues/492)).
 - The Windows .NET wrapper is published to NuGet as
   [`NativeOIDC`](https://www.nuget.org/packages/NativeOIDC), built per
   release from the release's own Windows binaries: the package carries the

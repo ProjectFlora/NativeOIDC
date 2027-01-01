@@ -11,11 +11,16 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +52,7 @@ import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
 import uniffi.native_oidc.FfiStoreException
 import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.FfiStoredSessionException
 import uniffi.native_oidc.NativeAuthenticationStateStore
 import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginAuthorization
@@ -63,6 +69,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -249,6 +256,143 @@ class GuideExamplesTest {
         }
     }
 
+    // Guide section 4 (store contract): the guide's resume path against a
+    // restored session: a refresh whose save fails reports
+    // RefreshedButNotSaved, the session keeps the new tokens, the entry keeps
+    // the previous state, and the save retry stores the new state without
+    // refreshing again. The lifecycle test above runs only a successful
+    // refresh.
+    @Test
+    fun keystoreStateStoreRestoredSessionSaveFailure() = runBlocking {
+        val directory =
+            File(context.noBackupFilesDir, "guide-store-save-failure-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-save-failure")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        val configuration = FfiServiceConfiguration(AUTHORIZE, TOKEN)
+        val cancellation = FfiCancellationHandle()
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+
+                // On the next launch the entry restores: the resume path
+                // works through this restored session, against a store whose
+                // saves it can make fail.
+                val failing = FailingStore(store)
+                val restored = restoreStoredSession(failing, "account")
+                assertNotNull(restored)
+                val restoredSession = restored!!
+                assertEquals("access-0", restoredSession.tokenResponse().accessToken)
+
+                // A refresh whose save fails: the session keeps the new
+                // tokens, and the error names the store failure.
+                failing.failSaves = true
+                val rotating = ScriptedTransport(json(200, ROTATED_TOKEN_RESPONSE))
+                try {
+                    restoredSession.refresh(
+                        configuration,
+                        CLIENT_ID,
+                        emptyList(),
+                        rotating,
+                        cancellation
+                    )
+                    throw AssertionError("expected refresh to fail on the save")
+                } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                assertEquals("access-2", restoredSession.tokenResponse().accessToken)
+                assertTrue(restoredSession.hasUnsavedChanges())
+                assertFalse(store.load("account")!!.contains("access-2"))
+
+                // The save retry stores the new state without refreshing
+                // again.
+                failing.failSaves = false
+                restoredSession.save()
+                assertFalse(restoredSession.hasUnsavedChanges())
+                assertTrue(store.load("account")!!.contains("access-2"))
+
+                // Local sign-out deletes the entry.
+                restoredSession.signOut()
+                assertNull(store.load("account"))
+                restoredSession.close()
+            } finally {
+                session.close()
+                cancellation.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-save-failure")
+        }
+    }
+
+    // Guide section 4 (store contract): the guide's resume path for the other
+    // persistent failure: the sign-out delete fails and its retry fails too,
+    // so the helper hands back the signed-out session with a delete-retry
+    // outcome. The session can no longer read the state, the entry remains,
+    // and the retried sign-out deletes it once the store is usable again.
+    // The save-failure test above covers the other handoff.
+    @Test
+    fun keystoreStateStoreRestoredSessionDeleteFailure() = runBlocking {
+        val directory =
+            File(context.noBackupFilesDir, "guide-store-delete-failure-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-delete-failure")
+        val state = FfiAuthenticationState.fromJson(STATE_JSON)
+        try {
+            val session = FfiStoredSession.create(store, "account", state)
+            try {
+                session.save()
+
+                // On the next launch the entry restores: the resume path
+                // works through this restored session, against a store whose
+                // deletes it can make fail.
+                val failing = FailingStore(store)
+                val restored = restoreStoredSession(failing, "account")
+                assertNotNull(restored)
+                val restoredSession = restored!!
+
+                // The sign-out delete fails, and its retry fails too: the
+                // session is signed out, and the stored entry remains.
+                failing.failDeletes = true
+                try {
+                    restoredSession.signOut()
+                    throw AssertionError("expected the sign-out delete to fail")
+                } catch (error: FfiStoredSessionException.Store) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                try {
+                    restoredSession.tokenResponse()
+                    throw AssertionError("expected the signed-out session to refuse the state")
+                } catch (error: FfiStoredSessionException.SignedOut) {
+                    // The session is signed out.
+                }
+                try {
+                    restoredSession.signOut()
+                    throw AssertionError("expected the sign-out retry to fail")
+                } catch (error: FfiStoredSessionException.Store) {
+                    assertTrue(error.error is FfiStoreException.Unavailable)
+                }
+                assertNotNull(store.load("account"))
+
+                // When the store is usable again, the caller retries the
+                // sign-out on the session it was handed back: the retry
+                // deletes the entry.
+                failing.failDeletes = false
+                restoredSession.signOut()
+                assertNull(store.load("account"))
+                restoredSession.close()
+            } finally {
+                session.close()
+            }
+        } finally {
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-delete-failure")
+        }
+    }
+
     // Guide section 4 (store contract): opaque keys with separators or
     // traversal segments map to safe, distinct file names: every key
     // round-trips, distinct keys stay independent, and no file escapes the
@@ -362,6 +506,66 @@ class GuideExamplesTest {
             directory.deleteRecursively()
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                 .deleteEntry("nativeoidc-guide-store-overlap")
+        }
+    }
+
+    // Guide section 4 (store contract): a save abandoned before admission takes
+    // effect nowhere. The seam holds the save before it enters the mutex — a
+    // delay an abandoned coroutine runs through, because cancellation is only
+    // observed at suspension points and save does not suspend before the lock —
+    // then the caller cancels it, the delete runs and completes, and the save is
+    // released. Mutex.lock's uncontended fast path admits without checking
+    // cancellation, so the check inside the section is what keeps the released
+    // save from writing the deleted entry back: the entry ends up gone, as the
+    // ordering rule requires. Without the in-section check, the released save
+    // recreates the entry and the assertions below fail.
+    @Test
+    fun keystoreStateStoreAbandonedSaveBeforeAdmissionStaysDeleted() = runBlocking {
+        val directory = File(context.noBackupFilesDir, "guide-store-abandoned-${UUID.randomUUID()}")
+        directory.mkdirs()
+        val store = KeystoreStateStore(directory, "nativeoidc-guide-store-abandoned")
+        val atSeam = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        var save: Job? = null
+        try {
+            // An entry exists, so the delete removes a real entry and the
+            // abandoned save would have to recreate it to leak.
+            store.save("account", "initial-state")
+            guideKeystoreStateStoreBeforeAdmission = {
+                atSeam.complete(Unit)
+                release.await()
+            }
+            var outcome: Result<Unit>? = null
+            val job = launch(Dispatchers.Default) {
+                outcome = runCatching { store.save("account", "abandoned-state") }
+            }
+            save = job
+            assertTrue(
+                "the save never reached the seam",
+                withTimeoutOrNull(10_000) { atSeam.await() } != null,
+            )
+
+            // The caller abandons the save; the delete starts after it and
+            // completes while the save is still delayed before the mutex.
+            job.cancel()
+            store.delete("account")
+
+            // Release the save: the mutex is free, so its fast path admits it.
+            release.countDown()
+            withTimeoutOrNull(10_000) { job.join() }
+
+            // The abandoned save did not complete, and it took effect nowhere:
+            // the delete stays effective and the entry is gone.
+            assertTrue("the abandoned save did not settle: $outcome", outcome != null)
+            assertTrue("the abandoned save unexpectedly completed: $outcome", outcome!!.isFailure)
+            assertNull(store.load("account"))
+        } finally {
+            guideKeystoreStateStoreBeforeAdmission = null
+            release.countDown()
+            withTimeoutOrNull(5_000) { save?.join() }
+            directory.deleteRecursively()
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .deleteEntry("nativeoidc-guide-store-abandoned")
         }
     }
 
@@ -712,6 +916,15 @@ class EncryptedStateStore(
     }
 }
 
+// Internal seam: the abandoned-save check holds the save here, before it is
+// admitted to the store's mutex, so the check can cancel the save while it is
+// delayed and complete the delete before releasing it. The latch blocks the
+// save's thread without suspending — like the preemption the real store races
+// through — so cancelling the job is not observed here, only at the in-section
+// cancellation check. Production runs leave it nil, so no save is ever held,
+// and the guide's sketch has no such seam.
+var guideKeystoreStateStoreBeforeAdmission: (() -> Unit)? = null
+
 /**
  * The guide's Keystore persistence, adapted to the store contract the library
  * calls: one AES-GCM-encrypted file per `key` under a non-exportable Android
@@ -770,8 +983,17 @@ class KeystoreStateStore(
         }
 
     override suspend fun save(key: String, serializedState: String) {
+        // Internal seam (fixture only): the abandoned-save check holds the save
+        // here, before it is admitted to the mutex. See its declaration.
+        guideKeystoreStateStoreBeforeAdmission?.invoke()
         try {
             lock.withLock {
+                // Check cancellation inside the section, before the first
+                // mutation: Mutex.lock's uncontended fast path admits without
+                // checking cancellation, so an abandoned save that reaches the
+                // store late takes effect nowhere, and the delete that followed
+                // stays effective.
+                currentCoroutineContext().ensureActive()
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.ENCRYPT_MODE, key())
                 val ciphertext = cipher.doFinal(serializedState.toByteArray(StandardCharsets.UTF_8))
@@ -795,6 +1017,10 @@ class KeystoreStateStore(
                     temporary.delete()
                 }
             }
+        } catch (error: CancellationException) {
+            // Cancellation is not a store failure: the check above propagates
+            // as cancellation, not as an error the caller retries.
+            throw error
         } catch (error: Exception) {
             // The existing entry is unchanged: the write went to a temporary
             // file that only replaces it on a successful rename.
@@ -836,6 +1062,29 @@ private class BlockingTransport : NativeHttpTransport {
         started.complete(Unit)
         cancellation.cancelled()
         throw FfiException.Cancelled()
+    }
+}
+
+/**
+ * Delegates to another store but fails the operations it is told to fail: the
+ * failure injections the guide's resume path handles (RefreshedButNotSaved on
+ * the save, and the sign-out delete that the host retries).
+ */
+private class FailingStore(private val delegate: NativeAuthenticationStateStore) :
+    NativeAuthenticationStateStore {
+    var failSaves = false
+    var failDeletes = false
+
+    override suspend fun load(key: String): String? = delegate.load(key)
+
+    override suspend fun save(key: String, serializedState: String) {
+        if (failSaves) throw FfiStoreException.Unavailable()
+        delegate.save(key, serializedState)
+    }
+
+    override suspend fun delete(key: String) {
+        if (failDeletes) throw FfiStoreException.Unavailable()
+        delegate.delete(key)
     }
 }
 

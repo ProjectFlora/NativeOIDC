@@ -9,9 +9,10 @@ using ProjectFlora.NativeOidc;
 
 // Runs a stored session with the DPAPI example store against the mock
 // provider (#491): save, restore, refresh, a failed save after a refresh,
-// the retry, and local sign-out. The NuGet consumer and the release consumer
-// (../dotnet) share it. The two refreshes must match the stored-session steps
-// of ../mock-provider/Program.cs.
+// the retry, a failed sign-out delete and its retry, and local sign-out. The
+// NuGet consumer and the release consumer (../dotnet) share it. The two
+// refreshes must match the stored-session steps of
+// ../mock-provider/Program.cs.
 [SupportedOSPlatform("windows")]
 internal static class StoredSessionCheck
 {
@@ -91,8 +92,27 @@ internal static class StoredSessionCheck
         await session.SaveAsync();
         Require(await SavedRefreshTokenAsync(directory) == "session-refresh-3", "the save can be retried");
 
+        // A failed delete leaves the entry in place: an open handle keeps
+        // the file from being deleted, so the first sign-out fails. The
+        // session stays signed out, and the delete can be retried.
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try
+            {
+                await session.SignOutAsync();
+                throw new InvalidOperationException("The sign-out reported no failed delete.");
+            }
+            catch (StoredSessionException error)
+                when (error.Failure == StoredSessionFailure.Store)
+            {
+                Require(error.StoreError is not null, "the store error is reported");
+            }
+        }
+        Require(File.Exists(file), "the failed delete keeps the entry");
+
+        // The retry deletes the entry: the sign-out finished here.
         await session.SignOutAsync();
-        Require(!File.Exists(file), "sign-out deletes the entry");
+        Require(!File.Exists(file), "the sign-out retry deletes the entry");
         Require(await StoredSession.RestoreAsync(store, Key) is null, "a signed-out session is not restored");
     }
 

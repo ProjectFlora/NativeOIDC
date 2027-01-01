@@ -389,6 +389,15 @@ public static class Requests
         return request.ToJsonString();
     }
 
+    // The stored-session refresh request: the same fields as Refresh, without
+    // the "state" member, which the session supplies.
+    public static string StoredRefresh(ProviderConfig config)
+    {
+        var request = ConfigurationFields(config);
+        SetOptional(request, "jwks_uri", config.JwksUri);
+        return request.ToJsonString();
+    }
+
     public static string EndSession(ProviderConfig config, string? idTokenHint)
     {
         var request = ConfigurationFields(config);
@@ -861,6 +870,285 @@ Restoring is reading the file: there is no separate restore call. Pass the
 loaded JSON to refresh unchanged. Restoration does not contact the provider,
 so a restored token may already have been revoked.
 
+### Store-backed state (optional)
+
+Instead of calling `ProtectedStateStore` yourself, implement
+`IAuthenticationStateStore` and let a stored session (`StoredSession`) own the
+persistence: it saves the new state after every successful refresh and deletes
+the entry on local sign-out, so a refresh that outlives sign-out cannot write
+the deleted state back. The
+[state store guide](state-store-guide.md) covers the contract, the error
+mapping, the concurrency expectations, and the conformance check; the host
+chooses the store and remains responsible for its security.
+
+The store below adapts the protected file store above to one entry per key.
+Keys are opaque and can contain characters a file name cannot, so the file
+name is the hex encoding of the SHA-256 of the key's UTF-8 bytes. A store
+reports a failure with `StateStoreException`; a `CryptographicException` (for
+example a file copied from another user) reaches the session as
+`StateStoreError.Other`, and no exception of a store crosses the native
+boundary:
+
+```csharp
+public sealed class KeyedProtectedStateStore : IAuthenticationStateStore
+{
+    private readonly string directory;
+
+    public KeyedProtectedStateStore(string directory) => this.directory = Path.GetFullPath(directory);
+
+    private string FileFor(string key) => Path.Combine(
+        directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + ".bin");
+
+    public Task<string?> LoadAsync(string key)
+    {
+        try
+        {
+            return Task.FromResult(new ProtectedStateStore(FileFor(key)).Load());
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException)
+        {
+            throw new StateStoreException(StateStoreError.AccessDenied);
+        }
+        catch (Exception error) when (error is IOException)
+        {
+            throw new StateStoreException(StateStoreError.Unavailable);
+        }
+    }
+
+    public Task SaveAsync(string key, string serializedState)
+    {
+        try
+        {
+            // The file store replaces the entry in one step, so a failed save
+            // keeps the previous entry, as the contract requires.
+            new ProtectedStateStore(FileFor(key)).Save(serializedState);
+            return Task.CompletedTask;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException)
+        {
+            throw new StateStoreException(StateStoreError.AccessDenied);
+        }
+        catch (Exception error) when (error is IOException)
+        {
+            throw new StateStoreException(StateStoreError.Unavailable);
+        }
+    }
+
+    public Task DeleteAsync(string key)
+    {
+        try
+        {
+            new ProtectedStateStore(FileFor(key)).Remove();
+            return Task.CompletedTask;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException)
+        {
+            throw new StateStoreException(StateStoreError.AccessDenied);
+        }
+        catch (Exception error) when (error is IOException)
+        {
+            throw new StateStoreException(StateStoreError.Unavailable);
+        }
+    }
+}
+```
+
+The stored-session flow, against the store above, has two paths: the sign-in
+path runs after a new authorization, and the startup path runs on the next
+launch and restores the entry. A returning user with only a saved entry
+follows the startup path: running the sign-in path first would overwrite the
+stored entry — possibly with older cached JSON — before the restore reads it.
+
+```csharp
+// What the host should do with the session the store flow hands back: the
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+public enum StoredSessionRecoveryAction
+{
+    // The store could not save the state the session holds: the save after
+    // authorization failed, or the save of the rotated tokens after a refresh
+    // failed and its retry also failed. The session is live and holds the
+    // only copy of the tokens. Retry SaveAsync when the store is usable
+    // again (the save does not refresh), then apply the state store guide's
+    // policy for the session and the entry.
+    SaveRetry,
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry SignOutAsync when the store is usable again (the retry deletes
+    // the entry), then dispose.
+    DeleteRetry,
+}
+
+// A session the store flow hands back, with the operation to retry on it.
+public sealed record StoredSessionRecovery(StoredSession Session, StoredSessionRecoveryAction Action);
+
+public static class StoreFlow
+{
+    // The sign-in path, after authorization: bind the new state to the
+    // entry, then save it. A returning user with a saved entry does not run
+    // this path: it would overwrite the stored entry before the startup
+    // path below reads it. Create does not call the store; if the save
+    // fails, the session still holds the tokens and the save can be retried
+    // on it. Returns the recovery when the store cannot save the state:
+    // SaveRetry, the caller owns the session from there, retries SaveAsync
+    // when the store is usable again (the save does not refresh), then
+    // applies the state store guide's policy. Returns null when the save
+    // succeeded: the entry holds the new state. The session is disposed on
+    // every exit that does not hand it back, including an exception outside
+    // the recovery catch: the session's SafeHandle finalizer frees it on
+    // garbage collection only later, and the native session and its
+    // callback context wait until then.
+    public static async Task<StoredSessionRecovery?> StoreFlowAsync(
+        IAuthenticationStateStore store, string stateJson)
+    {
+        var session = StoredSession.Create(store, "account", stateJson);
+        var handedBack = false;
+        try
+        {
+            try
+            {
+                await session.SaveAsync();
+            }
+            catch (StoredSessionException)
+            {
+                // The store is unusable. Hand the session to the caller
+                // instead of disposing it: it holds the tokens, and the
+                // caller retries the save when the store is usable again.
+                handedBack = true;
+                return new StoredSessionRecovery(session, StoredSessionRecoveryAction.SaveRetry);
+            }
+        }
+        finally
+        {
+            // Dispose unless the caller took the session over.
+            if (!handedBack) session.Dispose();
+        }
+        return null;
+    }
+
+    // The startup path, on the next launch: restore the entry instead of
+    // creating one, then refresh and sign out. Restoration does not contact
+    // the provider, and a missing entry is a normal result: the path
+    // returns null without writing, so the stored entry is never
+    // overwritten before it is read, and the user signs in again —
+    // StoreFlowAsync runs after the new authorization. Returns the recovery
+    // when the store fails twice in a row: SaveRetry when the refresh
+    // rotated the tokens but neither the save nor its retry stored them
+    // (the session holds the only copy of the new tokens, and the caller
+    // owns it from there), DeleteRetry when the sign-out delete failed and
+    // its retry failed too (the session is signed out, and the caller
+    // retries SignOutAsync when the store is usable again, then disposes).
+    // See the state store guide for the policy of a store that cannot be
+    // repaired. Returns null on the paths that finish here, where the
+    // session is signed out and disposed. The session is disposed on every
+    // exit that does not hand it back: the successful sign-out, an
+    // exception while the refresh request is built, and an ordinary auth,
+    // transport, or provider failure from the refresh.
+    public static async Task<StoredSessionRecovery?> ResumeStoreFlowAsync(
+        IAuthenticationStateStore store, ProviderConfig config)
+    {
+        var restored = await StoredSession.RestoreAsync(store, "account");
+        if (restored is null)
+        {
+            // No entry: nothing is written, and the user signs in again.
+            return null;
+        }
+        var handedBack = false;
+        try
+        {
+            // Refresh saves the rotated state after every success. The request is the
+            // refresh request without the "state" member, which the session supplies.
+            // A refresh that fails leaves the stored state unchanged.
+            var request = Requests.StoredRefresh(config);
+            try
+            {
+                await restored.RefreshAsync(request);
+            }
+            catch (StoredSessionException error) when (error.Failure == StoredSessionFailure.RefreshedButNotSaved)
+            {
+                // The refresh succeeded but the store failed to save the new state:
+                // the session holds the new tokens, and the stored entry may hold a
+                // refresh token the provider has invalidated. error.StoreError names
+                // the store failure. Retry the save when the store is usable again;
+                // the save does not refresh.
+                Trace.TraceWarning("Tokens were refreshed but not saved: {0}", error.StoreError);
+                try
+                {
+                    await restored.SaveAsync();
+                }
+                catch (StoredSessionException)
+                {
+                    // The store is still unusable. Hand the session to the caller
+                    // instead of disposing it: it holds the only copy of the new
+                    // tokens. Not disposing alone would not retain it either,
+                    // because the session's SafeHandle finalizer frees it on
+                    // garbage collection.
+                    handedBack = true;
+                    return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.SaveRetry);
+                }
+            }
+
+            // Local sign-out deletes the entry. It does not contact the provider: to
+            // revoke the tokens or end the provider session, read them with
+            // GetState() first.
+            try
+            {
+                await restored.SignOutAsync();
+            }
+            catch (StoredSessionException)
+            {
+                // The session is signed out, but the delete failed and the stored
+                // entry remains. Retry the delete: the session stays signed out,
+                // and calling SignOutAsync again finishes the sign-out.
+                Trace.TraceWarning("Sign-out could not delete the stored entry; retrying.");
+                try
+                {
+                    await restored.SignOutAsync();
+                }
+                catch (StoredSessionException)
+                {
+                    // The store is still unusable. Hand the signed-out session
+                    // back instead of disposing it: the entry still holds the
+                    // stale tokens, and the caller retries SignOutAsync when the
+                    // store is usable again (the retry deletes the entry), then
+                    // disposes. Discarding the session would leave the stale
+                    // entry with no handle that can delete it through the
+                    // session.
+                    handedBack = true;
+                    return new StoredSessionRecovery(restored, StoredSessionRecoveryAction.DeleteRetry);
+                }
+            }
+            return null;
+        }
+        finally
+        {
+            // Dispose on every exit that does not hand the session back:
+            // without it, the native session and its callback context wait
+            // for the SafeHandle finalizer.
+            if (!handedBack) restored.Dispose();
+        }
+    }
+}
+```
+
+Tests of the store run the conformance check the library ships:
+
+```csharp
+public static class StoreChecks
+{
+    // Writes made-up values to two keys that start with the prefix, and deletes
+    // both entries at the end. Use a prefix that no real entry uses. The checks
+    // cannot show that a store persists its entries, protects them, or keeps
+    // values out of logs.
+    public static Task CheckStoreAsync(IAuthenticationStateStore store) =>
+        NativeOidcWindows.CheckStateStoreConformanceAsync(store, "conformance-");
+}
+```
+
+Use only one session for one key at a time, and create the next session for a
+key only when its sign-out has succeeded.
+
 ## 5. Refresh and re-save
 
 Refresh sends the stored refresh token and returns a replacement state.
@@ -1264,6 +1552,13 @@ holds the client's lock for the queued-logout check:
   without opening the browser.
 - The refresh request passes the stored state's numbers through unchanged,
   and `Tokens.ToString` does not print the tokens.
+
+The store-backed examples of [section 4](#store-backed-state-optional) are
+compiled with the guide like every other `csharp` block; the guide runner
+does not execute them. The stored-session lifecycle against the DPAPI example
+store (`DpapiStateStore`, shared with the NuGet consumer) is executed by the
+Windows release consumer fixture; see the
+[store reference](windows-api.md#host-supplied-state-store).
 
 Run it with the other Windows consumers on a Windows host with Visual
 Studio (C++ and CMake) and the .NET SDK:

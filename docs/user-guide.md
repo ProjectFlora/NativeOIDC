@@ -433,6 +433,16 @@ JSON out of logs. Restore the full JSON using Serde, UniFFI `from_json`, or
 the Windows refresh request's `state` object. Restoration does not contact
 the provider or prove that previously issued tokens are still accepted.
 
+An optional store interface lets the library own these decisions instead: the
+host implements the store contract, and a stored session (`StoredSession` in
+Rust, `FfiStoredSession` in Swift and Kotlin, `StoredSession` in the Windows
+.NET wrapper, the Windows C ABI callbacks) saves the state after every
+successful refresh and deletes it on local sign-out, so a late refresh cannot
+write the deleted state back. When a refresh succeeds but saving fails, the
+session keeps the new tokens and `save` retries without another refresh. The
+library ships no persistent storage: the host chooses the store and remains
+responsible for its security. See the [state store guide](state-store-guide.md).
+
 The host associates stored state with the correct issuer, client ID, and
 configuration; state JSON does not contain that complete configuration.
 Retain the original absolute expiry instead of recalculating it from

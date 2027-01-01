@@ -99,8 +99,15 @@ import uniffi.native_oidc.FfiException
 import uniffi.native_oidc.FfiParameter
 import uniffi.native_oidc.FfiRegistrationOptions
 import uniffi.native_oidc.FfiServiceConfiguration
+import uniffi.native_oidc.FfiStoreException
+import uniffi.native_oidc.FfiStoredSession
+import uniffi.native_oidc.FfiStoredSessionException
+import uniffi.native_oidc.NativeAuthenticationStateStore
+import uniffi.native_oidc.NativeHttpTransport
 import uniffi.native_oidc.beginEndSession
+import uniffi.native_oidc.checkStateStoreConformance
 import uniffi.native_oidc.registerPublicClient
+import uniffi.native_oidc.restoreStoredSession
 import uniffi.native_oidc.revoke
 ```
 
@@ -116,13 +123,19 @@ import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.browser.customtabs.CustomTabsIntent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.future.future
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -462,6 +475,258 @@ What the application still has to decide:
 
 Restoration does not contact the provider; it does not prove the tokens are
 still accepted.
+
+### Store-backed state (optional)
+
+Instead of calling `save` and `load` yourself, implement
+`NativeAuthenticationStateStore` and let a stored session (`FfiStoredSession`)
+own the persistence: it saves the new state after every successful refresh and
+deletes the entry on local sign-out, so a refresh that outlives sign-out
+cannot write the deleted state back. The
+[state store guide](state-store-guide.md) covers the contract, the error
+mapping, the concurrency expectations, and the conformance check; the host
+chooses the store and remains responsible for its security.
+
+The store contract adapts the Keystore-protected storage above: one file per
+key, encrypted with AES-GCM under a non-exportable Keystore key, a missing
+entry as a normal `null`, and any other failure as `FfiStoreException.Other`,
+so the stored value never rides in an error. The example below is the store
+the consumer fixture checks:
+
+```kotlin
+class KeystoreStateStore(
+    private val directory: File,
+    private val keyAlias: String,
+) : NativeAuthenticationStateStore {
+    // The contract requires the calls of one key to take effect in the order
+    // they start, so every operation runs one at a time under this mutex. It
+    // is fair: suspended callers are resumed in request order, so the calls
+    // take effect in the order they start. A mutex that admits its waiters in
+    // no particular order would not satisfy the contract.
+    private val lock = Mutex()
+
+    // Keys are opaque and can contain characters a file name cannot, so the
+    // file name is the hex encoding of the SHA-256 of the key's UTF-8 bytes:
+    // safe, distinct, and bounded for keys of any length.
+    private fun fileFor(key: String): File {
+        val digest =
+            MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+        val encoded = digest.joinToString("") { "%02x".format(it) }
+        return File(directory, "$encoded.state")
+    }
+
+    override suspend fun load(key: String): String? =
+        lock.withLock {
+            val file = fileFor(key)
+            if (!file.exists()) return@withLock null
+            try {
+                val input = ByteBuffer.wrap(file.readBytes())
+                val iv = ByteArray(input.get().toInt()).also(input::get)
+                val ciphertext = ByteArray(input.remaining()).also(input::get)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+                String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            } catch (error: Exception) {
+                // A decryption failure must not carry the stored value.
+                throw FfiStoreException.Other()
+            }
+        }
+
+    override suspend fun save(key: String, serializedState: String) {
+        try {
+            lock.withLock {
+                // Check cancellation inside the section, before the first
+                // mutation: Mutex.lock's uncontended fast path admits without
+                // checking cancellation, so an abandoned save that reaches the
+                // store late takes effect nowhere, and the delete that followed
+                // stays effective.
+                currentCoroutineContext().ensureActive()
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, key())
+                val ciphertext = cipher.doFinal(serializedState.toByteArray(Charsets.UTF_8))
+                val iv = cipher.iv
+                val output =
+                    ByteBuffer.allocate(1 + iv.size + ciphertext.size)
+                        .put(iv.size.toByte())
+                        .put(iv)
+                        .put(ciphertext)
+                val file = fileFor(key)
+                // The store owns its directory: create it before the first
+                // save, so a fresh installation needs no setup.
+                if (!directory.isDirectory && !directory.mkdirs()) {
+                    throw IOException("Could not create ${directory.path}")
+                }
+                // A unique temporary file per save, replaced in one step, so
+                // a failed save keeps the previous entry.
+                val temporary = File.createTempFile("${file.name}.", ".tmp", directory)
+                try {
+                    temporary.writeBytes(output.array())
+                    if (!temporary.renameTo(file)) throw IOException("Could not replace stored state")
+                } finally {
+                    temporary.delete()
+                }
+            }
+        } catch (error: CancellationException) {
+            // Cancellation is not a store failure: the check above propagates
+            // as cancellation, not as an error the caller retries.
+            throw error
+        } catch (error: Exception) {
+            throw FfiStoreException.Other()
+        }
+    }
+
+    override suspend fun delete(key: String) {
+        lock.withLock {
+            val file = fileFor(key)
+            // Deleting a missing entry succeeds, as the contract requires.
+            if (file.exists() && !file.delete()) throw FfiStoreException.Other()
+        }
+    }
+
+    private fun key(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(keyAlias, null) as SecretKey?)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+}
+```
+
+The stored-session lifecycle, against the store above. The resume half is a
+function because a failed store hands its session back to the caller: the
+session holds the only copy of the new tokens when the store stays unusable,
+and dropping it would lose them.
+
+```kotlin
+val store = KeystoreStateStore(File(context.noBackupFilesDir, "oidc-state-store"), "oidc-state-key")
+
+// After authorization: bind the new state to the entry, then save it. create
+// does not call the store; if the save fails, the session still holds the
+// tokens and the save can be retried.
+val session = FfiStoredSession.create(store, "account", state)
+session.save()
+
+// What the host should do with the session the resume path hands back. The
+// two failure handoffs need different operations, and the session alone
+// cannot tell them apart.
+sealed interface StoredSessionRecovery {
+    // The store failed to save the rotated tokens and the save retry also
+    // failed: the session is live and holds the only copy of the new tokens.
+    // Retry save() when the store is usable again (the save does not
+    // refresh), then sign out, or discard the tokens and sign in again.
+    class SaveRetry(val session: FfiStoredSession) : StoredSessionRecovery
+
+    // Sign-out could not delete the entry and its retry also failed: the
+    // session is signed out and the entry may still hold the stale tokens.
+    // Retry signOut() when the store is usable again (the retry deletes the
+    // entry), then close the session.
+    class DeleteRetry(val session: FfiStoredSession) : StoredSessionRecovery
+}
+
+// On the next launch: restore the entry instead of creating a session, then
+// refresh and sign out. Use only one session for one key at a time: this
+// path runs after the previous session is gone. Returns what to do with the
+// session when the store fails twice in a row: SaveRetry when the refresh
+// rotated the tokens but neither the save nor its retry stored them (the
+// session holds the only copy of the new tokens), DeleteRetry when the
+// sign-out delete failed and its retry did too (the session is signed out
+// and the entry may remain). The host owns the session from there until it
+// retries the named operation, or discards the tokens and signs in again;
+// close it when done with it. It returns null when there is no entry, and
+// on the paths that finish here, where the session is signed out and
+// closed. The session is closed on every exit that does not hand it back:
+// the successful sign-out, a refresh failure the save retry below does not
+// handle, and cancellation of the surrounding coroutine. Restoration does
+// not contact the provider, and null means the user signs in again.
+suspend fun resumeStoredSession(
+    store: KeystoreStateStore,
+    configuration: FfiServiceConfiguration,
+    transport: NativeHttpTransport,
+    cancellation: FfiCancellationHandle,
+): StoredSessionRecovery? {
+    val restored = restoreStoredSession(store, "account") ?: return null
+    var handedBack = false
+    try {
+        // Refresh saves the rotated state after every success. A refresh that
+        // fails leaves the state and the entry unchanged. To cancel the refresh,
+        // signal `cancellation` and await the call: once the token response has
+        // arrived the provider may have rotated the refresh token, and the
+        // library still validates the response and attempts the save even after
+        // the signal. The save can fail when the store is unavailable: the entry
+        // then keeps the previous state, including a refresh token the provider
+        // may have invalidated, and the call throws `RefreshedButNotSaved`. The
+        // recovery below handles that case. Cancelling the surrounding coroutine
+        // instead (a `withTimeout`, for example) abandons the call before that
+        // save, and the helper returns no session to retry it on.
+        try {
+            restored.refresh(configuration, "client", emptyList(), transport, cancellation)
+        } catch (error: FfiStoredSessionException.RefreshedButNotSaved) {
+            // The refresh succeeded but the store failed to save the new state:
+            // the session holds the new tokens, and the stored entry may hold a
+            // refresh token the provider has invalidated. Retry the save; it does
+            // not refresh again.
+            try {
+                restored.save()
+            } catch (retryError: FfiStoredSessionException) {
+                // The store is still unusable. Hand the session back instead of
+                // closing it: the caller decides between retrying the save later
+                // and discarding the tokens.
+                handedBack = true
+                return StoredSessionRecovery.SaveRetry(restored)
+            }
+        }
+
+        // Local sign-out deletes the entry. It does not contact the provider: to
+        // revoke the tokens or end the provider session, read them from the state
+        // first.
+        try {
+            restored.signOut()
+            return null
+        } catch (error: FfiStoredSessionException) {
+            // The session is signed out, but the delete failed and the stored
+            // entry remains. Retry the delete: the session stays signed out, and
+            // calling signOut() again finishes the sign-out.
+            try {
+                restored.signOut()
+                return null
+            } catch (retryError: FfiStoredSessionException) {
+                // The store is still unusable. Hand the signed-out session back
+                // instead of closing it: the entry still holds the stale tokens,
+                // and the caller retries signOut() when the store is usable again
+                // (the retry deletes the entry), then closes the session.
+                handedBack = true
+                return StoredSessionRecovery.DeleteRetry(restored)
+            }
+        }
+    } finally {
+        // Close the session on every exit that does not hand it back: without
+        // it, the native session and its store callback wait for the Cleaner
+        // until garbage collection frees them.
+        if (!handedBack) restored.close()
+    }
+}
+```
+
+Tests of the store run the conformance check the library ships:
+
+```kotlin
+// Writes made-up values to two keys that start with the prefix, and deletes
+// both entries at the end. Use a prefix that no real entry uses. The checks
+// cannot show that a store persists its entries, protects them, or keeps
+// values out of logs.
+checkStateStoreConformance(store, "state-store-check-")
+```
+
+Use only one session for one key at a time, and create the next session for a
+key only when its sign-out has succeeded. `newInMemoryStateStore()` is for
+tests: it persists and encrypts nothing.
 
 ## 5. Refresh and re-save
 
@@ -820,6 +1085,23 @@ using a scripted in-process transport (no network):
   scripted callback URI).
 - Reserved and duplicate additional parameters rejected before any request.
 - The `EncryptedStateStore` Keystore round trip and local deletion.
+- The `KeystoreStateStore` store contract: it passes the library's
+  conformance check, the stored-session lifecycle runs against it (save after
+  authorization, restore, refresh re-saving the rotated state, re-save, local
+  sign-out), opaque and long keys map to safe distinct bounded file names,
+  overlapping operations on one key are serialized without torn values, and a
+  save abandoned before admission takes effect nowhere — its delete stays
+  effective after the save is released. The fixture's store is the same code
+  with one test-only seam, a hook before the save enters the mutex, that
+  stages that order by observation; the sketch above has no such hook.
+- The resume path's two persistent failure sequences, exercised directly on
+  the session: a refresh whose save fails leaves the session holding the new
+  tokens (`RefreshedButNotSaved`) and the entry unchanged, and a save retry on
+  the usable store stores them; a sign-out whose delete and delete retry both
+  fail leaves the session signed out and the entry in place, and its retried
+  sign-out deletes the entry once the store is usable again. The fixtures call
+  the session API directly; the guide helper's handoff — returning the session
+  to the host — is host code the fixtures do not execute.
 - Refresh with rotation and re-save; a response without a refresh token keeps
   the old one.
 - Refresh failure (`AuthorizationServer`, `HttpStatus`, `TransportFailure`),
