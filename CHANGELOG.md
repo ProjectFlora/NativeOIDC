@@ -6,6 +6,12 @@ interoperability testing and support policies are still evolving. Each release r
 
 ## [Unreleased]
 
+### Added
+
+- An [API reference site](https://projectflora.github.io/NativeOIDC/) for the
+  Rust, Swift, Kotlin, and .NET APIs, built from `main`
+  ([#507](https://github.com/ProjectFlora/NativeOIDC/issues/507)).
+
 ## [1.2.0] - 2027-01-01
 
 A minor release that adds an optional store interface for the authentication

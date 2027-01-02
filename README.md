@@ -209,6 +209,9 @@ The sources, the dated findings, and the evidence gap are in the
   [`native/windows/README.md`](native/windows/README.md), the
   [Windows C++ user guide](docs/windows-cpp-guide.md), and the
   [Windows .NET user guide](docs/windows-dotnet-guide.md).
+- The [API reference site](https://projectflora.github.io/NativeOIDC/) covers
+  Rust, Swift, Kotlin, and .NET, and follows `main`; see
+  [docs/api-references.md](docs/api-references.md).
 - Generate the public Rust API reference locally with
   `cargo doc --locked --no-deps`; the HTML output is written to
   `target/doc/native_oidc/index.html`.

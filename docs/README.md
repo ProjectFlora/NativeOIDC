@@ -54,7 +54,16 @@ maintainer updates them to each new release (see the
 
 ## API reference
 
-Run `cargo doc --locked --no-deps --open` from the repository. The crate index
+The references for Rust, Swift, Kotlin, and .NET are published at
+[projectflora.github.io/NativeOIDC](https://projectflora.github.io/NativeOIDC/).
+The site is rebuilt when a push to `main` changes one of its sources, and its
+landing page names the version and commit it was built from. It can describe
+changes that are not released yet; the documentation ZIP below always matches
+its release. [API reference site](api-references.md) explains what the site
+covers and how it is built.
+
+To read the Rust reference offline, run
+`cargo doc --locked --no-deps --open` from the repository. The crate index
 is `target/doc/native_oidc/index.html`; its `ffi` module documents the UniFFI
 types and functions used by Swift and Kotlin. The source API names in that
 reference are Rust names; use the generated bindings from the same release
@@ -71,7 +80,8 @@ directory. Verify the archive with the release's `SHA256SUMS`. Releases up
 to v0.8.0 published the Rust API reference alone, as
 `NativeOIDC-API-Docs-<version>.zip`.
 
-The Rust API reference is built on Linux, so it excludes the Windows module.
+The Rust API reference in the ZIP is built on Linux, so it excludes the
+Windows module, which the site includes.
 The [Windows ABI and .NET reference](windows-api.md), the
 [C header](../native/windows/include/native_oidc_windows.h), and the
 [C# wrapper](../native/windows/dotnet/NativeOidcWindows.cs) cover that public
