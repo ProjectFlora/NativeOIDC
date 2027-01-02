@@ -10,8 +10,8 @@ The Docs workflow (`.github/workflows/docs.yml`) does not use the selection
 either: its own `paths` filters name what the API references are built from
 ([api-references.md](api-references.md)).
 The CodeQL workflow (`.github/workflows/codeql.yml`) uses the `swift_codeql`
-group to decide whether a pull request runs its Swift analysis; every other
-CodeQL language, and every push to `main` and weekly run, ignores the
+group to decide whether a pull request or a push to `main` runs its Swift
+analysis; every other CodeQL language, and every weekly run, ignores the
 selection (see `docs/ci-toolchains.md`, "CodeQL").
 
 The rules are in [`scripts/select_ci_jobs.py`](../scripts/select_ci_jobs.py)
@@ -65,7 +65,7 @@ change cannot affect it. Every job runs when:
 | `android` | Android package and adapters validation (unit tests, the Kover unit-test coverage report, API 28 and API 35 emulator tests with their coverage reports, release AAR and Maven publication checks, and the Android sample build against the release AAR) |
 | `windows` | Windows package validation, Windows 11 client consumers (x64 emulation) |
 | `samples` | macOS sample authorization flow (builds the macOS sample and runs its authorization flow self-test against the local mock provider, headless) |
-| `swift_codeql` | The CodeQL workflow's `Analyze (swift)` job (`.github/workflows/codeql.yml`), which only a pull request can skip |
+| `swift_codeql` | The CodeQL workflow's `Analyze (swift)` job (`.github/workflows/codeql.yml`), which a pull request or a push to `main` can skip (#422, #478) |
 
 "Rust" below means `msrv`, `test`, `lint` and `coverage`; "packages" means
 `apple`, `android` and `windows`, the jobs that build and check a release
@@ -168,8 +168,8 @@ instead of leaving them pending.
 The CodeQL workflow has no verify job: `Analyze (swift)` reads the
 `swift_codeql` output directly, and a skip by its `if` reports as successful,
 so the run completes and code scanning still reports for every other language
-(#422). A pull request the selection skips is still analyzed on the push to
-`main`.
+(#422). A pull request the selection skips is still analyzed on a
+Swift-relevant push to `main`, or by the weekly run.
 
 The other required checks keep their names and are each a single job, so a
 failure in one of them is reported by that check. When the selection fails,

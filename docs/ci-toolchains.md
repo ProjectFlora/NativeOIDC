@@ -323,19 +323,20 @@ fixture).
 Every job keeps the category of the default setup analysis it replaces
 (`/language:<language>`), and uses the default query suite.
 
-**Triggers:** pushes to `main` and weekly (Monday 04:23 UTC) for every
-language, and every pull request for every language except Swift, which runs
-on the pull requests that can affect it (below). The repository is public, so
-the runner time is free, and code is public as soon as it merges: a finding is
+**Triggers:** pushes to `main` and every pull request for every language
+except Swift, which runs only where the selection selects it (below). The
+weekly run (Monday 04:23 UTC) analyzes every language every time. The
+repository is public, so the runner time is free, and code is public as soon
+as it merges: a finding is
 worth catching before the merge, next to the Copilot and Orca Bot reviews. The
 workflow uses `pull_request` only, never `pull_request_target`: the Swift and
 Kotlin builds run the pull request's own scripts, so a fork pull request runs
 with a read-only token and no secrets. Only the analysis jobs get
 `security-events: write`.
 
-**Swift on pull requests:** `analyze_swift` runs on a pull request only when
-the CI job selection (`scripts/select_ci_jobs.py`, see
-`docs/ci-job-selection.md`) selects the `swift_codeql` group (#422): the
+**Swift selection:** `analyze_swift` runs on a pull request or a push to
+`main` only when the CI job selection (`scripts/select_ci_jobs.py`, see
+`docs/ci-job-selection.md`) selects the `swift_codeql` group (#422, #478): the
 Swift sources and tests, the generated bindings and their generator,
 `Package.swift`, the static-link smoke source, the packaging and traced
 scripts the job runs, and `codeql.yml` and the composite actions the job
@@ -343,9 +344,11 @@ uses. The shared Rust core selects it too: packaging regenerates the UniFFI
 bindings from the checkout, and the traced static-link smoke compiles the
 generated bindings. Changes that never reach the traced build — other
 workflow files and actions — skip it. A path that matches no rule, and a
-selection that fails or is cancelled, still runs the job. Pushes to `main`
-and the weekly run always analyze Swift, so a pull request the selection
-skips is still analyzed once it merges.
+selection that fails or is cancelled, still runs the job. The weekly run
+always analyzes Swift, and the code scanning comparison uses the latest Swift
+analysis on `main` per language, so a pull request or a push the selection
+skips leaves that baseline in place until the next Swift-relevant push or
+weekly run.
 
 Measured on PR #341 (2026-12-07), which introduced the workflow:
 
