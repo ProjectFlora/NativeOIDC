@@ -277,7 +277,7 @@ jobs:
       - name: Upload Swift LCOV to Codecov
         if: matrix.xcode == '27'
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: target/swift-coverage/lcov.info,target/swift-coverage/lcov-ios.info
           # Only the exported LCOV, as for the Rust upload.
@@ -453,7 +453,7 @@ jobs:
       # (#451, #454): no coverage upload may fail the package validation.
       - name: Upload .NET wrapper LCOV to Codecov
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: dotnet-lcov.info
           # Only the staged LCOV, as for the Rust and Swift uploads.
@@ -623,7 +623,7 @@ jobs:
       - name: Upload Android unit-test results to Codecov
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: native/android/build/test-results/testDebugUnitTest/*.xml
           # No automatic discovery: the job directory also holds Gradle and
@@ -660,7 +660,7 @@ jobs:
       # the package validation.
       - name: Upload Kotlin coverage to Codecov
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: native/android/build/reports/kover/kotlin-unit-coverage.xml
           # Only the generated report, as for the other coverage uploads.
@@ -733,7 +733,7 @@ jobs:
       - name: Upload Kotlin emulator-test coverage to Codecov
         if: ${{ !cancelled() && hashFiles('native/android/build/reports/android-test-coverage/*.xml') != '' }}
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: native/android/build/reports/android-test-coverage/*.xml
           # Only the copied reports, as for the other coverage uploads.
@@ -939,7 +939,7 @@ jobs:
       # changed-line coverage step below (#454).
       - name: Upload LCOV to Codecov
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: lcov.info
           # No automatic discovery: the job directory also holds
