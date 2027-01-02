@@ -34,6 +34,9 @@ bin/
 obj/
 TestResults/
 
+# DocFX metadata generated from the .NET wrapper (#507)
+native/windows/dotnet/docfx/api/
+
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
