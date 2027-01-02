@@ -6,6 +6,9 @@ Windows and Android validation, while a change to the shared Rust core still
 runs every platform. The release workflows (`release.yml`,
 `release-consumer.yml`) are not affected: they always run their full
 validation.
+The Docs workflow (`.github/workflows/docs.yml`) does not use the selection
+either: its own `paths` filters name what the API references are built from
+([api-references.md](api-references.md)).
 The CodeQL workflow (`.github/workflows/codeql.yml`) uses the `swift_codeql`
 group to decide whether a pull request runs its Swift analysis; every other
 CodeQL language, and every push to `main` and weekly run, ignores the
@@ -111,6 +114,7 @@ package.
 | `scripts/check-macos-sample-flow.sh`, `scripts/real_browser_mock_provider.py` | `test`, `samples` | The macOS sample flow check and the mock provider it runs against (the `test` job runs the provider's unit tests). |
 | `scripts/mock_oauth_provider_common.py` | `test`, `apple`, `samples` | The mock provider shared by the iOS flow check, the real-browser checks, and the macOS sample flow check. |
 | `scripts/build-release-docs.py`, `scripts/check-release-docs.py` | `test` | The `test` job builds and checks the release documentation set with them; the release workflows run them too. |
+| `scripts/build-docs-site.py`, `scripts/build-swift-docs.sh` | `test` | The API reference site scripts ([api-references.md](api-references.md)). Only `docs.yml` runs them, and it has its own path filters; the `test` job runs the assembler's unit tests (`scripts/test_build_docs_site.py`). |
 | `scripts/agent-precheck.sh`, `scripts/agent-claim.sh` | `test` | Precheck and claim script for the agent workflow automations. Only Orca runs them, and no build or package reads them; the `test` job runs their fake-GitHub tests (`scripts/test_agent_*.py`). |
 | `scripts/ci_runner_retry.py` | `test` | Only `ci-runner-retry.yml` runs it, from the default branch after a CI run fails, so no job of the pull request's own run executes it; the `test` job runs its unit tests (`scripts/test_ci_runner_retry.py`). |
 | `scripts/diff_coverage.py` | `coverage`, `apple` | Changed-line coverage table in the job summaries (#414, #455); the coverage job's Rust step and the Xcode 27 Apple lane's Swift changed-line step run it. |

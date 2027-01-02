@@ -222,6 +222,8 @@ class SharedInputTests(unittest.TestCase):
         self.assertEqual(selected("scripts/test_apple_phase_timing.py"), {"test"})
         self.assertEqual(selected("scripts/ci_runner_retry.py"), {"test"})
         self.assertEqual(selected("scripts/test_ci_runner_retry.py"), {"test"})
+        self.assertEqual(selected("scripts/build-docs-site.py"), {"test"})
+        self.assertEqual(selected("scripts/build-swift-docs.sh"), {"test"})
         self.assertEqual(selected("scripts/check-macos-sample-flow.sh"), {"test", "samples"})
         self.assertEqual(selected("scripts/real_browser_mock_provider.py"), {"test", "samples"})
         self.assertEqual(selected("scripts/mock_oauth_provider_common.py"), {"test", "apple", "samples"})
