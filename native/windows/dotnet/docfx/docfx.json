@@ -1,0 +1,16 @@
+{
+  "metadata": [
+    {
+      "src": [{ "src": "..", "files": ["NativeOidcWindows.csproj"] }],
+      "dest": "api"
+    }
+  ],
+  "build": {
+    "content": [{ "files": ["index.md", "toc.yml", "api/**.yml"] }],
+    "globalMetadata": {
+      "_appTitle": "NativeOIDC .NET API reference",
+      "_appName": "NativeOIDC .NET",
+      "_enableSearch": true
+    }
+  }
+}

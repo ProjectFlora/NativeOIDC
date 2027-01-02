@@ -7,12 +7,12 @@ these versions; the workflow files only name what a job needs.
 
 The jobs that call the actions:
 
-| Action | `ci.yml` | `release.yml` | `release-consumer.yml` | `codeql.yml` |
-|---|---|---|---|---|
-| `setup-rust-toolchain` | `msrv`, `test`, `licenses`, `apple_adapters`, `spm_bindings`, `windows_core`, `android_adapters`, `lint`, `coverage` | `validate_version`, `apple`, `android`, `release_docs`, `windows`, `publish_maven`, `dry_run_maven` | — | `analyze_kotlin`, `analyze_swift` |
-| `setup-android` | `android_adapters` | `android`, `android_consumer`, `publish_maven`, `dry_run_maven` | `android`, `android_maven` | `analyze_kotlin` |
-| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_minimum_ios`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` | `analyze_swift` |
-| `setup-cargo-tools` | `licenses`, `apple_adapters`, `windows_core`, `android_adapters`, `coverage` | `validate_version`, `apple`, `android`, `windows` | — | `analyze_swift` |
+| Action | `ci.yml` | `release.yml` | `release-consumer.yml` | `codeql.yml` | `docs.yml` |
+|---|---|---|---|---|---|
+| `setup-rust-toolchain` | `msrv`, `test`, `licenses`, `apple_adapters`, `spm_bindings`, `windows_core`, `android_adapters`, `lint`, `coverage` | `validate_version`, `apple`, `android`, `release_docs`, `windows`, `publish_maven`, `dry_run_maven` | — | `analyze_kotlin`, `analyze_swift` | `rust`, `swift`, `kotlin` |
+| `setup-android` | `android_adapters` | `android`, `android_consumer`, `publish_maven`, `dry_run_maven` | `android`, `android_maven` | `analyze_kotlin` | `kotlin` |
+| `setup-xcode` | `apple_adapters` (all lanes) | `apple`, `apple_minimum_ios`, `apple_consumer`, `spm_manifest` | `apple`, `spm`, `legacy_spm` | `analyze_swift` | `swift` |
+| `setup-cargo-tools` | `licenses`, `apple_adapters`, `windows_core`, `android_adapters`, `coverage` | `validate_version`, `apple`, `android`, `windows` | — | `analyze_swift` | — |
 
 The actions request no secrets and no permissions; they only install tools
 and (for `setup-android`) export the Android environment for the steps that
@@ -74,7 +74,7 @@ never change a `rust-cache` key.
 
 | Version | Where it lives | Intent |
 |---|---|---|
-| `27.2` (the action's `version` default) | `release.yml` `apple`, `apple_consumer`, `spm_manifest` and every Apple job of `release-consumer.yml` (`apple`, `spm`, `legacy_spm`), all on the `xcode-27` image, call the action without a `version` input | the release archive is built and validated with a stable Xcode 27.x, which the `xcode-27` image ships (installed; the image default is 27.1), so no extra download. App Store Connect requires apps built with Xcode 26 or later (Issue #135); the release moved from 26.6 on `macos-26` to 27.x in Issue #360 |
+| `27.2` (the action's `version` default) | `release.yml` `apple`, `apple_consumer`, `spm_manifest` and every Apple job of `release-consumer.yml` (`apple`, `spm`, `legacy_spm`), and `swift` of `docs.yml`, all on the `xcode-27` image, call the action without a `version` input | the release archive is built and validated with a stable Xcode 27.x, which the `xcode-27` image ships (installed; the image default is 27.1), so no extra download. App Store Connect requires apps built with Xcode 26 or later (Issue #135); the release moved from 26.6 on `macos-26` to 27.x in Issue #360 |
 | `26.6` | `release.yml` `apple_minimum_ios` (on `macos-26`) | an Xcode 26 exception, see below: runs the iOS 18.6 flow and the Apple consumer check against the archive the `apple` job built. `publish` needs this job, so a candidate whose iOS 18 minimum was not validated cannot be published (Issue #360) |
 | `26` | the iOS 18 lane of `ci.yml` `apple_adapters`, and `analyze_swift` of `codeql.yml` (both on `macos-26`) | Xcode 26 exceptions, see below: the stable 26-series Xcode (26.6 today); the CI lane installs an iOS 18.6 runtime. A bare major resolves to the newest installed stable of that series, and the step fails when the series is absent from the runner image (Issue #284) |
 | `27` | the latest lane of `ci.yml` `apple_adapters` (on the `xcode-27` image) | the stable 27-series Xcode (27.2 today); the lane runs the iOS flow on the newest iOS 27.x runtime the image ships (Issues #284, #360) |

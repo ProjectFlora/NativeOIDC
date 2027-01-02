@@ -1,0 +1,181 @@
+name: Docs
+
+# Builds the API references with their generators and publishes them on GitHub
+# Pages, https://projectflora.github.io/NativeOIDC/ (docs/api-references.md,
+# Issue #507).
+#
+# Pull requests build the references and assemble the site without deploying,
+# so a change that breaks a generator fails here before the merge. Pushes to
+# main also deploy. The manual trigger deploys main again without a push, for
+# example after GitHub Pages is enabled for the first time.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    # Everything the references and the landing page are built from.
+    paths: &paths
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'build_support/**'
+      - 'uniffi-bindgen.rs'
+      - 'Sources/**'
+      - 'native/android/**'
+      - 'native/windows/dotnet/**'
+      # Linked from the landing page at the commit the site was built from.
+      - 'native/windows/include/**'
+      - 'docs/windows-api.md'
+      - 'scripts/generate-bindings.sh'
+      - 'scripts/build-swift-docs.sh'
+      - 'scripts/build-docs-site.py'
+      - '.github/actions/setup-android/**'
+      - '.github/actions/setup-rust-toolchain/**'
+      - '.github/actions/setup-xcode/**'
+      - '.github/workflows/docs.yml'
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  # A deployment that has started runs to completion.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust reference (rustdoc)
+    # Windows: the crate's `windows` module exists only there, and nothing is
+    # left out of a Windows build (docs/api-references.md).
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: $/.github/actions/setup-rust-toolchain
+      - run: cargo doc --locked --no-deps
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-rust
+          path: target/doc
+          if-no-files-found: error
+          retention-days: 7
+
+  swift:
+    name: Swift reference (DocC)
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: $/.github/actions/setup-xcode
+      - uses: $/.github/actions/setup-rust-toolchain
+      - name: Build the DocC site
+        run: scripts/build-swift-docs.sh target/docs-site/swift "${GITHUB_REPOSITORY#*/}/swift"
+      # DocC names files after Swift symbols such as `init(name:)`, and
+      # upload-artifact rejects paths that contain a colon, so the tree
+      # travels as a tar archive.
+      - run: tar -czf swift.tar.gz -C target/docs-site swift
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-swift
+          path: swift.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  kotlin:
+    name: Kotlin reference (Dokka)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # No NDK: Dokka reads the Kotlin sources and the generated bindings, not
+      # the Android Rust libraries.
+      - uses: $/.github/actions/setup-android
+      - uses: $/.github/actions/setup-rust-toolchain
+      - run: ./native/android/gradlew -p native/android -PapiReference dokkaGeneratePublicationHtml --no-daemon
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-kotlin
+          path: native/android/build/dokka/html
+          if-no-files-found: error
+          retention-days: 7
+
+  dotnet:
+    name: .NET reference (DocFX)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOCFX_VERSION: 2.82.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the DocFX site
+        working-directory: native/windows/dotnet/docfx
+        run: |
+          dotnet tool install docfx --version "$DOCFX_VERSION" --tool-path "$RUNNER_TEMP/docfx"
+          "$RUNNER_TEMP/docfx/docfx" metadata docfx.json --warningsAsErrors
+          "$RUNNER_TEMP/docfx/docfx" build docfx.json --warningsAsErrors --output "$GITHUB_WORKSPACE/target/docs-site/dotnet"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-dotnet
+          path: target/docs-site/dotnet
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    name: Assemble the site
+    needs: [rust, swift, kotlin, dotnet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reference-*
+          path: downloads
+      - name: Stage the references
+        run: |
+          mkdir -p target/docs-site/references
+          tar -xzf downloads/reference-swift/swift.tar.gz -C target/docs-site/references
+          for id in rust kotlin dotnet; do
+            mv "downloads/reference-$id" "target/docs-site/references/$id"
+          done
+      # Fails when a reference lacks one of the pages it must have.
+      - name: Assemble the site
+        run: python3 scripts/build-docs-site.py --commit "$GITHUB_SHA"
+      # A tar archive again, for the colons in the DocC paths.
+      - run: tar -czf site.tar.gz -C target/docs-site site
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: site.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy the site
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs-site
+      - run: tar -xzf site.tar.gz
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -178,6 +178,9 @@ RULES = (
      {"test"}, "release-only or manual script, or script unit test"),
     (("scripts/build-release-docs.py", "scripts/check-release-docs.py"), {"test"},
      "release documentation set scripts (run by the test job)"),
+    (("scripts/build-docs-site.py", "scripts/build-swift-docs.sh"), {"test"},
+     "API reference site scripts (run by docs.yml, which has its own path filters; "
+     "the test job runs the assembler's unit tests)"),
     (("scripts/diff_coverage.py",), {"coverage", "apple"},
      "changed-line coverage script (#414, #455; run by the coverage job and "
      "the Xcode 27 Apple lane's Swift changed-line step)"),
