@@ -37,8 +37,8 @@ JOBS = (
     "android",
     "windows",
     "samples",
-    # The CodeQL workflow's Swift job (codeql.yml, analyze_swift), which only
-    # a pull request can skip (Issue #422).
+    # The CodeQL workflow's Swift job (codeql.yml, analyze_swift), which a
+    # pull request or a push to main can skip (Issues #422, #478).
     "swift_codeql",
 )
 ALL = frozenset(JOBS)
