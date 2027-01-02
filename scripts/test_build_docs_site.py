@@ -97,6 +97,7 @@ class BuildSiteTest(unittest.TestCase):
 
     def test_unrelated_output_directory_is_not_deleted(self):
         self.write(os.path.join(self.output, "notes.txt"), "mine")
+        self.write(os.path.join(self.output, ".nojekyll"), "")
         with self.assertRaisesRegex(build_docs_site.SiteError, "not a site this script wrote"):
             self.build()
         self.assertEqual(self.read("notes.txt"), "mine")

@@ -27,6 +27,9 @@ import tomllib
 from typing import NamedTuple
 
 REPOSITORY_URL = "https://github.com/ProjectFlora/NativeOIDC"
+# Written into every site, and required before an existing output directory is
+# replaced.
+MARKER = ".native-oidc-docs-site"
 
 
 class Reference(NamedTuple):
@@ -184,13 +187,11 @@ def build_site(input_dir, output_dir, version, commit):
     if os.path.exists(output_dir):
         # Only a site written by this script is replaced, never another
         # directory passed by mistake.
-        if os.listdir(output_dir) and not os.path.isfile(os.path.join(output_dir, ".nojekyll")):
+        if os.listdir(output_dir) and not os.path.isfile(os.path.join(output_dir, MARKER)):
             raise SiteError(f"the output directory {target} exists and is not a site this script wrote")
         shutil.rmtree(output_dir)
     os.makedirs(output_dir)
-    # Marks the directory as a site (see above); GitHub Pages ignores it for
-    # Actions deployments, which never run Jekyll.
-    _write(os.path.join(output_dir, ".nojekyll"), "")
+    _write(os.path.join(output_dir, MARKER), "Written by scripts/build-docs-site.py\n")
     for reference in REFERENCES:
         directory = os.path.join(output_dir, reference.id)
         shutil.copytree(os.path.join(input_dir, reference.id), directory)
